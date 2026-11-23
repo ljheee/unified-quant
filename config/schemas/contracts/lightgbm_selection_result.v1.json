@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Immutable LightGBM selection result v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["record_version", "kind", "reservation_id", "status", "receipt_checksum_sha256", "model_checksum_sha256", "prediction_checksum_sha256", "generation_id"],
+  "properties": {
+    "record_version": {"const": 1},
+    "kind": {"const": "lightgbm_selection_result"},
+    "reservation_id": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "status": {"enum": ["passed", "failed"]},
+    "receipt_checksum_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "model_checksum_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+    "prediction_checksum_sha256": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"},
+    "generation_id": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  }
+}

@@ -12,6 +12,7 @@ from ..errors import ContractError
 from ..research_chain.provenance import capture_environment
 from .factor_screening import screen_factor_panel
 from .metrics import session_dates
+from ..models.tushare_factor_candidates import candidate_schema_name
 
 
 def build_tushare_candidate_screen_report(
@@ -28,7 +29,7 @@ def build_tushare_candidate_screen_report(
     backtest_cost_binding: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Recompute diagnostics and bind the raw-derived bundle and label generation."""
-    validate_contract("tushare_factor_candidate.v1.json", candidate_manifest)
+    validate_contract(candidate_schema_name(candidate_manifest), candidate_manifest)
     factor_generation = candidate_manifest["generation_id"]
     if sha256_json({key: value for key, value in candidate_manifest.items()
                     if key != "generation_id"}) != factor_generation:

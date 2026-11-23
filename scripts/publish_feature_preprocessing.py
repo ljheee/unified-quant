@@ -34,16 +34,22 @@ Usage:
       --drop-incomplete-rows \
       --quality-decisions-json evidence/.../quality-decisions.json \
       --out evidence/.../feature-preprocessing-publication.json
+
+For unsigned review material, use `--candidate-frame-out` in place of
+`--quality-decisions-json`. Candidate mode writes a Parquet frame and a report;
+it does not publish feature schemas or a preprocessing artifact.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
+import pyarrow.parquet as parquet
 
 from uq.contracts.factor_governance import FactorRegistry
 from uq.contracts.model_layer import ModelContractLoader, model_manifest_identities
@@ -159,6 +165,55 @@ def _publish_schema(store: FeatureSchemaStore, schema: dict[str, Any]) -> dict[s
         return store.read_schema(schema["generation_id"])
 
 
+def _write_review_candidate(
+    *, report_path: Path, frame_path: Path, manifest: dict[str, Any],
+    output_frame: pd.DataFrame, input_schema: dict[str, Any],
+    output_schema: dict[str, Any],
+) -> dict[str, Any]:
+    """Persist review material without issuing a quality decision or publishing."""
+    if frame_path.exists() or frame_path.is_symlink():
+        raise ContractError(f"preprocessing candidate frame already exists: {frame_path}")
+    if report_path.exists() or report_path.is_symlink():
+        raise ContractError(f"preprocessing candidate report already exists: {report_path}")
+    frame_path.parent.mkdir(parents=True, exist_ok=True)
+    output_frame.to_parquet(frame_path, index=False)
+    with frame_path.open("rb") as candidate_file:
+        checksum = hashlib.file_digest(candidate_file, "sha256").hexdigest()
+    metadata = parquet.read_metadata(frame_path)
+    if (
+        metadata.schema.names != list(output_frame.columns)
+        or metadata.num_rows != len(output_frame)
+    ):
+        frame_path.unlink(missing_ok=True)
+        raise ContractError("preprocessing candidate readback mismatch")
+    report = {
+        "record_version": 1,
+        "kind": "feature_preprocessing_review_candidate",
+        "review_status": "pending_external_quality_decision",
+        "required_decision": {
+            "binding_type": "feature_preprocessing_v2"
+            if manifest["contract_version"] == 2 else "feature_preprocessing_v1",
+            "subject_generation_id": manifest["generation_id"],
+            "subject_content_sha256": manifest["generation_id"],
+            "status": "passed",
+        },
+        "preprocessing_manifest": manifest,
+        "input_feature_schema": input_schema,
+        "output_feature_schema": output_schema,
+        "frame_artifact": {
+            "path": str(frame_path.relative_to(report_path.parent))
+            if frame_path.is_relative_to(report_path.parent) else str(frame_path),
+            "sha256": checksum,
+            "row_count": metadata.num_rows,
+            "columns": metadata.schema.names,
+            "output_frame_sha256": manifest["output_frame_sha256"],
+        },
+    }
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return report
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--factor-root", type=Path, required=True)
@@ -213,10 +268,15 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="generation id of the sample_construction artifact to transform",
     )
-    parser.add_argument("--quality-decisions-json", type=Path, required=True,
+    parser.add_argument("--quality-decisions-json", type=Path,
                         help="externally signed decisions; the script never signs its own review")
+    parser.add_argument("--candidate-frame-out", type=Path,
+                        help="write a read-back review candidate without publishing or signing")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
+
+    if (args.candidate_frame_out is None) == (args.quality_decisions_json is None):
+        return _refuse("provide exactly one of --candidate-frame-out or --quality-decisions-json")
 
     neutralization_controls = args.neutralization_control or []
     if args.transform == "neutralize_factor_panel":
@@ -267,10 +327,10 @@ def main(argv: list[str] | None = None) -> int:
         ordered_features = list(sample_manifest["ordered_features"])
         factor_frame = sample_frame[
             ["instrument", "datetime", *ordered_features]
-        ].copy()
+        ].copy(deep=False)
         partition_ids = list(sample_manifest["source_factor_generation_ids"])
-        for generation_id in partition_ids:
-            manifests.append(store.read_manifest(generation_id))
+        verified_manifests = store.read_manifests(partition_ids)
+        manifests.extend(verified_manifests[generation_id] for generation_id in partition_ids)
         if sample_manifest["source_factor_set"] != args.factor_set:
             return _refuse(
                 "sample construction factor set does not match --factor-set"
@@ -377,25 +437,23 @@ def main(argv: list[str] | None = None) -> int:
 
     source_factor_set = manifests[0]["factor_set"]
     source_factor_version = manifests[0]["factor_version"]
-    input_schema = _publish_schema(
-        FeatureSchemaStore(args.feature_schema_root),
-        FeatureSchemaBuilder().build(
-            factor_frame, source_factor_set=source_factor_set,
-            source_factor_version=source_factor_version,
-        ),
+    input_schema = FeatureSchemaBuilder().build(
+        factor_frame, source_factor_set=source_factor_set,
+        source_factor_version=source_factor_version,
     )
-    output_schema = _publish_schema(
-        FeatureSchemaStore(args.feature_schema_root),
-        _output_feature_schema(
-            transformed, source_factor_set=source_factor_set,
-            source_factor_version=source_factor_version,
-            expected_status=(
-                "neutralized" if args.transform == "neutralize_factor_panel"
-                else "standardized" if args.transform == "standardize_cross_section" else "ranked"
-            ),
-            contract_version=2 if args.transform == "neutralize_factor_panel" else 1,
+    output_schema = _output_feature_schema(
+        transformed, source_factor_set=source_factor_set,
+        source_factor_version=source_factor_version,
+        expected_status=(
+            "neutralized" if args.transform == "neutralize_factor_panel"
+            else "standardized" if args.transform == "standardize_cross_section" else "ranked"
         ),
+        contract_version=2 if args.transform == "neutralize_factor_panel" else 1,
     )
+    if args.candidate_frame_out is None:
+        schema_store = FeatureSchemaStore(args.feature_schema_root)
+        input_schema = _publish_schema(schema_store, input_schema)
+        output_schema = _publish_schema(schema_store, output_schema)
 
     try:
         build_arguments = {
@@ -415,6 +473,23 @@ def main(argv: list[str] | None = None) -> int:
             manifest = builder.build(factor_frame, transformed, **build_arguments)
     except ContractError as exc:
         return _refuse(f"preprocessing build refused: {exc}")
+
+    if args.candidate_frame_out is not None:
+        try:
+            report = _write_review_candidate(
+                report_path=args.out, frame_path=args.candidate_frame_out,
+                manifest=manifest, output_frame=transformed,
+                input_schema=input_schema, output_schema=output_schema,
+            )
+        except (ContractError, OSError, ValueError) as exc:
+            return _refuse(f"preprocessing review candidate failed: {exc}")
+        print(json.dumps({
+            "status": report["review_status"],
+            "generation_id": manifest["generation_id"],
+            "rows": len(transformed),
+            "out": str(args.out),
+        }, ensure_ascii=False))
+        return 0
 
     try:
         decision = _load_decision(

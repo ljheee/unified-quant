@@ -487,6 +487,7 @@ def test_v4_benchmark_passes_complete_event_panel_to_common_engine(tmp_path, mon
     config = {
         "contract_version": 4, "generation_id": "a" * 64,
         "manifest_digest_sha256": "b" * 64, "start_date": DAYS[0], "end_date": DAYS[-1],
+        "execution_model": {"rebalance_every_n_sessions": 1},
         "calendar_binding": {"generation_id": "c" * 64, "checksum_sha256": "d" * 64},
         "universe_binding": {"snapshot_generation_id": "e" * 64},
         "suspension_binding": {"dataset_generation_id": "f" * 64,
@@ -595,20 +596,36 @@ def test_v4_benchmark_passes_complete_event_panel_to_common_engine(tmp_path, mon
             assert kwargs["corporate_action_instruments"] == set()
             assert kwargs["weight_partitions"].keys() == set(DAYS)
             return {"generation_id": "a" * 64, "manifest_digest_sha256": "b" * 64}, {
-                "equity_curve": pd.DataFrame({"holdings_value": [0.]})
+                "equity_curve": pd.DataFrame({
+                    "holdings_value": [0.], "cash_receivable": [10.],
+                    "share_receivable_value": [0.],
+                }),
+                "daily_metrics": pd.DataFrame({"date": DAYS, "daily_return": [0.] * len(DAYS)}),
+                "fills": pd.DataFrame({"date": [DAYS[-1]], "filled_shares": [0]}),
+                "corporate_actions": pd.DataFrame({"event": ["ex_date_receivable"]}),
             }
 
     class ResultStore:
-        def __init__(self, _root):
-            self.manifest = None
+        manifest = None
+        frames = None
+        tamper_ledger = False
 
-        def publish(self, manifest, _frames, *, quality_decision, target_weight_generations):
+        def __init__(self, _root):
+            pass
+
+        def publish(self, manifest, frames, *, quality_decision, target_weight_generations):
             assert quality_decision == {"external": "review"}
             assert len(target_weight_generations) == len(DAYS)
-            self.manifest = manifest
+            if type(self).manifest is not None:
+                raise ContractError("backtest result already exists")
+            type(self).manifest = manifest
+            type(self).frames = frames
 
         def read(self, _generation):
-            return self.manifest, {}
+            frames = dict(type(self).frames)
+            if type(self).tamper_ledger:
+                frames["corporate_actions"] = pd.DataFrame({"event": ["cash_paid"]})
+            return type(self).manifest, frames
 
     monkeypatch.setattr(runner, "BacktestMarketDatasetStore", MarketStore)
     monkeypatch.setattr(runner, "UniverseSnapshotStore", UniverseStore)
@@ -625,3 +642,36 @@ def test_v4_benchmark_passes_complete_event_panel_to_common_engine(tmp_path, mon
     )
     assert report["scheme"] == "equal_weight"
     assert report["backtest_result_generation_id"] == "a" * 64
+
+    import uq.evaluation.walk_forward_continuous as continuous
+
+    class ReceiptStore:
+        def __init__(self, _root):
+            pass
+
+        def read(self, _generation):
+            return {
+                "backtest_result_generation_id": strategy["generation_id"],
+                "backtest_result_manifest_digest_sha256": strategy["manifest_digest_sha256"],
+                "backtest_config_generation_id": config["generation_id"],
+                "terminal_liquidation_attempted": True,
+            }
+
+    monkeypatch.setattr(continuous, "WalkForwardContinuousStore", ReceiptStore)
+    walk_forward_report = runner.publish_benchmark_backtest(
+        data_root=tmp_path / "data", benchmark_root=tmp_path / "benchmark",
+        membership_root=tmp_path / "membership", strategy_result_generation_id=strategy["generation_id"],
+        scheme="equal_weight", quality_decision={"external": "review"},
+        walk_forward_root=tmp_path / "walk-forward",
+    )
+    assert walk_forward_report["terminal_liquidation_attempted"] is True
+    assert walk_forward_report["terminal_liquidation_completed"] is False
+
+    ResultStore.tamper_ledger = True
+    with pytest.raises(ContractError, match="existing benchmark result artifacts differ from retry"):
+        runner.publish_benchmark_backtest(
+            data_root=tmp_path / "data", benchmark_root=tmp_path / "benchmark",
+            membership_root=tmp_path / "membership", strategy_result_generation_id=strategy["generation_id"],
+            scheme="equal_weight", quality_decision={"external": "review"},
+            walk_forward_root=tmp_path / "walk-forward",
+        )

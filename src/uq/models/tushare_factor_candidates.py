@@ -44,6 +44,8 @@ _FACTOR_COLUMNS = (
     "moneyflow_net_to_market_cap",
     "large_order_net_to_market_cap",
 )
+_TOP_LIST_FACTOR = "dragon_tiger_listed"
+_FACTOR_COLUMNS_V2 = (*_FACTOR_COLUMNS, _TOP_LIST_FACTOR)
 _FACTOR_DEFINITIONS = (
     {"name": "earnings_yield_ttm", "version": "1.0.0",
      "sources": [{"dataset": "daily_basic", "fields": ["pe_ttm"]}],
@@ -76,12 +78,24 @@ _FACTOR_DEFINITIONS = (
      ],
      "formula": "(buy_lg + buy_elg - sell_lg - sell_elg) / total_mv; amounts in 10k CNY"},
 )
+_FACTOR_DEFINITIONS_V2 = (*_FACTOR_DEFINITIONS, {
+    "name": _TOP_LIST_FACTOR, "version": "1.0.0",
+    "sources": [{"dataset": "top_list", "fields": ["ts_code", "trade_date", "reason"]}],
+    "formula": "1 if present in the complete prior-session top_list response, else 0; repeated reasons count once",
+})
 _EXPOSURE_DEFINITIONS = (
     {"control": "market_cap", "source_dataset": "daily_basic", "source_field": "total_mv",
      "units": "10k CNY, provider total market value"},
     {"control": "liquidity", "source_dataset": "daily_basic", "source_field": "turnover_rate_f",
      "units": "percent, free-float turnover rate"},
 )
+
+
+def candidate_schema_name(manifest: Mapping[str, Any]) -> str:
+    version = manifest.get("contract_version")
+    if type(version) is not int or version not in (1, 2):
+        raise ContractError("unsupported Tushare factor candidate contract version")
+    return f"tushare_factor_candidate.v{version}.json"
 
 
 @dataclass(frozen=True)
@@ -145,18 +159,59 @@ def _latest_daily_snapshot_map(
     }
 
 
+def _latest_top_list_snapshot_map(
+    dependency_store: TushareDependencyStore,
+) -> dict[date, dict[str, Any]]:
+    """Only whole-market single-day queries can prove a non-listing is zero."""
+    grouped: dict[date, list[dict[str, Any]]] = {}
+    for manifest in dependency_store.list_manifests("top_list"):
+        query = manifest.get("query")
+        if not isinstance(query, dict) or set(query) != {"trade_date"}:
+            continue
+        day = _trade_date(query["trade_date"], label="top_list query trade_date")
+        grouped.setdefault(day, []).append(manifest)
+    return {
+        day: max(items, key=lambda item: (item["source_fetched_at"], item["generation_id"]))
+        for day, items in grouped.items()
+    }
+
+
+def _read_top_list_names(
+    dependency_store: TushareDependencyStore, snapshot: dict[str, Any], day: date,
+) -> set[str]:
+    manifest, frame = dependency_store.read_frame(snapshot["generation_id"], dataset="top_list")
+    if manifest["generation_id"] != snapshot["generation_id"] or _query_date(manifest) != day:
+        raise ContractError("top_list snapshot changed or does not cover its source session")
+    if {"ts_code", "trade_date", "reason"} - set(frame):
+        raise ContractError("top_list snapshot lacks required listing fields")
+    if frame.empty:
+        raise ContractError("top_list snapshot is empty; zero listings cannot be certified")
+    names: set[str] = set()
+    for row in frame.itertuples(index=False):
+        if _trade_date(row.trade_date, label="top_list trade_date") != day:
+            raise ContractError("top_list snapshot contains another session")
+        if not isinstance(row.reason, str) or not row.reason.strip():
+            raise ContractError("top_list snapshot contains an empty listing reason")
+        names.add(_instrument(row.ts_code))
+    return names
+
+
 def _canonical_calendar(bars_root: Path) -> tuple[list[date], list[dict[str, str]]]:
     partition_root = bars_root / "canonical" / "bars_daily" / "v2"
+    reject_symlinks_within(bars_root, partition_root, label="canonical calendar path")
     if not partition_root.is_dir():
         raise ContractError(f"canonical bars_daily/v2 calendar is unavailable under {bars_root}")
     dates: list[date] = []
     bindings: list[dict[str, str]] = []
     for directory in sorted(partition_root.glob("date=*")):
-        if not directory.is_dir() or directory.is_symlink():
-            continue
+        reject_symlinks_within(bars_root, directory, label="canonical calendar partition")
+        if not directory.is_dir():
+            raise ContractError(f"canonical calendar partition is not a directory: {directory.name}")
         day = _trade_date(directory.name.removeprefix("date="), label="calendar partition")
         manifest_path = directory / "manifest.json"
         data_path = directory / "data.parquet"
+        reject_symlinks_within(bars_root, manifest_path, label="canonical calendar manifest")
+        reject_symlinks_within(bars_root, data_path, label="canonical calendar data")
         if not manifest_path.is_file() or not data_path.is_file():
             raise ContractError(f"canonical calendar partition is incomplete: {day.isoformat()}")
         try:
@@ -215,6 +270,7 @@ def build_tushare_factor_candidates(
     bars_root: Path | str,
     start_date: date | None = None,
     end_date: date | None = None,
+    include_top_list: bool = False,
 ) -> TushareFactorCandidateBundle:
     """Build lagged factor candidates and market-cap/liquidity exposures.
 
@@ -242,10 +298,14 @@ def build_tushare_factor_candidates(
     if not target_sessions:
         raise ContractError("candidate window contains no sessions with a prior source session")
 
+    if type(include_top_list) is not bool:
+        raise ContractError("include_top_list must be boolean")
     source_maps = {
         endpoint: _latest_daily_snapshot_map(dependencies, endpoint)
         for endpoint in ("daily_basic", "moneyflow")
     }
+    if include_top_list:
+        source_maps["top_list"] = _latest_top_list_snapshot_map(dependencies)
     required_source_days = {source for source, _ in target_sessions}
     for endpoint, snapshots in source_maps.items():
         missing = sorted(required_source_days - snapshots.keys())
@@ -313,6 +373,9 @@ def build_tushare_factor_candidates(
                 - merged["sell_lg_amount"] - merged["sell_elg_amount"]
             ) / cap,
         })
+        if include_top_list:
+            listed_names = _read_top_list_names(dependencies, snapshots["top_list"], source_day)
+            factors[_TOP_LIST_FACTOR] = factors["instrument"].isin(listed_names).astype("int64")
         factor_frames.append(factors)
         exposures = pd.DataFrame({
             "instrument": merged["instrument"],
@@ -350,7 +413,8 @@ def build_tushare_factor_candidates(
         exposure_frame,
         ["market_cap", "liquidity"],
     )
-    for name in _FACTOR_COLUMNS:
+    factor_columns = _FACTOR_COLUMNS_V2 if include_top_list else _FACTOR_COLUMNS
+    for name in factor_columns:
         values = factor_frame[name].dropna().to_numpy(dtype=float)
         if not np.isfinite(values).all():
             raise ContractError(f"candidate factor contains non-finite values: {name}")
@@ -363,21 +427,26 @@ def build_tushare_factor_candidates(
     exposure_bytes = _parquet_bytes(exposure_frame)
     environment = environment_profile()
     manifest: dict[str, Any] = {
-        "contract_version": 1,
+        "contract_version": 2 if include_top_list else 1,
         "kind": "tushare_factor_candidate_bundle",
-        "availability_policy": "prior_session_data_visible_by_decision_session_close_assumption_v1",
+        "availability_policy": (
+            "prior_session_data_visible_by_decision_session_close_assumption_v2"
+            if include_top_list else "prior_session_data_visible_by_decision_session_close_assumption_v1"
+        ),
         "strict_pit_eligible": False,
         "historical_vintage_verified": False,
         "builder_code_sha256": file_sha256_bytes(Path(__file__).read_bytes()),
         "dependency_lock_sha256": environment["lockfile_sha256"],
-        "factor_definitions": [dict(item) for item in _FACTOR_DEFINITIONS],
+        "factor_definitions": [dict(item) for item in (
+            _FACTOR_DEFINITIONS_V2 if include_top_list else _FACTOR_DEFINITIONS
+        )],
         "exposure_definitions": [dict(item) for item in _EXPOSURE_DEFINITIONS],
         "calendar_sessions": calendar_bindings,
         "source_snapshots": sorted(
             source_bindings,
             key=lambda item: (item["trade_date"], item["dataset"], item["generation_id"]),
         ),
-        "factor_columns": list(_FACTOR_COLUMNS),
+        "factor_columns": list(factor_columns),
         "exposure_controls": ["market_cap", "liquidity"],
         "factor_artifact": {
             "filename": "factors.parquet",
@@ -393,7 +462,10 @@ def build_tushare_factor_candidates(
         },
     }
     manifest["generation_id"] = sha256_json(manifest)
-    validate_contract("tushare_factor_candidate.v1.json", manifest)
+    validate_contract(
+        "tushare_factor_candidate.v2.json" if include_top_list
+        else "tushare_factor_candidate.v1.json", manifest,
+    )
     return TushareFactorCandidateBundle(factor_frame, exposure_frame, manifest)
 
 
@@ -434,7 +506,8 @@ class TushareFactorCandidateStore:
 
     def publish(self, bundle: TushareFactorCandidateBundle) -> dict[str, Any]:
         manifest = dict(bundle.manifest)
-        validate_contract("tushare_factor_candidate.v1.json", manifest)
+        schema_name = candidate_schema_name(manifest)
+        validate_contract(schema_name, manifest)
         if sha256_json({key: value for key, value in manifest.items() if key != "generation_id"}) != manifest["generation_id"]:
             raise ContractError("candidate bundle generation identity mismatch")
         files = {
@@ -474,7 +547,7 @@ class TushareFactorCandidateStore:
                     )
                 except (OSError, json.JSONDecodeError) as exc:
                     raise ContractError("candidate staged manifest is unreadable") from exc
-                validate_contract("tushare_factor_candidate.v1.json", staged_manifest)
+                validate_contract(schema_name, staged_manifest)
                 if staged_manifest != manifest:
                     raise ContractError("candidate staged manifest changed before publication")
                 self._verify_artifacts(staging, staged_manifest)
@@ -502,7 +575,7 @@ class TushareFactorCandidateStore:
             manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise ContractError("candidate manifest is missing or malformed") from exc
-        validate_contract("tushare_factor_candidate.v1.json", manifest)
+        validate_contract(candidate_schema_name(manifest), manifest)
         if (
             manifest["generation_id"] != generation_id
             or sha256_json({key: value for key, value in manifest.items() if key != "generation_id"}) != generation_id

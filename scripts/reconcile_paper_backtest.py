@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare reviewed paper executions with a reviewed v3 backtest."""
+"""Compare reviewed v1/v3 fills or v2/v4 paper accounts and backtests."""
 from __future__ import annotations
 
 import argparse
@@ -10,6 +10,7 @@ from uq.errors import ContractError
 from uq.evaluation.paper_reconciliation import (
     compare_published_execution, compare_published_execution_window,
 )
+from uq.evaluation.paper_v4_reconciliation import compare_published_v4_paper_backtest_window
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -21,8 +22,14 @@ def main(argv: list[str] | None = None) -> int:
     paper_input.add_argument('--paper-generation')
     paper_input.add_argument('--paper-generations-json', type=Path,
                              help='JSON array with one paper result ID per backtest decision date')
+    paper_input.add_argument('--paper-pairs-json', type=Path,
+                             help='JSON array of v2 execution result/state generation pairs')
     parser.add_argument('--target-root', type=Path, help='target-weight store; defaults to backtest root')
     parser.add_argument('--budget-json', type=Path, required=True)
+    parser.add_argument('--paper-action-root', type=Path, help='v4 paper action and facts store')
+    parser.add_argument('--paper-market-root', type=Path, help='v4 paper market store')
+    parser.add_argument('--account-budget-json', type=Path,
+                        help='five explicit account-balance gap budgets for v4')
     args = parser.parse_args(argv)
     try:
         budget = json.loads(args.budget_json.read_text(encoding='utf-8'))
@@ -30,7 +37,22 @@ def main(argv: list[str] | None = None) -> int:
                       backtest_generation=args.backtest_generation,
                       paper_root=args.paper_root, budget=budget,
                       target_root=args.target_root)
-        if args.paper_generations_json is not None:
+        if args.paper_pairs_json is not None:
+            if (args.paper_action_root is None or args.paper_market_root is None
+                    or args.account_budget_json is None):
+                raise ContractError('v4 comparison requires paper action/market roots and account budget')
+            pairs = json.loads(args.paper_pairs_json.read_text(encoding='utf-8'))
+            account_budget = json.loads(args.account_budget_json.read_text(encoding='utf-8'))
+            report = compare_published_v4_paper_backtest_window(
+                backtest_root=args.backtest_root,
+                backtest_generation=args.backtest_generation,
+                paper_root=args.paper_root, paper_pairs=pairs,
+                paper_action_root=args.paper_action_root,
+                paper_market_root=args.paper_market_root,
+                target_root=args.target_root, fill_budget=budget,
+                account_budget=account_budget,
+            )
+        elif args.paper_generations_json is not None:
             generations = json.loads(args.paper_generations_json.read_text(encoding='utf-8'))
             report = compare_published_execution_window(
                 **common, paper_generations=generations)

@@ -1,6 +1,6 @@
 # Factor Layer and Qlib Adapter
 
-> Current behavior reference. Last checked: `2026-11-05` against the uncommitted worktree based on HEAD `334a12c84bc22698d065e215f846365a1f93c5b4`. Based on source code, configuration, tests, and previous review records; unverified items are marked `UNKNOWN`.
+> Current behavior reference. Last checked: `2026-11-22` against the uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`. Based on source code, configuration, tests, and previous review records; unverified items are marked `UNKNOWN`.
 
 ## Responsibilities and Boundaries
 
@@ -26,6 +26,8 @@ It does **not** own the canonical partitions it reads (`docs/subsystems/ingest-a
 
 Production producer is `scripts/publish_factor_partitions.py` (canonical bars → projection → compute → publish, emitting a `factor_partition_set` binding). In-process entry is `FactorEngine.compute` → `build_request` → `plan` → `create_result`, with the registry injected into the store rather than rebuilt from the source tree (a prior defect: publish-time and read-time registries could diverge).
 
+The expression-defined producer `scripts/publish_qlib_factor_partitions.py` reads each canonical partition through `read_canonical_partition`. A canonical-v2 input must have its bound quality report intact; a missing or changed report refuses factor computation before publication. The producer computes over the full governed session window for rolling expressions, skips warm-up sessions, and records missing factor rows rather than silently treating them as complete. Once Qlib returns, it releases the input panel, groups output row positions by session once, and sorts each daily slice by key before generating its identity. This avoids a full result scan per published day and keeps a valid unsorted Qlib result consistent with the factor store's sorted serialization.
+
 `FactorStore.publish` enforces, in order:
 
 1. the factor set is not contract-only (`alpha360` has zero factors and cannot be published) and the definition is registered;
@@ -36,6 +38,12 @@ Production producer is `scripts/publish_factor_partitions.py` (canonical bars �
 6. a publication lock is taken, the partition must not already exist, the staging directory is written and the Parquet re-read, then `_reconcile_output` compares the restored frame against the in-memory frame by logical fingerprint.
 
 Reads (`read_factor_partition`) re-validate the manifest against its declared `factor_manifest.v{n}.json` schema, recompute identities, and verify the logical fingerprint of the restored frame. Fingerprint versions 1–3 are all accepted on read; versions 2 and 3 fixed real collisions (`NaN` vs `-0.0`, and `+inf` vs `-inf` sharing a null mask), and reads were kept compatible with older partitions rather than being cut off.
+
+`verify_factor_partition_set` resolves all requested generation IDs through one
+`FactorStore.read_manifests` tree traversal. It still refuses an absent or
+duplicate generation and verifies each selected manifest and data checksum
+before checking the set entry. Single-generation `read_manifest` uses the same
+resolver. The set digest, membership rule and factor identities did not change.
 
 For finite floating-point panels with midnight nanosecond timestamps, the v3
 serializer rounds and hashes bounded row chunks. Each column is rounded before
@@ -66,6 +74,19 @@ Factor partitions are immutable. Republishing the same generation is a conflict,
 
 ## Verification Evidence
 
+- On the 2026-11-22 uncommitted worktree, a real 424-partition Alpha158 set
+  completed `verify_factor_partition_set` in 7.35 seconds with the same
+  `771d393c…` digest. This is one warm-cache read-only measurement, not a
+  controlled end-to-end speedup claim. Targeted tests cover one tree scan for
+  a multi-day set, rejection of duplicate generations, and the existing
+  tampered-entry checks. After this code change, the ordinary full suite passed
+  1915 tests with 43 skips and the Qlib full suite passed 1957 with 1 skip;
+  neither is the release certification matrix.
+- A 2026-11-21 read-only preflight of the 2022–2023 diagnostic canonical-v2 root owning-read all 484 partitions against the separately governed calendar: 2,437,806 source rows, 2,437,608 projected trading rows, 5,430 instruments, and zero invalid Qlib OHLCV input rows. After 60 warm-up sessions, the upper bound is 2,150,913 factor rows. A 42-partition sample from the existing 2024–2026 Alpha158 store gives a median 714.77 Parquet bytes per row, implying about 1.54 GB final output; this is an estimate, and Qlib transient files require more space. The local ignored report is `data/trading-grade-history/reports/history-qlib-factor-input-preflight-20261121.json`. The internal data volume had about 1.03 GB available at that preflight, so no real 2022–2023 factor publication was attempted there.
+- After the internal volume released space, the 2022–2023 diagnostic Alpha158 run completed on the same uncommitted HEAD: 424 daily partitions and 2,097,277 factor rows published after 60 warm-up sessions, zero failures. The publisher built a partition set with digest `771d393c26993eab16d2c66c54ccfd086b600002ed44ad5a64d63fe444d7019f`. A separate `read_factor_partition` pass verified every manifest, Parquet artifact, quality report and logical fingerprint; it also matched all 424 dates to the governed calendar and all upstream bindings to the canonical-v2 source manifests. The output remains under gitignored `data/trading-grade-history/test-key-smoke/annual-oos-2022-2023-diagnostic-factors/`; reports are under `data/trading-grade-history/reports/`. This is retrospective diagnostic data without historical vendor vintage or independent quality approval.
+- `tests/test_publish_qlib_factor_partitions.py` exercises the valid unsorted output case through the actual publisher and owning factor readback. The old per-day path failed with a logical fingerprint mismatch; the sorted daily path passes. It also checks that warm-up sessions are skipped and the published session set is correct.
+- After the grouping and sorting fix, `.venv/bin/python -m pytest --tb=short` passed `1913` tests with `43` skips; `.venv-qlib/bin/python -m pytest --tb=short` passed `1955` tests with `1` skip. The extra ordinary-environment skip is the new Qlib-dependent publication integration test. Neither run is a release certification matrix.
+- On the 2026-11-21 uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`, `tests/test_publish_qlib_factor_partitions.py` verifies that a missing canonical-v2 quality report is refused before Qlib computation or factor publication. The ordinary full suite passed `1913` tests with `42` skips; the Qlib full suite passed `1954` tests with `1` skip. The release certification matrix was not run.
 - `.venv/bin/python -m pytest` → `1185 passed, 25 skipped` on HEAD `54676a0`; `.venv-qlib/bin/python -m pytest` → `1210 passed, 0 skipped`. All 25 `.venv` skips are `could not import 'qlib'` / `Qlib extra is not installed`.
 - Factor suites: `tests/test_factor_store.py`, `tests/test_factor_engine_contract.py`, `tests/test_factor_governance.py`, `tests/test_raw_price_engine.py`, `tests/test_factor_partition_set.py`, `tests/test_factor_set_input_line_v2.py`, `tests/test_factor_quality_single_source.py`, `tests/test_accepted_store_runtime.py`, `tests/test_model_store_isolation.py`, `tests/test_qlib_adapter.py` (Qlib-gated), `tests/test_publish_factor_partitions.py`.
 - Contract-only factor sets are locked by the publish rejection tests in `tests/test_factor_store.py` and by `tests/test_factor_engine_contract.py`.

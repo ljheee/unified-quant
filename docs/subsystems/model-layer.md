@@ -1,6 +1,6 @@
 # Model Layer (Labels, Features, Dataset, Qlib, Training, Prediction)
 
-> Current behavior reference. Last checked: `2026-11-07` against the uncommitted worktree based on HEAD `e6d9e8b4c21d156edac47d3c12d153bd9320d003`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-22` against the uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`. Synthetic regressions cover the code paths described below; the retrospective annual sample has separate local readback evidence, while release certification remains separate.
 
 ## Responsibilities and Boundaries
 
@@ -29,17 +29,22 @@ accepted-model family and cannot replace the quality decisions above.
 | Qlib export and init receipt | `src/uq/models/qlib_export.py:25` `QlibDatasetExporter`, `:264` `QlibInitReceiptBuilder` |
 | Deterministic trainer and artifact store | `src/uq/models/trainer.py:20` `ModelTrainer`, `:102` `ArtifactStore` |
 | Qlib runtime trainer | `src/uq/models/qlib_runtime.py:30` `QlibRuntimeTrainer`, supporting `qlib_linear` v1 and `qlib_lightgbm` v2 definitions |
+| Diagnostic LightGBM selection budget and external credential | `src/uq/models/lightgbm_selection.py`, `src/uq/models/lightgbm_selection_store.py`, `scripts/run_lightgbm_selection_budget.py`, `scripts/publish_lightgbm_selection_credential.py`, `config/schemas/contracts/lightgbm_selection_*.v1.json` |
 | Accepted-factor index (read side) | `src/uq/models/accepted_store.py:14` `AcceptedFactorIndexRuntime` |
 
-Contract schemas live in `config/schemas/contracts/*.json` (71 files); manifests for canonical-v2 and factor manifest v1/v2 live in `config/schemas/manifests/`.
+Contract schemas live in `config/schemas/contracts/*.json`; manifests for canonical-v2 and factor manifest v1/v2 live in `config/schemas/manifests/`.
 
 ## Primary Runtime Paths
 
 Producers exist in two forms: owning-layer APIs usable directly, and scripts for the families the research chain binds.
 
-1. **Labels.** `LabelBuilder` computes a 5-trading-day adjusted-close label over the *unfiltered* per-instrument series; eligibility (suspension, limit, listing age, delisting) is applied afterwards, so the horizon counts trading rows, not surviving rows. That ordering is pinned into the manifest by `_formula_sha256`, which includes the row basis in the formula identity. `LabelSetWriter` is the production publisher (`scripts/build_label_sets.py`), defaulting to per-instrument sets and supporting `--combined` for the single set the research chain binds.
+1. **Labels.** `LabelBuilder` computes a 5-trading-day adjusted-close label over the *unfiltered* per-instrument series; eligibility (suspension, limit, listing age, delisting) is applied afterwards, so the horizon counts trading rows, not surviving rows. That ordering is pinned into the manifest by `_formula_sha256`, which includes the row basis in the formula identity. `LabelSetWriter` is the production publisher (`scripts/build_label_sets.py`), defaulting to per-instrument sets and supporting `--combined` for the single set the research chain binds. The publisher reads v1/v2 canonical partitions through `read_canonical_partition`, which verifies the v2 quality report. An optional audited membership selection requires `--membership-root`, `--universe-id` and one `--membership-audit-report` per window year together; it owning-reads the audit-bound monthly snapshots, selects their union and records that provenance in the label manifest. This bounds retrospective diagnostic labels to the audited universe; monthly membership precision and historical PIT quality remain unverified.
 2. **Feature schema and preprocessing.** `FeaturePreprocessorBuilder` v1 retains `standardize_cross_section` and `rank_cross_section`. Rank transforms process one feature at a time; the full ordered-feature path writes normalized ranks into one contiguous float64 output matrix, then joins it to copied key columns once. This avoids a full input-panel copy, simultaneous full-panel count/rank temporaries, and one-block-per-feature output fragmentation. `build()` validates the output without first making a redundant copy of its input. Frame fingerprints keep the same stable `instrument, datetime` order and canonical v3 bytes; already sorted keys avoid sorting/copying all feature columns, and normalized timestamps use vectorized NumPy formatting. `FactorExposureStore` v1 publishes immutable Parquet panels with a source approval reference and an external quality decision; `available_at` must be timezone-aware and no later than 15:00 Asia/Shanghai on that row's session. `FactorNeutralizationPreprocessorBuilder` emits `feature_preprocessing.v2`, binds the exposure generation, manifest digest and data checksum, and produces `feature_schema.v2` with `transform_status=neutralized`. Research Chain keeps the existing `feature_preprocessing_binding` field and selects the validator/reviewer family from the bound manifest version; the dataset stage reads the exposure panel again and recomputes OLS before publication. The passed-only policies for `factor_exposure_panel_v1` and `feature_preprocessing_v2` are active in the review registry and pinned by the current trust-anchor digest. The raw Tushare pipeline now emits diagnostic-only market-cap/liquidity exposures, but its source snapshots have no historical provider vintages and the bundle is explicitly ineligible for strict PIT or owning-store promotion until source review. No approved real PIT exposure panel is available. The repository trust anchor uses a test-mode key, which `UQ_RUNTIME_MODE=production` rejects; production review still requires provisioned production trust material. `complete_rows` remains the shared row-drop rule; sample construction still happens before preprocessing and preprocessing never reads labels.
+
+   `scripts/publish_feature_preprocessing.py` reads all sample-bound factor manifests through one verified store traversal. Its `--candidate-frame-out` mode writes the transformed frame, its checksum, manifest and both feature schemas as unsigned review material; it does not publish them. Normal publication still requires a separately signed decision. With a sample-construction input, the feature projection uses a shallow copy because preprocessing does not mutate the source columns.
 3. **Sample construction and dataset.** `scripts/publish_sample_construction.py` joins the ordered factor panel to one label set, applies the declared row policy, and writes a `sample_construction_review_candidate` report plus deterministic Parquet with `--candidate-frame-out`. Candidate mode is review material only; it does not publish or sign. The normal publication path still requires the externally signed `sample_construction_v1` decision. Research Chain v6–v8 validates the sample's factor generations/partition-set, label, universe snapshot and membership-set bindings, then consumes that owner-verified sample frame directly; it does not reload the full factor panel or materialize the universe members again. Preprocessing output receives its label through a shallow frame copy that shares the feature/key blocks and allocates only the new label column. `DatasetWriter` then requires its own externally reviewed quality report, validates the feature schema and unique `(instrument, datetime)` keys for both preprocessing versions, validates splits, serializes, re-reads and reconciles. `SplitValidator` evaluates purge/embargo in **time order**, so a `[validation, train]` declaration is not mistaken for a leak.
+
+   The local 2022–2023 test-key diagnostic uses 1,812,339 owner-read sample rows and a separately audited 157-feature rank frame. Its 122/39/244-session train/validation/test split was frozen before model outcomes, with five-session purge and two-session embargo. `DatasetWriter` published and read back generation `f66fff65322140af9c965725f4408b30b65ce2e70d6a0fff9fa67e8a5f16db7f`; the candidate preview and publication reports are under gitignored `data/trading-grade-history/reports/`. This is a test-key diagnostic and does not establish historical PIT or production quality.
 4. **Qlib export/receipt.** `QlibDatasetExporter` produces a Qlib-initializable layout and an init receipt; it does not import or install Qlib. Identity fields (`generation_id`, `manifest_digest_sha256`) are finalized **before** the receipt is written to disk, because only a resume path reads the persisted receipt — which is exactly how an earlier defect stayed invisible.
 5. **Training.** `ModelTrainer` requires a reviewed definition, an explicitly declared `train_period` (fitting on the full frame would leak validation/test labels), and rejects non-finite features or labels before solving, so a NaN model can never be published with a legitimate checksum. `QlibRuntimeTrainer` verifies every governed export file and fits only the declared train interval. Research Chain passes the frame returned by `DatasetWriter.read` through Qlib `StaticDataLoader`; callers without that owner-verified frame retain the `.bin` `QlibDataLoader` path. Full-window parity against Qlib 0.9.7 produced identical train keys, ordered columns, dtypes and values for 1,196,803 rows × 158 columns. Static loading avoids opening hundreds of thousands of provider files for the training frame while preserving the export integrity check. `uq-research-run --qlib-kernels N` controls the legacy per-instrument reader count (default 4; must be positive); the static path does not use those workers. The artifact's `runtime_version` binds the Qlib runtime; the research chain passes it to the runtime guard so a model trained under one Qlib version is never scored under another.
 6. **Prediction.** `PredictionBuilder` publishes prediction sets. `score_decision_dates` loads and scores reviewed `qlib_linear` and `qlib_lightgbm` artifacts. On a fresh Research Chain run it receives the owner-verified dataset frame and uses Qlib `StaticDataLoader` only for the requested dates; it reuses the training stage's full export-content verification because scoring does not read the `.bin` files. A resumed run or standalone call without that same-run verification hashes the export before scoring and retains the `.bin` `QlibDataLoader` path. The static path computes the same `unscorable_rows` count from the export instrument/date inventory without allocating a dense instrument-by-date frame. The Research Chain runner's artifact routing boundary is described in `docs/layer-architecture.md` §2.
@@ -70,23 +75,72 @@ The bounded candidate research path:
 so manifest identity, checksums, feature schema and declared split coverage are
 checked before model fitting. `select_lightgbm_candidate` in
 `src/uq/models/lightgbm_selection.py` requires the declared train, validation and
-test splits, rechecks purge/embargo separation, and caps the experiment at three
-candidate parameter sets. It selects only by mean daily cross-sectional RankIC
+test splits, rechecks purge/embargo separation, and caps one invocation at three
+distinct candidate parameter sets. The v2 diagnostic protocol accepts exactly
+four bounded LightGBM parameters per candidate; it does not let candidates
+override the fixed seed, thread count or objective. Each launched trial records
+its parameters and passed/failed status. A failed trial records the exception
+type and bounded reason; selection proceeds among successful trials. If every
+trial fails, the exception carries a failed receipt and the CLI writes that
+receipt without publishing a model or predictions. The CLI rejects an existing
+output directory so a failed run cannot leave a stale model alongside its
+receipt. On success it writes the model and prediction Parquet, reads both back
+against the receipt checksums, then writes the passed receipt last. It selects only by mean daily cross-sectional RankIC
 on validation, then refits the selected parameters on the train split, matching
 the baseline fit window, and
 emits test predictions. Test labels are not read for fitting, selection, or the
 receipt. The receipt binds dataset generation/digests, feature order, split
-windows, candidate scores and model/prediction checksums.
+windows, all launched candidates and failures, and successful model/prediction
+checksums.
+
+The selector checks infinities one feature at a time and adds its date helper to a shallow frame copy. Its train, validation and test slices still allocate their own data, but the check no longer holds a second full float64 panel and the date helper does not copy the verified full dataset. A regression confirms the input frame is unchanged.
+
+On the local 2022–2023 test-key diagnostic dataset, the frozen three-candidate selector chose 120 trees, 31 leaves, learning rate 0.03 and minimum leaf size 60 by 39 validation sessions. Its 1,094,263 test scores were compared with an actual Qlib `LinearModel` fitted through `StaticDataLoader` on the same 495,859 training rows. The Qlib diagnostic deliberately supplied no validation or test labels to the handler; it did not create a governed Qlib export or model artifact. Across 244 test sessions, mean daily RankIC was 0.04329 for Qlib linear and 0.02205 for LightGBM, with a paired HAC lag-4 mean difference of -0.02124 (t=-2.10). The v2 report under gitignored `data/trading-grade-history/reports/history-annual-predictive-pair-v2-20261122.json` binds both prediction checksums and a separate 244-row daily IC artifact; its readback recalculates the HAC values. No costed execution or independent production review follows from this predictive result.
+
+`scripts/run_lightgbm_selection_budget.py` is the governed diagnostic entry
+point. It reads the dataset through `DatasetWriter.read`, reserves one ordered
+set of one to three candidates per dataset generation **before fitting**, then
+publishes a passed or failed result. The reservation freezes the dataset
+generation/digests, feature order, three split windows, candidates, seed,
+thread count and budget. A later process cannot reserve the same dataset again,
+even if the earlier process stopped before publishing a result; an incomplete
+reservation is reported as incomplete rather than silently retried. Results
+bind the reservation and checksum the receipt and optional model/prediction
+files; the store verifies those files before atomic publication and on read.
+The store accepts a symlink-spelled root but rejects links within it. This is
+a **cross-run diagnostic budget**, scoped to one dataset generation. The older
+`select_lightgbm_candidate.py` remains a standalone per-invocation diagnostic
+path without that budget.
+
+An external reviewer may issue a signed `lightgbm_selection_v1` quality
+decision for a **passed** result generation and its manifest content digest.
+`scripts/publish_lightgbm_selection_credential.py` reads that decision from a
+separate JSON file; it never signs. The store verifies the reviewer's signature,
+all four required passed checks, the immutable result and its model/prediction
+files, then publishes a content-addressed credential. Credential readback
+repeats these checks. A failed selection cannot receive a credential. The
+binding is in the model quality registry and its updated trust-anchor digest;
+the repository's test key remains rejected in production runtime mode.
+`LightGBMSelectionStore.verify_for_training` compares an owning-reader dataset
+manifest and validated model definition against that signed result: dataset
+generation/digests, feature order, all three split windows, selected
+four-parameter set, selection metric, fixed seed and the single-thread runtime
+setting must match. It returns credential/result/definition generations and
+refuses changed parameters before fitting. Research request v10 calls this
+verifier after its dataset stage and checks the resulting model-run and artifact
+lineage again before publishing the research result.
 
 Use `--extra gbdt` for runtime installation; `dev` also includes LightGBM so
-regression tests exercise the model. Candidate selection remains a research
-receipt and does not make a model promotion decision.
+regression tests exercise the model. No independent real-data credential has
+been issued. V10's signed selection and model lineage has passed a synthetic
+Qlib end-to-end run with a test key; historical input quality and independent
+production review remain open.
 The regression in `tests/test_lightgbm_selection.py` changes only test labels and
 asserts that model bytes, selected parameters and test scores stay identical.
 
 ## Multiple Implementations / Entry Points
 
-- **Two trainers.** `ModelTrainer` (deterministic NumPy ridge, `regularized_linear` only) and `QlibRuntimeTrainer` (real Qlib model API). The Qlib one is only exercised where the Qlib extra is installed; in `.venv` its tests skip (28 of 1265), and in `.venv-qlib` they run (0 skips, 1293 passed).
+- **Two trainers.** `ModelTrainer` (deterministic NumPy ridge, `regularized_linear` only) and `QlibRuntimeTrainer` (real Qlib model API). The Qlib one is exercised where the Qlib extra is installed; Qlib-gated tests skip in an environment without that extra.
 - **Two label publication modes** — per-instrument (default) and `--combined` (one set covering all instruments). The research chain binds exactly one set, so an execute run needs `--combined`.
 - **Producers vs. read-only families.** For a v5 execute, publishers ship for factors, universe snapshots, label sets and feature preprocessing; `adjusted_price` and `backtest_config` have write-side APIs in `src/uq/research_chain/owning_contracts.py` (`AdjustedPriceDatasetStore` at `:89`, `BacktestConfigStore` at `:358`) but only test helpers call them today (`docs/user-guide.md` §7).
 - **Deprecated exporter.** `src/uq/exporters/qlib.py` is outside the accepted path; `src/uq/models/qlib_export.py` is the governed one.
@@ -96,6 +150,14 @@ asserts that model bytes, selected parameters and test scores stay identical.
 Each family is content-addressed and immutable: `<family>/generation=<id>/{manifest.json,data.parquet}` or the family-specific layout, with `generation_id` recomputed over the manifest minus itself and a manifest digest bound to the same payload. Publication takes a lock, writes a staging directory, reads the artifact back, and reconciles dtype/column/row/fingerprint against what the manifest declares before atomically renaming. An existing partition raises a conflict rather than being overwritten.
 
 Quality decisions are Ed25519-signed and bound to a subject generation; `bind_reviewed_quality_decision` refuses a decision that is not reviewed, not bound to this subject, or signed by a repository test-mode key while `UQ_RUNTIME_MODE=production` (`src/uq/runtime.py:34`).
+
+The model-quality registry includes passed-only review bindings for the four
+paper execution v2 families. The trust-anchor registry digest commits to these
+new policies while retaining the existing public test key; no v1 paper policy
+changes. `quality_decision.v1` and `model_quality_report.v2` accept the added
+binding names. The v2 paper stores enforce the exact check-name set and verify
+the signed subject on publication and readback. Production mode rejects the
+repository test key.
 
 ## Qlib export identity and read-time verification
 
@@ -220,6 +282,20 @@ because the identity is a content hash and does not encode the run.
 
 ## Verification Evidence
 
+- On 2026-11-22, the retrospective 2022–2023 Alpha158 sample candidate was
+  independently recomputed from all 424 owning-read factor partitions, the
+  governed daily membership set and the published label set. Of 2,097,277
+  factor rows, 1,860,305 belonged to visible members; 23,338 absent label
+  keys and 24,628 null labels left 1,812,339 selected rows over 419 sessions.
+  Every selected feature and label value matched the candidate. A separate
+  test-key diagnostic decision then authorized an isolated
+  `SampleConstructionStore` publication; `read_frame` verified the signed
+  quality binding, data checksum and logical fingerprint. Its generation is
+  `f556e7f6ddc7a57a43294b5200e5b1853c1c84709ecc06cb6702a84173ac8a79`.
+  Evidence is under gitignored `data/trading-grade-history/reports/`.
+  Historical vendor vintage and strict PIT remain unverified, and this test
+  signature is not independent production quality approval. No annual model
+  dataset or comparison was published by this step.
 - 2026-11-03 worktree based on HEAD `334a12c84bc22698d065e215f846365a1f93c5b4`: Qlib train-only handler bounds, configured worker count, and CLI forwarding/rejection were covered by targeted tests (8 passed); `.venv/bin/python -m pytest` → `1658 passed, 38 skipped, 329 warnings`; `.venv-qlib/bin/python -m pytest` → `1695 passed, 1 skipped, 332 warnings`. A separate Qlib 0.9.7 full-input read benchmark loaded 1,230,325 train rows across 5,276 instruments and 158 columns in 365.766 seconds at 4 workers; this excludes model fitting and export verification, so it is not a full model-stage timing.
 - `.venv/bin/python -m pytest` → `1191 passed, 25 skipped`; `.venv-qlib/bin/python -m pytest` → `1216 passed, 0 skipped`. Counts updated by the change that adds the read-time provider-URI verification section above.
 - The 2026-10-31 worktree at HEAD `cd1befb4b5fcbe954e16aea148cc2332dbc1dc21` ran `.venv/bin/python -m pytest` → `1537 passed, 33 skipped` and `.venv-qlib/bin/python -m pytest` → `1569 passed, 1 skipped`; `tests/test_factor_neutralization.py` covers the owning exposure/preprocessing v2 dataset replay path as well as residualization. The historical counts above remain tied to the earlier verification.
@@ -230,8 +306,14 @@ because the identity is a content hash and does not encode the run.
 - Release binding: `evidence/research-chain/release/release-record.json` binds v0.8 to `release_head` `9f208267e585b0f95a219af2dd3f9367a5fb4d3e`, CI run `34004669663`, 10 covered environment cells, and declares the factor-layer reference-price provenance limitation.
 - Quality-decision trust anchors: `config/model-quality-trust-anchor.v1.json`, `config/risk-review-trust-anchor.v1.json`, `config/research-stage-plan-review-anchor.v1.json`, `config/research-stage-plan-review-anchor.v3.json`, `config/research-stage-plan-review-anchor.v4.json`, `config/research-stage-plan-review-anchor.v5.json`.
 
+- 2026-11-13 uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`: bounded LightGBM selection v2 candidate/failure and CLI receipt readback regressions, `.venv/bin/python -m pytest tests/test_lightgbm_selection.py tests/test_select_lightgbm_candidate_cli.py -q` → 15 passed; `.venv/bin/python -m pytest` → 1,801 passed, 41 skipped, 329 warnings. The Qlib full suite and release gate were not run for this independent diagnostic selector change.
+- 2026-11-13, same HEAD with uncommitted diagnostic budget store: `.venv/bin/python -m pytest tests/test_lightgbm_selection_store.py tests/test_lightgbm_selection.py tests/test_select_lightgbm_candidate_cli.py -q --tb=short` → 22 passed; `.venv/bin/python -m pytest` → 1,808 passed, 41 skipped, 329 warnings. The full run preceded the final documentation-only evidence re-pin; the source-pin test was rerun after that re-pin. Qlib full suite, live data and release gate were not run for this selector/store change.
+- 2026-11-13, same HEAD with external selection credential binding: `.venv/bin/python -m pytest tests/test_lightgbm_selection_store.py tests/test_trading_grade_source_pins.py -q --tb=short` completed with exit 0 (the extra `-q` suppressed the summary); `.venv-qlib/bin/python -m pytest tests/test_research_v9_full_execute.py -q --tb=short` completed with exit 0 (summary likewise suppressed); `.venv/bin/python -m pytest` → 1,811 passed, 41 skipped, 329 warnings in 194.26 seconds. The full run preceded the final documentation-only evidence re-pin. Qlib full suite, real independent review, live data and release gate were not run.
+- 2026-11-13, same HEAD with the pre-training signed-selection verifier: `.venv/bin/python -m pytest tests/test_lightgbm_selection_store.py --tb=short` → 11 passed; `.venv/bin/python -m pytest` → 1,812 passed, 41 skipped, 329 warnings in 173.60 seconds. The full run preceded the final documentation-only evidence re-pin. No Qlib training behavior or release contract changed in this step; Qlib full suite, live data and release gate were not run.
+- 2026-11-13, same HEAD with uncommitted v10 research binding: `.venv/bin/python -m pytest` → 1,815 passed, 42 skipped, 329 warnings; `.venv-qlib/bin/python -m pytest` → 1,856 passed, 1 skipped, 332 warnings. The Qlib suite includes a signed-selection synthetic full runner execute and model-run readback tamper rejection. Both full runs preceded final documentation-only source re-pinning. Live data, independent production review and the release gate were not run.
+
 ## Unknowns and Pending Confirmation
 
-- `UNKNOWN`: a Signal/Inference layer that loads a published artifact and produces daily scores automatically does not exist; prediction scores are still supplied externally as `scores-json` (`docs/layer-architecture.md` §5).
+- A standalone always-on Signal/Inference service is not provided. Within Research Chain, prediction scores can be supplied through `--scores-json` or inferred from the reviewed artifact trained by that run (`src/uq/research_chain/cli.py`, `src/uq/research_chain/adapters.py`).
 - `UNKNOWN`: no approved historical source currently supplies point-in-time industry, market-cap and liquidity exposures. Synthetic test fixtures prove the pipeline contract only; they are not production data.
 - `UNKNOWN`: coverage of `QlibRuntimeTrainer` rejection paths (single train split, export calendar not covering the window) in an environment without Qlib — those paths only execute under the Qlib extra, so `.venv` green is not evidence for them.

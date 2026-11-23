@@ -84,8 +84,10 @@ def test_fold_targets_are_reloaded_from_each_verified_backtest_and_cover_oos(mon
             binding = expected_manifests[source]
             bindings.append({'decision_date': day, 'generation_id': binding['generation_id'],
                              'manifest_digest_sha256': binding['manifest_digest_sha256']})
+        version = 3 if record['fold_id'] == 'fold-0' else 4
         return ({'manifest_digest_sha256': record['backtest_manifest_digest_sha256'],
-                 'target_weight_bindings': bindings}, {'contract_version': 3, 'cost_model': {}}, {})
+                 'target_weight_bindings': bindings},
+                {'contract_version': version, 'cost_model': {}}, {})
 
     class FakeTargetWeightStore:
         def __init__(self, root):
@@ -110,6 +112,7 @@ def test_fold_targets_are_reloaded_from_each_verified_backtest_and_cover_oos(mon
     assert [source['decision_date'] for source in sources] == days
     assert all(frame['weight'].tolist() == [0.1] for frame in partitions.values())
     assert len(configs) == 2
+    assert [config['contract_version'] for config in configs] == [3, 4]
     monkeypatch.setattr(continuous, '_verified_target_weights', lambda _root, generation, day: (
         {**expected_manifests[(generation, day)], 'manifest_digest_sha256': '0' * 64},
         pd.DataFrame({'instrument': [NAME], 'weight': [0.1]}),
@@ -121,8 +124,13 @@ def test_fold_targets_are_reloaded_from_each_verified_backtest_and_cover_oos(mon
 @pytest.mark.parametrize(
     'terminal_suspended,expected_liquidation', [(False, True), (True, False)]
 )
+@pytest.mark.parametrize('rebalance_interval', [1, 2])
+@pytest.mark.parametrize('replay_version,pending_settlement,source_fold_version', [
+    (3, False, 3), (4, False, 3), (4, True, 3), (4, False, 4),
+])
 def test_continuous_replay_uses_one_v3_engine_account_and_attempts_terminal_liquidation(
-    monkeypatch, tmp_path, terminal_suspended, expected_liquidation,
+    monkeypatch, tmp_path, terminal_suspended, expected_liquidation, rebalance_interval,
+    replay_version, pending_settlement, source_fold_version,
 ):
     from uq.backtest.engine import BacktestResultStore
 
@@ -165,6 +173,35 @@ def test_continuous_replay_uses_one_v3_engine_account_and_attempts_terminal_liqu
                                     'suspended': [False] * len(replay_dates)}),
         'corporate_action': pd.DataFrame({'date': [replay_dates[0]], 'instrument': ['000001.XSHE']}),
     }
+    if replay_version == 4:
+        from uq.backtest.corporate_actions import (
+            ACTION_EVENT_COLUMNS, dividend_coverage_row, rights_issue_coverage_row,
+        )
+        from tests.test_backtest_v4_corporate_action_engine import MODEL
+
+        record_date = (plan['folds'][-1]['test_dates'][-1] if pending_settlement
+                       else plan['folds'][0]['test_dates'][-1])
+        ex_date = (replay_dates[-2] if pending_settlement
+                   else plan['folds'][1]['test_dates'][0])
+        pay_date = '2021-01-04' if pending_settlement else plan['folds'][1]['test_dates'][2]
+        dividend = {
+            'event_type': 'dividend', 'event_id': 'a' * 64, 'instrument': NAME,
+            'record_date': record_date, 'ex_date': ex_date, 'pay_date': pay_date,
+            'div_listdate': pay_date, 'cash_div_after_tax': .1, 'stock_div_per_share': .1,
+            'source_announcement_date': replay_dates[0],
+            'implementation_announcement_date': record_date,
+            'source_record_id': 'a' * 64, 'source_approval_ref': 'test-only-dividend',
+            'reason': 'implemented_dividend', 'window_start': None, 'window_end': None,
+            'coverage_complete': None,
+        }
+        market_frames.pop('corporate_action')
+        market_frames['corporate_action_events'] = pd.DataFrame([
+            dividend,
+            rights_issue_coverage_row(start_date=replay_dates[0], end_date=replay_dates[-1],
+                                      source_approval_ref='test-only-rights'),
+            dividend_coverage_row(start_date=replay_dates[0], end_date=replay_dates[-1],
+                                  source_approval_ref='test-only-dividend'),
+        ], columns=ACTION_EVENT_COLUMNS)
     for kind, frame in market_frames.items():
         published = market.publish(
             frame, dataset_type=kind, window_start=date.fromisoformat(replay_dates[0]),
@@ -176,6 +213,11 @@ def test_continuous_replay_uses_one_v3_engine_account_and_attempts_terminal_liqu
                 'generation_id': published['generation_id'],
                 'checksum_sha256': published['data_checksum_sha256'],
             }
+        elif kind == 'corporate_action_events':
+            bindings['corporate_action_binding'] = {
+                'dataset_type': kind, 'dataset_generation_id': published['generation_id'],
+                'data_checksum_sha256': published['data_checksum_sha256'],
+            }
         else:
             bindings[kind + '_binding'] = {
                 'dataset_generation_id': published['generation_id'],
@@ -183,6 +225,12 @@ def test_continuous_replay_uses_one_v3_engine_account_and_attempts_terminal_liqu
             }
 
     config = dict(template)
+    config['contract_version'] = replay_version
+    if replay_version == 4:
+        config['corporate_action_model'] = MODEL
+    config['execution_model'] = {
+        **template['execution_model'], 'rebalance_every_n_sessions': rebalance_interval,
+    }
     config.update(bindings)
     config['start_date'], config['end_date'] = replay_dates[0], replay_dates[-1]
     config['initial_capital'] = 100_000.
@@ -224,8 +272,12 @@ def test_continuous_replay_uses_one_v3_engine_account_and_attempts_terminal_liqu
             'manifest_digest_sha256': published['manifest_digest_sha256'],
             'weights_checksum_sha256': published['weights_checksum_sha256'],
         })
+    source_fold_config = dict(config)
+    if source_fold_version == 3 and replay_version == 4:
+        source_fold_config['contract_version'] = 3
+        source_fold_config.pop('corporate_action_model')
     monkeypatch.setattr(continuous, '_fold_targets', lambda _plan, _attempt: (
-        weight_partitions, sources, [config for _ in _plan['folds']],
+        weight_partitions, sources, [source_fold_config for _ in _plan['folds']],
     ))
 
     outcome = continuous.run_continuous_walk_forward_backtest(
@@ -239,23 +291,62 @@ def test_continuous_replay_uses_one_v3_engine_account_and_attempts_terminal_liqu
     assert result['period_end'] == replay_dates[-1]
     assert [item['decision_date'] for item in result['target_weight_bindings']] == oos_dates
     assert len(artifacts['equity_curve']) == len(replay_dates)
+    scheduled_decisions = (
+        set(oos_dates) if rebalance_interval == 1
+        else continuous._fold_scheduled_decisions(plan, weight_partitions, rebalance_interval)
+    )
+    expected_execution_dates = {
+        replay_dates[replay_dates.index(day) + 1] for day in scheduled_decisions
+    }
+    assert set(artifacts['daily_metrics'].loc[
+        artifacts['daily_metrics']['rebalance_scheduled'], 'date'
+    ]) == expected_execution_dates
     # The account carries holdings across folds, then makes a final guarded sale.
-    assert artifacts['fills']['filled_shares'].gt(0).sum() == (3 if expected_liquidation else 2)
+    if replay_version == 3:
+        assert artifacts['fills']['filled_shares'].gt(0).sum() == (3 if expected_liquidation else 2)
+    else:
+        equity = artifacts['equity_curve'].set_index('date')
+        assert equity.loc[ex_date, 'cash_receivable'] > 0.
+        assert equity.loc[ex_date, 'share_receivable_value'] > 0.
+        if not pending_settlement:
+            assert equity.loc[pay_date, 'cash_receivable'] == 0.
+            assert equity.loc[pay_date, 'share_receivable_value'] == 0.
+        action_events = set(artifacts['corporate_actions']['event'])
+        assert {'record_date_entitlement_locked', 'ex_date_receivable'} <= action_events
+        if pending_settlement:
+            assert 'cash_paid' not in action_events
+            assert 'shares_listed_t1_locked' not in action_events
+        else:
+            assert {'cash_paid', 'shares_listed_t1_locked'} <= action_events
     assert artifacts['fills']['date'].iloc[-1] == replay_dates[-1]
     assert artifacts['fills']['side'].iloc[-1] == 'sell'
     terminal_value = float(artifacts['equity_curve']['holdings_value'].iloc[-1])
     assert (terminal_value <= 1e-8) is expected_liquidation
     receipt = json.loads(Path(outcome['receipt_path']).read_text(encoding='utf-8'))
-    assert receipt['record_version'] == 2
+    assert receipt['record_version'] == (3 if replay_version == 4 else 2)
     assert receipt['terminal_liquidation_attempted'] is True
-    assert receipt['terminal_liquidation'] is expected_liquidation
+    assert receipt['terminal_liquidation'] is (expected_liquidation and not pending_settlement)
     assert receipt['terminal_liquidation_decision_date'] == replay_dates[-2]
     assert receipt['terminal_liquidation_execution_date'] == replay_dates[-1]
     assert receipt['terminal_remaining_holdings_value'] == terminal_value
     if not expected_liquidation:
         assert terminal_value > 0.
         assert receipt['terminal_liquidation_unfilled_statuses'] == ['skipped_suspended']
-    assert receipt['capital_semantics'] == 'single_backtest_engine_run_continuous_cash_and_holdings'
+    assert receipt['capital_semantics'] == (
+        'single_backtest_engine_run_continuous_cash_holdings_and_receivables'
+        if replay_version == 4 else 'single_backtest_engine_run_continuous_cash_and_holdings'
+    )
+    if replay_version == 4:
+        assert receipt['source_fold_contract_versions'] == [source_fold_version] * len(plan['folds'])
+        assert receipt['corporate_action_binding'] == config['corporate_action_binding']
+        assert outcome['terminal_cash_receivable_cny'] == receipt['terminal_cash_receivable_cny']
+        assert outcome['terminal_share_receivable_value_cny'] == receipt['terminal_share_receivable_value_cny']
+        if pending_settlement:
+            assert receipt['terminal_cash_receivable_cny'] > 0.
+            assert receipt['terminal_share_receivable_value_cny'] > 0.
+        else:
+            assert receipt['terminal_cash_receivable_cny'] == 0.
+            assert receipt['terminal_share_receivable_value_cny'] == 0.
     assert continuous.WalkForwardContinuousStore(walk_root).read(
         outcome['backtest_result_generation_id']) == receipt
     assert outcome['trading_acceptance'] == 'not_certified_by_continuous_replay'
@@ -271,6 +362,45 @@ def test_continuous_replay_uses_one_v3_engine_account_and_attempts_terminal_liqu
         continuous.WalkForwardContinuousStore(walk_root).read(
             outcome['backtest_result_generation_id'])
     receipt_path.write_text(json.dumps(receipt, sort_keys=True) + '\n', encoding='utf-8')
+    if replay_version == 4:
+        forged_receipt = {
+            **receipt,
+            'corporate_action_binding': {
+                **receipt['corporate_action_binding'], 'dataset_generation_id': '0' * 64,
+            },
+        }
+        forged_receipt['checksum_sha256'] = sha256_json({
+            key: value for key, value in forged_receipt.items() if key != 'checksum_sha256'
+        })
+        receipt_path.write_text(json.dumps(forged_receipt, sort_keys=True) + '\n', encoding='utf-8')
+        with pytest.raises(ContractError, match='v4 corporate-action binding mismatch'):
+            continuous.WalkForwardContinuousStore(walk_root).read(
+                outcome['backtest_result_generation_id'])
+        receipt_path.write_text(json.dumps(receipt, sort_keys=True) + '\n', encoding='utf-8')
+
+        forged_receipt = {**receipt, 'terminal_cash_receivable_cny': 12345.}
+        forged_receipt['checksum_sha256'] = sha256_json({
+            key: value for key, value in forged_receipt.items() if key != 'checksum_sha256'
+        })
+        receipt_path.write_text(json.dumps(forged_receipt, sort_keys=True) + '\n', encoding='utf-8')
+        with pytest.raises(ContractError, match='terminal receivables do not recompute'):
+            continuous.WalkForwardContinuousStore(walk_root).read(
+                outcome['backtest_result_generation_id'])
+        receipt_path.write_text(json.dumps(receipt, sort_keys=True) + '\n', encoding='utf-8')
+
+        verified_result = continuous._verified_result
+
+        def wrong_schedule(root, generation):
+            manifest, reviewed_config, frames = verified_result(root, generation)
+            daily = frames['daily_metrics'].copy()
+            daily['rebalance_scheduled'] = False
+            return manifest, reviewed_config, {**frames, 'daily_metrics': daily}
+
+        with monkeypatch.context() as patch:
+            patch.setattr(continuous, '_verified_result', wrong_schedule)
+            with pytest.raises(ContractError, match='daily schedule differs from fold phase'):
+                continuous.WalkForwardContinuousStore(walk_root).read(
+                    outcome['backtest_result_generation_id'])
 
     from uq.backtest.engine import BacktestEngine
     monkeypatch.setattr(BacktestEngine, 'run', lambda *_args, **_kwargs: pytest.fail('retry must read existing replay'))
@@ -281,6 +411,9 @@ def test_continuous_replay_uses_one_v3_engine_account_and_attempts_terminal_liqu
     )
     assert retried['status'] == 'continuous_backtest_reused'
     assert retried['backtest_result_generation_id'] == outcome['backtest_result_generation_id']
+    if replay_version == 4:
+        assert retried['terminal_cash_receivable_cny'] == receipt['terminal_cash_receivable_cny']
+        assert retried['terminal_share_receivable_value_cny'] == receipt['terminal_share_receivable_value_cny']
 
 
 def test_continuous_replay_rejects_partial_attempt_before_reading_weights(tmp_path, monkeypatch):

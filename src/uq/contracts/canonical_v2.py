@@ -16,7 +16,8 @@ from typing import Any
 import pandas as pd
 
 from .gate_contracts import canonical_json, canonical_v2_identities, sha256_bytes, sha256_json, validate_contract
-from .manifest import schema_file_checksum, validate_canonical_v2_manifest
+from .manifest import load_canonical_manifest, schema_file_checksum, validate_canonical_v2_manifest
+from .paths import reject_symlinks_within
 from .schema import Schema
 from ..errors import ContractError
 
@@ -266,6 +267,40 @@ def read_canonical_v2(
             raise ContractError(f"canonical-v2 dtype mismatch: {column}")
     schema.validate(frame)
     return frame
+
+
+def read_canonical_partition(root: Path, schema: Schema, partition_date: date) -> pd.DataFrame:
+    """Dispatch a governed canonical read by manifest version.
+
+    The generic v1 reader accepts a v2 manifest's basic shape but does not
+    verify its bound quality report. Consumers of mixed historical roots must
+    select the v2 owning reader explicitly.
+    """
+    partition = root / "canonical" / schema.dataset / schema.version / f"date={partition_date.isoformat()}"
+    manifest_path = partition / "manifest.json"
+    data_path = partition / "data.parquet"
+    for path in (partition, manifest_path, data_path):
+        reject_symlinks_within(root, path, label="canonical partition")
+    try:
+        manifest = load_canonical_manifest(json.loads(manifest_path.read_text(encoding="utf-8")))
+        if (manifest["dataset"] != schema.dataset
+                or manifest["schema_version"] != schema.version
+                or manifest["partition_date"] != partition_date.isoformat()):
+            raise ContractError(f"canonical manifest does not match {partition_date}")
+        if manifest["schema_checksum_sha256"] != schema_file_checksum(schema.source_path):
+            raise ContractError(f"canonical schema checksum mismatch for {partition_date}")
+        if manifest["manifest_version"] == 2:
+            report_path = root / "reports" / "canonical_v2" / manifest["generation_id"] / "report.json"
+            reject_symlinks_within(root, report_path, label="canonical quality report")
+            anchor = sha256_bytes(manifest["generation_id"].encode("ascii"))
+            return read_canonical_v2(root, schema, partition_date, expected_anchor=anchor)
+        from ..store.reader import ManifestFirstReader
+
+        return ManifestFirstReader(root).read(schema, partition_date)
+    except ContractError:
+        raise
+    except (OSError, UnicodeError, ValueError, TypeError, KeyError) as exc:
+        raise ContractError(f"canonical partition {partition_date} is unavailable or malformed") from exc
 
 
 @dataclass(frozen=True)

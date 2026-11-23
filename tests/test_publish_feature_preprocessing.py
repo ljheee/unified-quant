@@ -219,6 +219,27 @@ def test_publishes_an_artifact_the_governed_store_can_read_back(tmp_path: Path) 
     assert report["binding"]["family"] == "feature_preprocessing"
 
 
+def test_review_candidate_is_readable_and_does_not_publish(tmp_path: Path) -> None:
+    partition = _prepare(tmp_path)
+    argv = _argv(
+        tmp_path, drop=False, decisions=tmp_path / "unused.json", partition=partition
+    )
+    decision_index = argv.index("--quality-decisions-json")
+    argv[decision_index:decision_index + 2] = [
+        "--candidate-frame-out", str(tmp_path / "candidate.parquet")
+    ]
+    assert module.main(argv) == 0
+    report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+    assert report["review_status"] == "pending_external_quality_decision"
+    assert report["preprocessing_manifest"]["generation_id"] == _expected_generation(
+        tmp_path, False, False
+    )
+    frame = pd.read_parquet(tmp_path / "candidate.parquet")
+    assert len(frame) == len(_factor_frame())
+    assert not (tmp_path / "governed" / "feature_preprocessing").exists()
+    assert not (tmp_path / "governed" / "feature_schemas").exists()
+
+
 def test_the_artifact_never_signs_its_own_review(tmp_path: Path) -> None:
     partition = _prepare(tmp_path)
     decisions = _decision_document(tmp_path, _expected_generation(tmp_path, False, False))

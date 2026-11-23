@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -37,6 +38,25 @@ def _terminal_liquidation_mode(
     ):
         raise ContractError("walk-forward receipt does not authorize matching terminal-liquidation replay")
     return True
+
+
+def _terminal_liquidation_completed(
+    config: dict[str, Any], frames: dict[str, pd.DataFrame], attempted: bool,
+) -> bool | None:
+    if not attempted:
+        return None
+    equity = frames['equity_curve']
+    if equity.empty:
+        return None
+    fields = ['holdings_value']
+    if config['contract_version'] == 4:
+        fields.extend(('cash_receivable', 'share_receivable_value'))
+    if any(field not in equity for field in fields):
+        raise ContractError('benchmark terminal account is missing holdings or receivables')
+    values = [float(equity[field].iloc[-1]) for field in fields]
+    if any(not math.isfinite(value) or value < 0 for value in values):
+        raise ContractError('benchmark terminal account has invalid holdings or receivables')
+    return all(value <= 1e-8 for value in values)
 
 
 def publish_benchmark_backtest(
@@ -141,7 +161,7 @@ def publish_benchmark_backtest(
         schedule = normalize_action_events(
             corporate, start_date=start_date, end_date=end_date, trading_dates=calendar_dates,
         )
-        corporate_action_instruments = schedule["rights_issue_instruments"]
+        corporate_action_instruments = schedule["excluded_instruments"]
         corporate_action_events = corporate
     else:
         corporate = market_store.read_frame(
@@ -304,7 +324,10 @@ def publish_benchmark_backtest(
         if existing_manifest != result_manifest:
             raise ContractError("existing benchmark result differs from retry") from exc
         try:
-            for name in ("equity_curve", "daily_metrics", "fills"):
+            names = ("equity_curve", "daily_metrics", "fills")
+            if config['contract_version'] == 4:
+                names += ("corporate_actions",)
+            for name in names:
                 pd.testing.assert_frame_equal(
                     existing_frames[name].reset_index(drop=True),
                     result_frames[name].reset_index(drop=True),
@@ -327,10 +350,8 @@ def publish_benchmark_backtest(
         "window": {"start_date": start_date, "end_date": end_date},
         "decision_dates": schedule_dates,
         "terminal_liquidation_attempted": terminal_liquidation,
-        "terminal_liquidation_completed": (
-            float(result_frames["equity_curve"]["holdings_value"].iloc[-1]) <= 1e-8
-            if terminal_liquidation and not result_frames["equity_curve"].empty
-            else None
+        "terminal_liquidation_completed": _terminal_liquidation_completed(
+            config, result_frames, terminal_liquidation,
         ),
         "membership_precision": "monthly_approximation",
         "signed_by_publisher": False,

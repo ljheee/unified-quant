@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import uuid
+from collections.abc import Sequence
 from datetime import date, datetime, time, timezone
 from pathlib import Path
 from typing import Any
@@ -229,26 +230,40 @@ class FactorStore:
 
     def read_manifest(self, generation_id: str) -> dict[str, Any]:
         """Read and verify a factor manifest by its stable generation id."""
-        if not isinstance(generation_id, str) or not re.fullmatch(r"[0-9a-f]{64}", generation_id):
-            raise ContractError("invalid factor generation id")
+        return self.read_manifests([generation_id])[generation_id]
+
+    def read_manifests(self, generation_ids: Sequence[str]) -> dict[str, dict[str, Any]]:
+        """Resolve several generations with one store traversal, then verify each one."""
+        for generation_id in generation_ids:
+            if not isinstance(generation_id, str) or not re.fullmatch(r"[0-9a-f]{64}", generation_id):
+                raise ContractError("invalid factor generation id")
+        requested = list(dict.fromkeys(generation_ids))
+        if not requested:
+            return {}
+        wanted = set(requested)
         base = self.root / "factors"
-        matches: list[Path] = []
+        matches: dict[str, list[Path]] = {generation_id: [] for generation_id in requested}
         if base.exists():
             for path in base.rglob("manifest.json"):
                 partition = path.parent
                 if any(item.startswith(".") for item in partition.relative_to(base).parts):
                     continue
                 try:
-                    document = json.loads(path.read_text())
+                    document = json.loads(path.read_text(encoding="utf-8"))
                 except (OSError, json.JSONDecodeError):
                     continue
-                if document.get("generation_id") == generation_id:
-                    matches.append(partition)
-        if not matches:
-            raise ContractError(f"unpublished factor manifest: {generation_id}")
-        if len(matches) > 1:
-            raise ContractError(f"ambiguous factor manifest generation: {generation_id}")
-        return _read_verified_factor_manifest(matches[0])
+                generation_id = document.get("generation_id")
+                if isinstance(generation_id, str) and generation_id in wanted:
+                    matches[generation_id].append(partition)
+        verified: dict[str, dict[str, Any]] = {}
+        for generation_id in requested:
+            paths = matches[generation_id]
+            if not paths:
+                raise ContractError(f"unpublished factor manifest: {generation_id}")
+            if len(paths) > 1:
+                raise ContractError(f"ambiguous factor manifest generation: {generation_id}")
+            verified[generation_id] = _read_verified_factor_manifest(paths[0])
+        return verified
 
     def manifest_path(self, generation_id: str) -> Path:
         """Return the verified factor manifest path inside the owning store."""

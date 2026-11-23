@@ -103,6 +103,58 @@ def test_audit_rejects_an_interior_raw_partition_missing_from_the_governed_calen
         )
 
 
+def test_audit_refuses_missing_v2_quality_report(tmp_path, monkeypatch):
+    bars = tmp_path / 'bars'
+    labels = tmp_path / 'labels'
+    _publish_bars(bars)
+    _patch_listing_dates(monkeypatch)
+    calendar = _publish_governed_calendar(bars)
+    publication = tmp_path / 'publication.json'
+    module.main([
+        '--bars-root', str(bars), '--label-root', str(labels),
+        '--start', DATES[0].date().isoformat(), '--end', DATES[-1].date().isoformat(),
+        '--combined', '--out', str(publication),
+    ] + _delisting_cli_args(tmp_path) + [
+        '--calendar-root', str(bars), '--calendar-generation', calendar['generation_id'],
+        '--calendar-checksum', calendar['data_checksum_sha256'],
+    ])
+    generation = json.loads(publication.read_text())['records'][0]['label_generation_id']
+    first = bars / 'canonical/bars_daily/v2' / f'date={DATES[0].date().isoformat()}'
+    manifest = json.loads((first / 'manifest.json').read_text())
+    shutil.rmtree(bars / 'reports/canonical_v2' / manifest['generation_id'])
+    with pytest.raises(ContractError, match='missing quality report'):
+        audit_label_legs(
+            bars, labels, generation, DATES[0].date().isoformat(), DATES[-1].date().isoformat(),
+            calendar_generation_id=calendar['generation_id'],
+            calendar_checksum_sha256=calendar['data_checksum_sha256'],
+        )
+
+
+def test_audit_ignores_unselected_instrument_with_missing_factor(tmp_path, monkeypatch):
+    bars = tmp_path / 'bars'
+    labels = tmp_path / 'labels'
+    _publish_bars(bars, null_adjustment_instruments={'000001.XSHE'})
+    _patch_listing_dates(monkeypatch)
+    calendar = _publish_governed_calendar(bars)
+    publication = tmp_path / 'publication.json'
+    module.main([
+        '--bars-root', str(bars), '--label-root', str(labels),
+        '--start', DATES[0].date().isoformat(), '--end', DATES[-1].date().isoformat(),
+        '--instrument', '600000.XSHG', '--out', str(publication),
+    ] + _delisting_cli_args(tmp_path) + [
+        '--calendar-root', str(bars), '--calendar-generation', calendar['generation_id'],
+        '--calendar-checksum', calendar['data_checksum_sha256'],
+    ])
+    generation = json.loads(publication.read_text())['records'][0]['label_generation_id']
+    result = audit_label_legs(
+        bars, labels, generation, DATES[0].date().isoformat(), DATES[-1].date().isoformat(),
+        calendar_generation_id=calendar['generation_id'],
+        calendar_checksum_sha256=calendar['data_checksum_sha256'],
+    )
+    assert result['published_label_rows'] == len(DATES)
+    assert result['raw_sessions_match_governed_calendar'] is True
+
+
 def test_audit_rejects_a_non_null_label_whose_instrument_grid_skips_a_governed_session(
     tmp_path, monkeypatch
 ):

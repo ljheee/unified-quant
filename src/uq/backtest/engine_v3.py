@@ -145,7 +145,7 @@ def _run_versioned(
                 window_start=config['start_date'], window_end=config['end_date'],
                 dataset_version=version,
             ) == binding['dataset_generation_id']
-            for version in ('1.0.0', '2.0.0')
+            for version in ('1.0.0', '2.0.0', '3.0.0', '4.0.0', '5.0.0')
         ):
             raise ContractError('v4 corporate-action event panel differs from config binding')
     elif corporate_action_events is not None:
@@ -181,7 +181,7 @@ def _run_versioned(
             trading_dates=dates,
         )
     unsupported_action_instruments = (
-        action_schedule['rights_issue_instruments'] if action_schedule is not None else set()
+        action_schedule['excluded_instruments'] if action_schedule is not None else set()
     )
     risk = config['risk_constraints']
     drawdown_stop = risk.get('max_drawdown_stop')
@@ -224,10 +224,17 @@ def _run_versioned(
     action_by_id = ({event['event_id']: event for event in action_schedule['dividend_events']}
                     if action_schedule is not None else {})
     if action_schedule is not None:
-        for coverage_key, ledger_event in (
+        coverage_entries = [
             ('dividend_coverage', 'dividend_source_coverage'),
             ('rights_issue_coverage', 'rights_issue_exclusion_coverage'),
-        ):
+        ]
+        if action_schedule['special_action_coverage'] is not None:
+            coverage_entries.append(('special_action_coverage', 'special_action_exclusion_coverage'))
+        if action_schedule['dividend_resolution_coverage'] is not None:
+            coverage_entries.append(('dividend_resolution_coverage', 'same_day_dividend_resolution_coverage'))
+        if action_schedule['pure_share_cash_coverage'] is not None:
+            coverage_entries.append(('pure_share_cash_coverage', 'pure_share_zero_cash_coverage'))
+        for coverage_key, ledger_event in coverage_entries:
             coverage = action_schedule[coverage_key]
             action_ledger.append({
                 'date': config['start_date'], 'event_id': coverage['event_id'],

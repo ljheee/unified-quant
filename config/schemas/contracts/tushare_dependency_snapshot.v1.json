@@ -19,8 +19,12 @@
     "snapshot_version": {"const": 1},
     "dataset": {
       "enum": [
+        "daily",
+        "adj_factor",
         "stock_basic",
         "suspend_d",
+        "stk_limit",
+        "namechange",
         "daily_basic",
         "index_classify",
         "index_member_all",

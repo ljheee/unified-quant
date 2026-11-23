@@ -6,7 +6,7 @@ import pytest
 
 from uq.contracts.model_layer import model_manifest_identities
 from uq.errors import ContractError
-from uq.models.lightgbm_selection import select_lightgbm_candidate
+from uq.models.lightgbm_selection import LightGBMSelectionFailed, select_lightgbm_candidate
 
 
 def _manifest() -> dict:
@@ -97,6 +97,14 @@ def test_test_labels_do_not_change_selected_candidate_or_test_scores() -> None:
     assert ordinary.model_text == altered.model_text
 
 
+def test_selector_does_not_mutate_the_verified_dataset_frame() -> None:
+    frame = _frame()
+    original = frame.copy()
+    _run(frame)
+    pd.testing.assert_frame_equal(frame, original)
+    assert "_day" not in frame.columns
+
+
 def test_candidate_budget_and_feature_order_are_enforced() -> None:
     with pytest.raises(ContractError, match="trial budget"):
         select_lightgbm_candidate(
@@ -114,3 +122,71 @@ def test_seed_and_thread_count_require_real_integers(parameter, value) -> None:
     with pytest.raises(ContractError, match="seed must be non-negative"):
         select_lightgbm_candidate(dataset_manifest=_manifest(), dataset_frame=_frame(),
                                   **{parameter: value})
+
+
+@pytest.mark.parametrize("parameters", [
+    {"n_estimators": True, "num_leaves": 5, "learning_rate": 0.1, "min_child_samples": 5},
+    {"n_estimators": 1001, "num_leaves": 5, "learning_rate": 0.1, "min_child_samples": 5},
+    {"n_estimators": 8, "num_leaves": 5, "learning_rate": 0.0, "min_child_samples": 5},
+    {"n_estimators": 8, "num_leaves": 5, "learning_rate": 0.1,
+     "min_child_samples": 5, "random_state": 99},
+])
+def test_candidate_parameters_cannot_escape_the_bounded_protocol(parameters) -> None:
+    with pytest.raises(ContractError, match="LightGBM candidate 0"):
+        select_lightgbm_candidate(dataset_manifest=_manifest(), dataset_frame=_frame(),
+                                  candidates=[parameters])
+
+
+def test_failed_candidate_is_recorded_and_later_candidate_can_win(monkeypatch) -> None:
+    lightgbm = pytest.importorskip("lightgbm")
+    original = lightgbm.LGBMRegressor
+
+    def fail_first(**kwargs):
+        if kwargs["n_estimators"] == 8:
+            raise ValueError("synthetic candidate failure")
+        return original(**kwargs)
+
+    monkeypatch.setattr(lightgbm, "LGBMRegressor", fail_first)
+    result = select_lightgbm_candidate(
+        dataset_manifest=_manifest(), dataset_frame=_frame(),
+        candidates=[
+            {"n_estimators": 8, "num_leaves": 5, "learning_rate": 0.1,
+             "min_child_samples": 5},
+            {"n_estimators": 10, "num_leaves": 5, "learning_rate": 0.1,
+             "min_child_samples": 5},
+        ],
+    )
+    receipt = result.receipt
+    assert receipt["protocol"] == "lightgbm-validation-selection-v2"
+    assert receipt["status"] == "passed"
+    assert receipt["trial_budget"] == 2
+    assert [trial["status"] for trial in receipt["trials"]] == ["failed", "passed"]
+    assert receipt["trials"][0]["failure"]["type"] == "ValueError"
+    assert receipt["selected_trial_index"] == 1
+    assert receipt["selected_parameters"]["n_estimators"] == 10
+    assert len(result.test_predictions) == receipt["test_prediction_rows"]
+
+
+def test_all_failed_candidates_preserve_attempt_receipt(monkeypatch) -> None:
+    lightgbm = pytest.importorskip("lightgbm")
+
+    def fail_every_trial(**kwargs):
+        raise ValueError(f"synthetic failure for {kwargs['n_estimators']}")
+
+    monkeypatch.setattr(lightgbm, "LGBMRegressor", fail_every_trial)
+    with pytest.raises(LightGBMSelectionFailed) as failure:
+        select_lightgbm_candidate(
+            dataset_manifest=_manifest(), dataset_frame=_frame(),
+            candidates=[
+                {"n_estimators": 8, "num_leaves": 5, "learning_rate": 0.1,
+                 "min_child_samples": 5},
+                {"n_estimators": 10, "num_leaves": 5, "learning_rate": 0.1,
+                 "min_child_samples": 5},
+            ],
+        )
+    receipt = failure.value.receipt
+    assert receipt["status"] == "failed"
+    assert [trial["parameters"]["n_estimators"] for trial in receipt["trials"]] == [8, 10]
+    assert all(trial["status"] == "failed" for trial in receipt["trials"])
+    assert receipt["selected_trial_index"] is None
+    assert receipt["model_sha256"] is None

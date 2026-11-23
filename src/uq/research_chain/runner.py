@@ -139,6 +139,7 @@ class ResearchChainRunner:
         backtest_adapter: BacktestStageAdapter,
         run_store: FileResearchRunStore,
         paper_adapter: Any | None = None,
+        selection_store: Any | None = None,
     ) -> None:
         self.factor_adapter = factor_adapter
         self.dataset_adapter = dataset_adapter
@@ -149,6 +150,7 @@ class ResearchChainRunner:
         self.backtest_adapter = backtest_adapter
         self.paper_adapter = paper_adapter
         self.run_store = run_store
+        self.selection_store = selection_store
 
     def dry_run(
         self,
@@ -193,6 +195,7 @@ class ResearchChainRunner:
                 return operation(*args, **kwargs)
 
         self._validate_plan(plan)
+        self._verify_selection_request(plan)
         created_at = created_at or datetime.now(timezone.utc).isoformat()
         self.run_store.last_plan = plan
         try:
@@ -416,7 +419,7 @@ class ResearchChainRunner:
         if plan.request.get("contract_version") in {3, 4}:
             raise ContractError("research request v3/v4 paper-execution runtime is not enabled")
         request_schema = research_request_schema_name(plan.request)
-        if request_schema in {"research_run_request_v2", "research_run_request_v3", "research_run_request_v4", "research_run_request_v5", "research_run_request_v6", "research_run_request_v7", "research_run_request_v8"}:
+        if request_schema in {"research_run_request_v2", "research_run_request_v3", "research_run_request_v4", "research_run_request_v5", "research_run_request_v6", "research_run_request_v7", "research_run_request_v8", "research_run_request_v9", "research_run_request_v10"}:
             verify_stage_plan_review(
                 plan.request["stage_plan_review"],
                 stage_plan_sha256=plan.request["stage_plan_sha256"],
@@ -444,6 +447,18 @@ class ResearchChainRunner:
             or plan.request["manifest_digest_sha256"] != expected_digest
         ):
             raise ContractError("research request identity mismatch")
+
+    def _verify_selection_request(self, plan: ResolvedExecutionPlan) -> None:
+        if plan.request.get("contract_version") != 10:
+            return
+        if self.selection_store is None:
+            raise ContractError("v10 research runner requires a signed LightGBM selection store")
+        self.selection_store.verify_request_binding(
+            binding=plan.request["selection_credential_binding"],
+            template=plan.request["model_definition_template"],
+            dataset_policy_template=plan.request["dataset_policy_template"],
+            environment=plan.request["environment"],
+        )
 
     def _publish_resolution_state(
         self,
@@ -577,7 +592,7 @@ class ResearchChainRunner:
         )
         sample_binding = (
             self._binding(plan, "sample_construction")
-            if plan.request.get("contract_version") in {6, 7, 8}
+            if plan.request.get("contract_version") in {6, 7, 8, 9, 10}
             else None
         )
         result = self.dataset_adapter.run(
@@ -676,7 +691,6 @@ class ResearchChainRunner:
         preprocessing = self.dataset_adapter.preprocessing_store.read_manifest(
             preprocessing_binding.generation_id
         )
-        template = plan.request["model_definition_template"]
         if verified_export is None:
             # A resumed run has no in-memory export-stage result. Check the
             # published report, inventory and sizes here; QlibRuntimeTrainer
@@ -687,23 +701,24 @@ class ResearchChainRunner:
                 verify_content=False,
             )
         export_manifest, export_snapshot = verified_export
-        definition = ModelDefinitionBuilder(
-            run_content_generation_id="0" * 64, reviewed=True,
-            code_fingerprint=template["code_fingerprint"],
-        ).build(
-            model_set=template["model_set"],
-            model_version=template["model_version"],
-            algorithm=template["algorithm"],
-            hyperparameters=dict(template["hyperparameters"]),
-            seed_policy=dict(template["seed_policy"]),
-            feature_schema_generation_id=preprocessing["output_feature_schema_generation_id"],
-            compatible_dataset_versions=list(template["compatible_dataset_versions"]),
-            metrics=[dict(item) for item in template["metrics"]],
-            selection_rule=template["selection_rule"],
-            quality_policy=template["quality_policy"],
-            serializer_version="joblib-v1" if template["algorithm"] == "qlib_linear" else template["serializer_version"],
-            contract_version=template.get("contract_version", 1),
-        )
+        definition = self._model_definition_for_plan(plan)
+        if plan.request.get("contract_version") == 10:
+            self._verify_selection_request(plan)
+            selection = plan.request["selection_credential_binding"]
+            if selection["dataset_generation_id"] != dataset_binding.generation_id:
+                raise ContractError("v10 dataset differs from signed selection")
+            dataset_manifest, _ = self.dataset_adapter.dataset_writer.read(
+                plan.request["dataset_policy_template"]["dataset_name"],
+                plan.request["dataset_policy_template"]["semantic_version"],
+                dataset_binding.generation_id,
+            )
+            self.selection_store.verify_for_training(
+                dataset_manifest=dataset_manifest,
+                definition=definition,
+                credential_generation_id=selection["generation_id"],
+                environment_seed=plan.request["environment"]["seed"],
+                environment_threads=plan.request["environment"]["thread_count"],
+            )
         result = self.model_adapter.run(
             plan,
             dataset_generation_id=dataset_binding.generation_id,
@@ -732,6 +747,58 @@ class ResearchChainRunner:
         )
         self.model_adapter.last_result = result
         return result
+
+    def _model_definition_for_plan(self, plan: ResolvedExecutionPlan) -> dict[str, Any]:
+        template = plan.request["model_definition_template"]
+        preprocessing_binding = self._binding(plan, "feature_preprocessing")
+        preprocessing = self.dataset_adapter.preprocessing_store.read_manifest(
+            preprocessing_binding.generation_id
+        )
+        return ModelDefinitionBuilder(
+            run_content_generation_id="0" * 64, reviewed=True,
+            code_fingerprint=template["code_fingerprint"],
+        ).build(
+            model_set=template["model_set"],
+            model_version=template["model_version"],
+            algorithm=template["algorithm"],
+            hyperparameters=dict(template["hyperparameters"]),
+            seed_policy=dict(template["seed_policy"]),
+            feature_schema_generation_id=preprocessing["output_feature_schema_generation_id"],
+            compatible_dataset_versions=list(template["compatible_dataset_versions"]),
+            metrics=[dict(item) for item in template["metrics"]],
+            selection_rule=template["selection_rule"],
+            quality_policy=template["quality_policy"],
+            serializer_version="joblib-v1" if template["algorithm"] == "qlib_linear" else template["serializer_version"],
+            contract_version=template.get("contract_version", 1),
+        )
+
+    def _verify_selection_model_lineage(self, plan: ResolvedExecutionPlan) -> None:
+        if plan.request.get("contract_version") != 10:
+            return
+        self._verify_selection_request(plan)
+        selection = plan.request["selection_credential_binding"]
+        dataset_binding = self._binding(plan, "model_dataset")
+        if dataset_binding.generation_id != selection["dataset_generation_id"]:
+            raise ContractError("v10 result dataset differs from signed selection")
+        template = plan.request["dataset_policy_template"]
+        dataset_manifest, _ = self.dataset_adapter.dataset_writer.read(
+            template["dataset_name"], template["semantic_version"],
+            dataset_binding.generation_id,
+        )
+        definition = self._model_definition_for_plan(plan)
+        expected = self.selection_store.verify_for_training(
+            dataset_manifest=dataset_manifest,
+            definition=definition,
+            credential_generation_id=selection["generation_id"],
+            environment_seed=plan.request["environment"]["seed"],
+            environment_threads=plan.request["environment"]["thread_count"],
+        )
+        restored = self._restored_model_result(plan)
+        if (restored.run_manifest["model_dataset_generation_id"]
+                != expected["dataset_generation_id"]
+                or restored.run_manifest["model_definition_generation_id"]
+                != expected["model_definition_generation_id"]):
+            raise ContractError("v10 published model run differs from signed selection")
 
     def _run_predictions(
         self,
@@ -1218,6 +1285,7 @@ class ResearchChainRunner:
                 "output_bindings": [_result_output_binding(binding) for binding in bindings],
                 "failure_reason": None,
             })
+        self._verify_selection_model_lineage(plan)
         overall_logical_fingerprint = sha256_json({
             "schema_version": "v1",
             "bindings": [
@@ -1710,13 +1778,13 @@ class ResearchChainRunner:
         lineage no longer matches the request.  The inputs are immutable, so one
         re-verification per reconciliation covers every stage readback.
         """
-        if plan.request.get("contract_version") not in {4, 5, 6, 7, 8}:
+        if plan.request.get("contract_version") not in {4, 5, 6, 7, 8, 9, 10}:
             return
         membership_store = getattr(self.dataset_adapter, "membership_store", None)
         trading_calendar = getattr(self.dataset_adapter, "trading_calendar", None)
         if membership_store is None or trading_calendar is None:
             raise ContractError(
-                "v4-v8 reconciliation requires a governed membership store and trading calendar"
+                "v4-v10 reconciliation requires a governed membership store and trading calendar"
             )
         from .membership_input import verify_request_input_sets
 

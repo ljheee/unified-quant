@@ -4309,12 +4309,37 @@ completed all 1,204 dates: 388 empty, 816 already present, 0 newly published, an
 content drift. The sample candidate remains unsigned and unpublished pending an
 independent `sample_construction_v1` quality decision.
 
-## 2026-10-31 — cd1befb + 22d2121 独立对抗审查（6 MAJOR / 11 MINOR；2026-11-06 补录，附 e6d9e8b 修复状态）
+## 2026-10-31 — cd1befb + 22d2121 独立对抗审查（6 MAJOR / 11 MINOR；2026-11-06 补录）
+
+**后续处理索引（截至 2026-11-22，HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` 的未提交工作树）：**
+下文的“历史状态”只描述 `e6d9e8b` 时的审查快照。表内“已修”表示对应发现后来有代码、文档或回归处理；它不改变原审查结论，也不代表训练计划完成或通过发布认证。
+
+| 原发现 | 截至上述工作树的处理状态 | 依据 |
+| --- | --- | --- |
+| M1、M2、M4、M6 | 已修 | M1/M2/M4 见[修复跟进](#2026-11-07--2026-10-31-对抗审查上文历史节修复跟进)；M6 在 `84bcf28` 修复 |
+| M3 | 调仓相位与收据读回均已修 | [修复跟进](#2026-11-07--2026-10-31-对抗审查上文历史节修复跟进)、[收据补修](#2026-11-07--m3-连续回放收据读回补修) |
+| M5 | 主要缺失分支已补回归 | [修复跟进](#2026-11-07--2026-10-31-对抗审查上文历史节修复跟进)；这是测试覆盖结论，不是所有 v4 行为均获认证 |
+| MINOR 1–6、8、10、11 | 已修 | 1–6、8 见[修复跟进](#2026-11-07--2026-10-31-对抗审查上文历史节修复跟进)；10 的残留重复 import 见[本轮复核](#2026-11-12--旧审查观察项复核与读路径补修)；11 在 `84bcf28` 修复 |
+| MINOR 7 | 原账本声称当时不实；缺失的子系统说明后来补齐 | [修复跟进](#2026-11-07--2026-10-31-对抗审查上文历史节修复跟进)；不把后续补文档倒写成原审查时已修 |
+| MINOR 9 | 已修 | [v4 绑定补修](#2026-11-07--上轮遗留项闭合v4-绑定证据-pin-与-schema-追加) |
+| 观察项 O5、旧证据 pin | O5 已版本化；旧 pin 保留历史含义。[当前工作树源码快照](evidence/trading-grade/current-source-pins-20261107.json)覆盖 16 份历史实施记录的 91 个去重源码路径，`tests/test_trading_grade_source_pins.py` 核对当前字节。快照不能证明旧 pin 对应历史提交；源码变更后必须重钉 | `84bcf28`、[遗留项闭合](#2026-11-07--上轮遗留项闭合v4-绑定证据-pin-与-schema-追加)、[覆盖补修](#2026-11-12--交易级历史证据覆盖补修) |
+| 其他观察项 | 非标准文件名证据覆盖已补；筛选报告摘要核验已确认；候选日历符号链接漏检和测试密钥跨进程路径碰撞已修；其余按现状保留或待方案 | [观察项复核](#2026-11-12--旧审查观察项复核与读路径补修)；下文“观察项”仍保留原始发现 |
+| 三处 schema 枚举纯追加 | 已逐项记录沿用兼容性先例；旧值语义变更仍须新版本 | [遗留项闭合](#2026-11-07--上轮遗留项闭合v4-绑定证据-pin-与-schema-追加) |
+
+本节 M1–M6 是审查发现编号，与[训练计划](docs/trading-grade-training-plan.md)的
+M0–M6 阶段不同。后续执行事实、年度公司行为与两年诊断进展分别见
+[M1 执行事实审计](docs/trading-grade-m1-execution-fact-audit.md)、
+[年度公司行为审计](docs/trading-grade-annual-corporate-action-audit.md)、
+[训练进度](docs/trading-grade-progress.md)及本文后续各轮记录。上述审查项的关闭
+不表示真实事件面板、连续账户或独立质量评审已完成。下文 1593/1625 等测试计数
+只对应当时的审查基线；每轮后续验证也只对应其记录的工作树。不能把任一历史计数
+当作当前工作树或发布认证矩阵的结果。
 
 本节记录对 `cd1befb` + `22d2121`（均为裸 commit message "feat:training-plan"，合计 223 文件
 +31095/−792）的四路并行独立对抗审查。审查基线为 `22d2121`；因补录时 HEAD 已前进至 `e6d9e8b`
-（中间经 `84bcf28`、`334a12c` 两提交），每项发现附其在 `e6d9e8b` 的修复状态（逐文件 diff 核对，
-非推测）。总体判定：六个 MAJOR 修复前不可作主干可用声明。所有 MAJOR 经监工本人逐行走查确认，
+（中间经 `84bcf28`、`334a12c` 两提交）。MAJOR 和已核验的 MINOR 标注了截至 `e6d9e8b` 的状态；
+未逐项复核、仅凭文件未变推定的项目在下文单独注明，不把推定写成核验结果。
+在 `22d2121` 审查基线上，总体判定为六个 MAJOR 修复前不可作主干可用声明。所有 MAJOR 经监工本人逐行走查确认，
 非转述代理结论。
 
 ### 验证记录（审查基线 `22d2121`，摘要行亲见，L-0005 合规）
@@ -4337,89 +4362,91 @@ independent `sample_construction_v1` quality decision.
   幻影 NAV 与伪造日收益（复现参数：除息前 10 元、参考 6.67 元、150 股，停牌次日 NAV 虚增
   +499.5 ≈ ±5% 假收益，零成交）。`exposures.py` 独立回放同病，交叉校验静默吻合无兜底。
   修复方向：ex-date 修正应遍历"持有且有 ex 事件"的标的，而非只遍历面板行。
-  **e6d9e8b 状态：未修**（engine_v3.py 自 22d2121 起未变）。
+  **历史状态（e6d9e8b）：未修**（engine_v3.py 自 22d2121 起未变）。
 - **M2 — `benchmark_backtest.py:130,256` × `engine.py:98-99`：v4 基准把非空配股排除集作为
   `corporate_action_instruments` 传入引擎，引擎守卫视任何非空集合为非法直接拒绝** → 窗口含
   配股排除标的时 v4 基准启动即崩，且错误文案误导（声称缺面板，实为参数用错）。策略 v4 路径传
   `set()` 所以能跑；fixture rights 集为空 + fake engine，从未驱动该分支。
-  **e6d9e8b 状态：未修**（benchmark_backtest.py、engine.py 均未变）。
+  **历史状态（e6d9e8b）：未修**（benchmark_backtest.py、engine.py 均未变）。
 - **M3 — `engine_v3.py:187,270-271` × `walk_forward_continuous.py:362`：
   `rebalance_every_n_sessions > 1` 时连续回放的调仓相位锚在 OOS 窗口首日，逐折回放锚在各折
   首日** → 折 OOS 起点偏移不整除 n 时，该折部分经评审目标权重在连续回放中静默不执行，receipt
   仍记 completed。全部 fixture n=1，分支零覆盖。
-  **e6d9e8b 状态：未修**（两文件均未变）。
+  **历史状态（e6d9e8b）：未修**（两文件均未变）。
 - **M4 — `publish_backtest_market_data.py:237-238`：已实施但缺 `ex_date` 的分红行被
   `continue` 静默丢弃**，而 `:226` 强制绑定的评审文档 attest `dividend_coverage_complete=true`
   → 面板声称覆盖完整但实际缺事件，回测永不计提该权益（L-0004 同类：断言了未执行的保证）。
-  fail-closed 应拒绝发布。**e6d9e8b 状态：未修**（该脚本未变）。
+  fail-closed 应拒绝发布。**历史状态（e6d9e8b）：未修**（该脚本未变）。
 - **M5 — 测试无牙（L-0018 类）：v4 全部"除息日停牌"分支（估值/应收估值/last_close 修正三处）
   与引擎层 rights 排除拒绝分支零 fixture 驱动**——`tests/` 下 `unsupported_action_instruments`
   零命中；删掉 `engine_v3.py:183-185` 的 `| unsupported_action_instruments` 套件仍全绿。
-  M1 正是藏在这里。**e6d9e8b 状态：未修**（无 v4 测试文件变更，HEAD 处 grep 复核仍 0 命中）。
+  M1 正是藏在这里。**历史状态（e6d9e8b）：未修**（当时无 v4 测试文件变更，grep 复核仍 0 命中）。
 - **M6 — `owning_contracts.py:226-244` FactorExposureStore.publish 写路径完全没有
   `reject_symlinks_within`**（守卫只在读路径），违反已晋升规则 PS-0001；family_root/lock/
   staging 全裸露，且与同 commit 的 TushareDependencyStore（连 lock 都查）自我不一致。两名
-  独立审查者收敛到同一发现。**e6d9e8b 状态：已修**（`84bcf28`，即维护者记录的 D-M1：
+  独立审查者收敛到同一发现。**历史状态（e6d9e8b）：已修**（`84bcf28`，即维护者记录的 D-M1：
   family_root/directory/lock/staging 及质量报告 root/path 均已过守卫）。
 
-### MINOR（11 项；状态同样核对至 e6d9e8b）
+### MINOR（11 项；以下均为 e6d9e8b 历史状态）
 
 1. `tushare_factor_candidates.py` 候选 store 的 `publication.lock` 文件本身未过 symlink 守卫
-   （依赖 store `tushare_dependency.py:206` 查 lock）。**部分缓解但未闭合**：84bcf28 为 family
+   （依赖 store `tushare_dependency.py:206` 查 lock）。**历史状态：部分缓解但未闭合**：84bcf28 为 family
    与 directory 加了守卫（:451/:497），lock 文件本身仍未查，两 store 不一致仍在。
 2. `dataset_writer.py:419-428`：`validate_frame_keys` 只在 v1 分支；v2 中性化路径可发布重复键
-   数据帧。**未修**（HEAD 处 :427-428 仍在 v1 else 分支内；e6d9e8b 重构了 transform 复核
+   数据帧。**历史状态：未修**（e6d9e8b 处 :427-428 仍在 v1 else 分支内；当时重构了 transform 复核
    但未扩展键守卫）。
 3. `factor_screening.py:344-361,426-428`：selection 六个拒绝分支（t 值/方向均值/正比例/覆盖率/
-   成本/上限）零 fixture 驱动。**未修**（文件未变）。
+   成本/上限）零 fixture 驱动。**历史状态：未修**（文件未变）。
 4. `benchmark_backtest.py:138`：v3 基准的排除不按窗口日期过滤（策略路径 `adapters.py:1583-1593`
-   过滤），潜伏 universe 不一致。**未修**。
+   过滤），潜伏 universe 不一致。**历史状态：未修**。
 5. `walk_forward_continuous.py:133-135`：目标权重 digest 失配拒绝分支无驱动（所有测试
-   monkeypatch 成一致）。**未修**。
+   monkeypatch 成一致）。**历史状态：未修**。
 6. `training-evaluation.md` 评审族状态自相矛盾（原 :221 称 unavailable、:549 称 active）。
-   **部分缓解**：84bcf28 重写该页后原矛盾形态消失；但 :250 仍称 "factor-exposure review family
+   **历史状态：部分缓解**：84bcf28 重写该页后原矛盾形态消失；但当时 :250 仍称 "factor-exposure review family
    remains unavailable"，而注册表现已绑定 `factor_exposure_panel_v1`（policy reject_all /
    allowed passed），两者关系需维护者复核确认该句是否已陈旧。
-7. **cr.md 账本不实（L-0016 类）**：cr.md（原 :4182 一带）声称"停牌除息日估值使用限价参考与
-   普通 last-close 口径不对称已进入对应子系统页"，HEAD 处 `grep 限价参考/limit_reference
-   docs/subsystems/portfolio-backtest-risk-execution.md` 仍零命中——**未修，声称仍不实**。
+7. **当时 cr.md 账本不实（L-0016 类）**：cr.md（原 :4182 一带）声称"停牌除息日估值使用限价参考与
+   普通 last-close 口径不对称已进入对应子系统页"，e6d9e8b 处
+   `grep 限价参考/limit_reference docs/subsystems/portfolio-backtest-risk-execution.md`
+   仍零命中——**历史状态：未修，声称当时不实**。
 8. 三处误导性拒绝文案：`engine.py:98-99` 两种失败共用一句、`:105` "requires v3"（v4 也支持）、
-   BacktestConfigStore docstring 仍写 "all three"。**未修**。
-9. `engine_v3.py` run_v4 不校验面板与 config binding 一致性（纵深缺口，当前链路经调用方
-   checksum 兜底，不可直接触发）。**未修**。
+   BacktestConfigStore docstring 当时仍写 "all three"。**历史状态：未修**。
+9. `engine_v3.py` run_v4 不校验面板与 config binding 一致性（纵深缺口，当时的链路经调用方
+   checksum 兜底，不可直接触发）。**历史状态：未修**。
 10. 测试文件重复 import + `models/__init__.py` 的 `__all__` 未收录四个新名字（装饰性）。
-    **未逐项复核**（推定未处理）。
+    **历史状态：未逐项复核**（当时推定未处理）。
 11. （第四路新增，原记 D-M3）`data-sources-and-readiness.md` 页首钉父提交 cd1befb、计数
-    1588/1620 比 22d2121 实测各少 5。**已修**（84bcf28，维护者记录 D-M3；现钉 22d2121
-    工作树、计数 1651/1684 与实测一致）。
+    1588/1620 比 22d2121 实测各少 5。**历史状态：已修**（84bcf28，维护者记录 D-M3；
+    当时改钉以 `22d2121` 为基底的未提交工作树、计数 1651/1684 与该工作树实测一致）。
 
-### 观察项（摘要，状态核对至 e6d9e8b）
+### 观察项（摘要，以下均为 e6d9e8b 历史状态）
 
 - **证据记录 pin 漂移（L-0012 类）**：`walk-forward-continuous-implementation-v1.json` 14 个
   pin 中 8 个不匹配任何已提交状态（诚实标注 `uncommitted_worktree` + `git_head=cd1befb`，
   但提交落地后未重钉）；同类的 `backtest-v3-implementation-v1.json`、
   `lightgbm-score-weighted-chain-v1.json` 对 `model_layer.py` 的 pin 同样不匹配任何已提交状态。
-  **e6d9e8b 仍未重钉**。
+  **历史状态：e6d9e8b 仍未重钉**；后来以当前快照保留旧记录并校验当前文件，见上方状态索引。
 - **新鲜度机械门禁覆盖洞**：`tests/test_adv_review_fixes.py:1159` 只 glob
   `evidence/**/evidence-index.json`，上述按其他命名的交易级证据记录全部逃逸在机械检查外。
-  **未修**。
+  **历史状态：未修**；当前源码快照后来扩展至全部 16 份交易级历史实施记录，见下方覆盖补修。
 - （原第四路 O5）`BacktestMarketDatasetStore` NaN 帧身份规则曾在 `dataset_version` 不变下原位
-  变化。**已解决**：84bcf28 将其正确版本化为 `backtest_market_dataset.v2.json`
+  变化。**历史状态：已解决**：84bcf28 将其正确版本化为 `backtest_market_dataset.v2.json`
   （`identity_profile = rows-null-normalized-dtypes-v2`），v1 制品保持可读，v2 读路径重算身份。
-- 其余保留观察项（均按文件未变推定未处理）：`select_factor_candidates` 的"只用验证窗口"是流程
-  约束非机制约束；screen report 构建器绑定未重算的 checksum（当前唯一调用方路径安全）；
+- 其余当时保留的观察项（按文件未变推定未处理，非当前状态核验）：`select_factor_candidates` 的"只用验证窗口"是流程
+  约束非机制约束；screen report 构建器绑定未重算的 checksum（当时唯一调用方路径安全）；
   `_canonical_calendar` 对 symlink 分区静默 continue 而非拒绝；FactorExposureStore 无
-  read-back-before-rename（读路径全量重校验兜底）且同内容重发布 raise 不幂等（与 L-0021
-  防篡改语义一致，但与同 commit 新 store 不一致）；record_date 窗内/ex_date 窗外事件被丢弃
-  致期末 NAV 微低估（语义可辩护，建议书面确认）；两 commit message 均为裸 "feat:training-plan"
+  read-back-before-rename（读路径全量重校验兜底），同代次已存在时拒绝覆盖（当时称为“同内容重发布
+  raise 不幂等”，但新发布还会生成新的 `run_id`，两者不能等同）；record_date 窗内/ex_date 窗外事件被过滤
+  （当时推断期末 NAV 可能低估，尚无复现或确认的计价规则）；两 commit message 均为裸 "feat:training-plan"
   与仓库详述惯例不符；`tests/review_key.py` 共享系统临时 PEM 在并行跑两套环境时会撞（已记录
   并改顺序执行，CI 各 cell 独立 runner 不受影响）。
 
-### 需维护者确认/裁决（状态核对至 e6d9e8b）
+### 审查时待维护者确认/裁决（e6d9e8b 历史状态；第 1 项后续处理见上方状态索引）
 
-1. **三处原位枚举拓宽仍无逐项裁决记录**：`backtest_market_dataset.v1.json`（+`corporate_action_events`，
-   整文件重排缩进；HEAD 处该拓宽仍保留，84bcf28 另以 v2 做了正确版本化，但 v1 原位拓宽未回退
-   也未补裁决记录）、`quality_decision.v1.json`（+2 binding）、`model_quality_report.v2.json`
+1. **当时三处原位枚举拓宽尚无逐项裁决记录**：`backtest_market_dataset.v1.json`（+`corporate_action_events`，
+   整文件重排缩进；e6d9e8b 处该拓宽仍保留，84bcf28 另以 v2 做了正确版本化，
+   但当时 v1 原位拓宽未回退、也未补裁决记录）、`quality_decision.v1.json`（+2 binding）、
+   `model_quality_report.v2.json`
    （+1 policy）。属 §8.16 已裁决同类（纯追加），按先例纪律应留明确逐项裁决记录。
 2. v7/v8 结果/状态枚举拓宽、归档 checksum 口径、v4 公司行为语义、两个新评审族 + 锚更新——
    此四项 cr.md 已有维护者批准记录，且锚的字节匹配经本轮独立核验 ✅。
@@ -4428,11 +4455,12 @@ independent `sample_construction_v1` quality decision.
 
 本节与维护者自记的 "2026-10-31 — Store integrity and identity review follow-up"（84bcf28 落地）
 是同一基线（22d2121）上的两轮独立记录：该节 D-M1 即本节 M6（已修）、D-M3 即本节 MINOR-11
-（已修）、O5 即本节观察项身份版本化（已解决）；本节 M1–M5 及其余 MINOR/观察项不在该节范围内，
-截至 e6d9e8b 保持开放。修复优先级维持：M1（幻影 NAV）> M2（v4 基准必崩）> M4（覆盖声明不实，
-一行修复）> M3（相位发散）> M5（补测试，与 M1 同轮）>（M6 已修）。
+（已修）、O5 即本节观察项身份版本化（已解决）；本节 M1–M5 及其他未关闭项不在该节范围内，
+其截至 `e6d9e8b` 的状态以上文逐项记录为准；后续状态见上方勘误索引。当时的修复优先级为：
+M1（幻影 NAV）> M2（v4 基准必崩）> M4（覆盖声明不实，一行修复）>
+M3（相位发散）> M5（补测试，与 M1 同轮）>（M6 已修）。
 
-## 2026-11-07 — 2026-10-31 对抗审查（本文件 4312–4433 行原节）修复跟进
+## 2026-11-07 — 2026-10-31 对抗审查（上文历史节）修复跟进
 
 复核基线为 `e6d9e8b4c21d156edac47d3c12d153bd9320d003` 的未提交工作树；原节记录的是 `22d2121` 审查和截至 `e6d9e8b` 的历史状态，不回写旧审查结论。本轮改动的具体提交状态仍是**未提交**。与用户此前未提交的两份训练文档重写及历史快照共存，未改写或丢弃它们。
 
@@ -4443,7 +4471,7 @@ independent `sample_construction_v1` quality decision.
 - **M5 已补主要测试**：除息日停牌且无行情行的 NAV/暴露测试、引擎层非空配股排除测试均驱动真实分支。M6 仍保持 `84bcf28` 已修状态。
 - **MINOR 已修**：1 锁文件 symlink 拒绝及回归；2 v2 数据集重复键拒绝及回归；3 六个筛选阈值拒绝及候选上限回归；4 v3 基准仅过滤配置窗口内公司行为，并以窗外事件回归验证；5 目标权重摘要失配回归；6 评审族文档状态；7 子系统页明确限价参考与普通 last-close 估值差异；8 v3/v4 错误文案及 BacktestConfigStore 版本说明。原节第 7 项“当时账本不实”的事实保留，本轮补了缺失说明。
 - **MINOR 10 已修**：删除重复测试 import，并补齐 `uq.models.__all__` 的四个已导入公开名称。
-- **仍开放**：MINOR 9（引擎直调 v4 事件面板和配置绑定的纵深验证，当前发布路径由 owning store 校验）；观察项中的证据 pin 历史漂移、非 `evidence-index.json` 新鲜度门禁、流程约束和 `record_date` 窗内而 `ex_date` 窗外的语义裁决仍未处理。原节末三项 schema 原位拓宽的逐项维护者裁决尚未获得，不擅自替维护者作出。
+- **当轮仍开放，后续处理见下一节**：MINOR 9（引擎直调 v4 事件面板和配置绑定的纵深验证，当轮发布路径由 owning store 校验）；观察项中的证据 pin 历史漂移、非 `evidence-index.json` 新鲜度门禁、流程约束和 `record_date` 窗内而 `ex_date` 窗外的语义裁决当轮仍未处理。原节末三项 schema 原位拓宽的逐项处理当轮尚未记录；下一节补录兼容性裁决，不倒写审查时状态。
 
 本轮验证：`.venv/bin/python -m pytest` 在 HEAD `e6d9e8b4c21d156edac47d3c12d153bd9320d003` 的最终未提交工作树上为 **1687 passed, 38 skipped, 329 warnings**（89.48s）；`git diff --check` 通过。未运行 Qlib 环境全量测试（本轮不改 Qlib 行为）、live vendor、真实制品发布或 release gate；这些检查不能由合成测试代替。
 
@@ -4456,3 +4484,426 @@ independent `sample_construction_v1` quality decision.
 3. **三处 schema 原位拓宽：逐项裁决为保留，兼容性纯追加。** 已对比 `22d2121^` 与当前 JSON 解析树：`backtest_market_dataset.v1.json` 仅在 `dataset_type` 增加 `corporate_action_events`；`quality_decision.v1.json` 仅在 `binding_type` 增加 `feature_preprocessing_v2`、`factor_exposure_panel_v1`；`model_quality_report.v2.json` 仅在 `binding_type` 增加上述两项、在 `policy` 增加 `pit_factor_neutralization_v1`。旧值未删除、其他键和约束未变。维护者此前已认可同类枚举纯追加，本轮又要求修掉遗留项，因此沿用该兼容性先例；不把它解释为旧制品语义或单位改变。`backtest_market_dataset.v2` 的空值/类型身份语义仍单独版本化，v1 旧制品继续可读。今后若改变旧值含义、单位或既有身份规则，必须另发版本。
 
 本节验证：HEAD `e6d9e8b4c21d156edac47d3c12d153bd9320d003` 的未提交工作树，`.venv/bin/python -m pytest` → **1689 passed, 38 skipped, 329 warnings**（88.65s）；`tests/test_backtest_v4_corporate_action_engine.py` 与 `tests/test_trading_grade_source_pins.py` 定向验证 6 passed；`git diff --check` 通过。未运行 Qlib 环境全量测试（未改 Qlib 行为）、live vendor、真实制品发布或 release gate；不作发布认证声明。
+
+## 2026-11-07 — M3 连续回放收据读回补修
+
+审查基线为 HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`。上节 M3 修复已把逐折调仓日写入 `rebalance_every_n_sessions > 1` 的目标序列身份，但 `WalkForwardContinuousStore.read` 仍按旧载荷重算身份。因此引擎可以完成回放并发布结果，随后新收据读回必报 `sequence identity mismatch`，同一结果也无法由重试复用。上节“已修”限于引擎调仓相位，未覆盖完整发布/读回链。
+
+现从已验证回放配置读取调仓间隔，并用已验证的逐折目标重算调仓日后核对序列身份；v1 收据沿用旧载荷。端到端测试扩为间隔 1/2 × 清仓成功/受阻，并核对实际 `daily_metrics.rebalance_scheduled`、收据读回及幂等重试。修复前，间隔 2 用例在收据读回处复现上述 `ContractError`；修复后全文件测试通过。
+
+验证：HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` 的未提交工作树，`.venv/bin/python -m pytest tests/test_walk_forward_continuous.py -q --tb=short` → **8 passed**；`.venv/bin/python -m pytest` → **1691 passed, 38 skipped, 329 warnings**（89.91s）。本轮未改 Qlib 行为，未运行 Qlib 全量或 release gate；无真实市场数据回放声明。
+
+## 2026-11-12 — 交易级历史证据覆盖补修
+
+上述 2026-10-31 审查的原始状态保持不变。非 `evidence-index.json` 命名的交易级实施记录共有 16 份、91 个去重源码路径；原当前快照只覆盖其中 3 份记录的 52 个路径，故原节观察项中的机械覆盖洞仍真实存在。现将 `evidence/trading-grade/current-source-pins-20261107.json` 扩展到全部 16 份记录及 91 个路径。`tests/test_trading_grade_source_pins.py` 从目录发现带源码摘要的历史记录，要求每份均声明 40 位 `git_head` 和未提交工作树身份，并核对全部历史路径/摘要格式；当前快照必须恰好覆盖这些路径，逐文件重算当前工作树的 sha256。新增历史记录或源码变化会使测试失败，直到更新当前快照。
+
+历史摘要仍描述各自当时的未提交工作树，不据此声称其等于历史 `git_head` 的已提交字节，也不把当前源码校验冒充为旧运行认证。原 `tests/test_adv_review_fixes.py` 对标准 `evidence-index.json` 的检查保留；本次补充的是非标准文件名的交易级实施记录。此修复不改变交易逻辑、质量授权或发布资格。
+
+验证：HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` 的未提交工作树，新增覆盖测试最初因只有 3 份记录而失败；扩展快照后，与 v9 契约及批量 preflight 的定向测试共 **35 passed、1 skipped**。随后 `.venv/bin/python -m pytest` → **1756 passed、38 skipped、329 warnings**（146.02 秒）；`git diff --check` 通过。未运行 Qlib 环境全量测试、live vendor、真实制品发布或 release gate。
+
+## 2026-11-12 — 旧审查观察项复核与读路径补修
+
+本节复核上文 2026-10-31 历史观察项在 HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` 的未提交工作树中的现状；不把新结果倒写成旧审查已通过。
+
+- **候选日历符号链接漏检已修**：`tushare_factor_candidates._canonical_calendar` 原先跳过 `date=*` 链接，可能在日历扫描时悄悄少一个 session。现在对分区根、日期目录、manifest 和 Parquet 文件应用受治理 store 的链接守卫，错误形态的日期目录也拒绝。合成回归先在旧实现复现链接分区被接受，再覆盖目录、manifest 和数据文件三个位置。
+- **测试密钥跨进程路径碰撞已修**：`tests/review_key.py` 现在为每个测试进程建独立临时目录，仍使用同一组确定性测试密钥和 `0600` 文件权限。两个子进程的路径分离回归在旧实现先失败。此处只影响测试夹具，不改变生产信任锚或签名协议。
+- **MINOR 10 残留已修**：`tests/test_tushare_factor_candidates.py` 仍有一处重复导入 `sha256_json`；本轮合并为单次导入。原修复轮已补齐 `uq.models.__all__`，两项合并后该 MINOR 才能完整标记为已修。
+- **筛选报告绑定已核实**：`scripts/screen_factors.py::build_report` 通过 FactorStore、LabelStore 和日历 owning store 读入并绑定来源，未在报告组装时独立再哈希一次；`select_factor_candidates` 会重算整个报告的 `generation_id` 并拒绝内容改动。新增篡改报告后做选择的回归。原观察项是纵深校验建议，不能描述成当前会接受被改动的筛选报告。
+- **保留的边界**：`select_factor_candidates` 仍由调用方提供验证窗，选择凭证与试验预算的机械治理属于训练计划 M5。FactorExposureStore 在发布时对写入字节生成摘要，读时重验校验和、形状、逻辑指纹及质量评审；尚无发布前 staged readback，坏写首次读取时失败，属于未补的写时加固。它拒绝覆盖同代次；新发布有新 `run_id`，所以旧句“同内容重发布 raise”不精确。`record_date` 在窗内而 `ex_date` 在窗外的事件目前由发布器过滤，期末 NAV 是否低估未被当时审查复现；公司行为计价口径须有明确样例和决策后才能改动。两条历史 commit message 无法通过修改本工作树纠正。
+
+本节仅补读路径、测试夹具和审查记录，不改变已发布交易契约。新增日历链接和跨进程密钥路径的回归均先在旧实现失败；HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` 的未提交工作树上，`.venv/bin/python -m pytest -q tests/test_tushare_factor_candidates.py tests/test_review_key.py tests/test_trading_grade_source_pins.py --tb=short` → **20 passed**；`.venv/bin/python -m pytest` → **1770 passed、38 skipped、329 warnings**。未运行 Qlib 环境全量测试（本轮不改 Qlib 行为）、live vendor、真实制品发布或 release gate；这些结果不构成发布认证。
+
+
+## 2026-11-20 — M1 六条参考价残差与 v4 公司行为覆盖门禁
+
+审查基线为 HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` 的未提交工作树。此前 35 个“非首次/非同日公司行为”差异中，29 个由重新入样沿用旧价解释。其余 6 个并非可以直接归为原始前收错误：TDX 最后一笔原始收盘与旧事实 `raw_previous_close` 一致；其中 5 个在本地 `DividendEventStore` 较早公告分区有实际除息日的实施记录。先前只用目标事实日找事件，会漏掉停牌期间已经发生的除息。
+
+第 6 个 `001323.XSHE` 的 2025-06-09 事件在本地及当前 Tushare `dividend(ts_code=001323.SZ)` 返回中均缺失。[发行人 2025-06-03 实施公告](https://static.cninfo.com.cn/finalpage/2025-06-03/1223733350.PDF)写明合资格股每股现金 1.00 元、回购股份无权益，按总股本折算的价格参考扣减为 0.9833939 元/股；31.29−0.9833939 对应回溯 `stk_limit.pre_close=30.31`。本地 2025-06-06/09 canonical `adj_factor` 为 1.1196/1.1558；66 个因子变化标的中，仅它缺少同日实施事件。用本地两日行情和本地实施记录调用新门禁，实测拒绝 `001323.XSHE`。以上是回溯数值证据，不证明历史供应商版本。
+
+修复：`scripts/publish_backtest_market_data.py` 对 v4 公司行为面板在任何窗口数据集发布前检查连续可见行情行间的复权因子变化。无区间内已验证实施源事件或显式配股排除即拒绝；停牌后恢复行情时，允许区间内已有除息事件。登记日在回测窗口前的实施源事件只解释因子变化，不创建本窗口持仓的现金权益。第一个可见行情行无前一因子可比，独立覆盖审查仍须进行。没有更改旧市场数据、执行事实、回测结果或事件契约版本。新合成回归先在旧代码因缺门禁失败，修复后验证缺事件拒绝、停牌跨事件接受、登记日在窗口前的事件通过及入口在部分发布前失败。
+
+验证：`.venv/bin/python -m pytest tests/test_publish_backtest_market_data.py tests/test_trading_grade_source_pins.py -q --tb=short` → **20 passed**；`.venv/bin/python -m pytest` → **1852 passed、42 skipped、329 warnings**（173.91 秒）；`git diff --check` 通过。最后只更新文档和对应源码摘要，定向源码 pin 测试复跑。未运行 Qlib 全量或发布认证矩阵，仍无正式历史 PIT 质量结论。
+
+## 2026-11-20 — 真实 OOS 公司行为面板预检与空分项补修
+
+审查基线为 HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` 的未提交工作树。上一节对 `001323.XSHE` 增加复权因子与事件交叉门禁后，继续对 2025-08-06 种子至 2026-09-09 的 267 个本地行情交易日作只读候选扫描：4,846 次可观测因子变化中，4,845 次有本地 `DividendEventStore` 实施除息日落在两笔可见行情之间。唯一缺口 `300176.XSHE` 于 2026-08-21 配股复牌；TDX `xdxr` 给出每 10 股配 4 股、配股价 3.36 元，[发行人配股结果公告](https://disc.static.szse.cn/download/disc/disk03/finalpage/2026-08-21/cb0747e3-9f77-42a0-b221-ed1e5d3316ba.PDF)一致。本地 PDF SHA-256 为 `aafc18088ef86fd1df96b2663f08359895a23b54350083c102bcb3c1c992cebf`。既有 `scripts/reconcile_corporate_actions.py` 对该证券的 08-12..08-21 窗口输出 `no_overlap=1`、退出 1，因为 Tushare 分红接口不含配股；本地报告为 gitignored 的 `data/trading-grade-history/reports/m1-rights-300176-reconciliation-20261120.json`。528 份目标权重经 `TargetWeightStore.read` 复核，无该证券。此候选扫描未对 267 份 canonical Parquet 逐一重验清单摘要，也不覆盖无因子变化的事件，不等于完整配股认证。
+
+真实 v4 事件面板在只读构建阶段先被 `stk_bo_rate`/`stk_co_rate` 空值挡住：约 5,182 个实施事件键里，大量现金分红明确报告 `stk_div=0`，但两个送转分项为空。原发布器把分项缺失一律当作金额不完整。新回归在旧代码先复现拒绝；现以显式、有限、非负的 `stk_div` 总数作为 v4 送转权益输入，分项出现时不得超过总数，两项齐全时必须相加等于总数。现金总额空值继续拒绝。改动只收窄误拒分支，不改已发布 v4 事件字段、权益单位或结算语义。测试还覆盖已知分项超过总数和两个分项之和错误时的拒绝，以及正送转总数且仅一个分项存在时的接受。
+
+预检随后被 53 个现金字段均空的纯送转候选阻断，不能无证据把空值改成零。既有双源脚本对 53 个标的运行得到 36 agreed、16 no_overlap、1 refused、退出 1；报告 `data/trading-grade-history/reports/m1-pure-share-oos-tdx-reconciliation-20261120.json`。`000615.XSHE` 的同日 Tushare 记录有 1.0 与 1.34278 股/股两种比例；[发行人重整转增公告](https://static.cninfo.com.cn/finalpage/2025-12-23/1224892489.PDF)确认这是重整安排，本地 PDF SHA-256 为 `d37f7822de9817e5775e5d1500e1381a91ba8b50bfa348c8424f9e559dc47163`，不能直接作为所有普通股东等比例送股。16 个无 TDX 同日事件的标的和 `000615.XSHE` 均未出现在 528 份目标权重。另有 5 个证券/除息日键存在两条不同的同日最新实施记录，旧发布器继续拒绝，不擅自求和或去重。v4 目前只有配股排除类型；非配股特殊事件需要版本化保守排除契约和独立事件证据，不能把重整错标为配股。
+
+验证：`.venv/bin/python -m pytest tests/test_publish_backtest_market_data.py -q --tb=short` → 23 passed；`.venv/bin/python -m pytest` → 1856 passed、42 skipped、329 warnings（178.93 秒）；文档/证据摘要重钉后，源码 pin 定向测试及 `git diff --check` 通过。未运行 Qlib 全量或发布认证矩阵；无正式质量结论。
+
+## 2026-11-20 — 真实 OOS 行情读取的清单与字节校验补修
+
+审查基线为 HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` 的未提交工作树。前述 267 日复权因子扫描直接读 Parquet，未验证每个 canonical manifest 与数据字节；`scripts/publish_backtest_market_data.py::_canonical_frame` 也只检查 manifest 文件存在后就读数据。因此旧脚本能把被改过的行情作为停牌或公司行为覆盖输入，并发布新的不可变窗口制品。合成入口回归用有效 v1 canonical 分区，在修改 Parquet 收盘价但不更新清单后，要求任何窗口数据集都不发布；旧读取方式无法满足这一要求。
+
+现通过 `load_canonical_manifest` 分派清单版本，核对分区、schema 版本和 schema 文件摘要；v1 用 `ManifestFirstReader`，v2 用 `read_canonical_v2`，两者均核对 Parquet 摘要与帧结构，v2 还核对绑定的通过质量报告。目录、清单、数据和 v2 报告路径有符号链接守卫；停牌面板第二遍改用第一遍已验证的证券集合，不再重复打开各日 Parquet。相关测试夹具改由真实 canonical v1 publisher 创建；篡改字节、即使重新计算清单身份仍错误的 schema 摘要，以及 v2 质量报告变更都明确拒绝。
+
+本地只读复核分别从原始 v1-manifest 根与测试密钥 canonical-v2 pilot 根读取 2025-08-06 至 2026-09-09 的 267 个分区，各 **1,363,278 行**通过。使用已验证的 v1 行情与 958 份 `DividendEventStore.read_events` 读回分区重算：4,846 次可观测因子变化，4,845 次有实施除息日，唯一未匹配仍是 `300176.XSHE` 在 2026-08-12 至 08-21 的配股区间。这解决了先前直接 Parquet 扫描的本地字节血缘缺口，不证明无因子变化的事件不存在，也不证明历史供应商版本或独立质量授权。
+
+验证：`.venv/bin/python -m pytest tests/test_publish_backtest_market_data.py tests/test_trading_grade_source_pins.py -q --tb=short` → **27 passed**；`.venv/bin/python -m pytest` → **1859 passed、42 skipped、329 warnings**（208.88 秒）。以上均基于同一 HEAD 的未提交工作树；完整测试后只更新文档和源码摘要，随后定向复核摘要。未运行 Qlib 全量或 `scripts/run_gate.sh` 发布认证矩阵。
+
+## 2026-11-20 — 同日分红归并契约与历史审查索引校正
+
+基线为 HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` 的未提交工作树。2026-10-31 审查节的 MAJOR / MINOR 与 `e6d9e8b` 状态保持历史事实；其页首后续索引现明确区分后来修复、工作树验证和仍未完成的训练计划，避免把旧“未修”或旧测试计数当作现状。
+
+本地 958 份分红分区中，真实 OOS 的五个同日两条最新实施记录键经回溯 TDX XDXR 和实施公告核对：`002043.XSHE`、`300760.XSHE`、`301039.XSHE`、`301308.XSHE` 应求和，`603998.XSHG` 应等额去重。隔离诊断报告为 `data/trading-grade-history/reports/m1-same-day-dividend-audit-d94155e136399f3a.json`，摘要 `d94155e136399f3afb932e7014a256e16086796bfd1f0536efa77b9d52d96f6b`；`603998` 使用同编号公告的公开镜像 PDF，未取得上交所原站 PDF 字节。详情及公告链接在 `docs/trading-grade-m1-execution-fact-audit.md`。这组回溯核对不证明历史供应商版本或完整事件覆盖。
+
+软件层新增严格的 review v3 与 market-dataset v4：每个冲突键绑定最新来源记录 ID 集、求和/去重决定、预期金额与公告文件摘要；面板覆盖行绑定评审文档字节。来源变更、决定缺失或金额不符均拒绝，旧 review v1/v2 保持拒绝歧义；一组同日来源生成一笔经济事件，`301308` 的 100 股合成回归验证现金应收一次舍入为 99.07 元。v4 面板通过 owning store 读回，回测和模拟盘继续使用同一绑定。真实完整 OOS 面板未发布，53 个纯送转候选与历史时点仍待核查。
+
+验证：同日发布、回测、纸面、基准及相邻研究入口定向测试 **93 passed**；`.venv/bin/python -m pytest` → **1866 passed、42 skipped、329 warnings**（200.70 秒）。上述结果来自同一 HEAD 的未提交工作树；完整套件后仅更新此审查记录与源码摘要，源码 pin 新鲜度单项测试和 `git diff --check` 均通过。Qlib 全量与 `scripts/run_gate.sh` 未运行；没有发布认证或正式质量结论。
+
+## 2026-11-20 — 16 个纯送转 TDX 无交集键的发行人公告核查
+
+基于同一 HEAD 的未提交工作树，对 53 个纯送转候选中原双源报告标为 `no_overlap` 的 16 个键逐项复核。16 份除息日前发行人实施公告均明确说明重整转增股份不向原股东或原出资人分配，不能将 Tushare 报告的转增比例当作原持有人普通股票权益。PDF 证券代码、重整文字、非原股东分配条款以及本地 958 份 owning-read 分红分区中相应的 21 条实施记录均已核对。公告 URL、PDF 字节摘要、源记录 ID 和原双源报告摘要记录在 gitignored 的 `data/trading-grade-history/reports/m1-pure-share-restructuring-audit-fc1b2991384ba996.json`，报告摘要为 `fc1b2991384ba9968d0fc7e1a37296c406c257fd098ea85faa2ad1cbe4ab3b90`；逐项来源链接见 `docs/trading-grade-m1-execution-fact-audit.md`。
+
+这 16 个键与此前已定位的 `000615.XSHE` 构成 17 个特殊重整排除候选。其余 36 个虽在 Tushare 与 TDX 的送转金额上相符，仍须逐项确认普通持有人权益；金额一致本身不证明经济性质。公告页面日期及本轮回溯下载不提供历史开盘前发布时间、供应商版本或完整窗口事件覆盖。尚未生成声称全窗口完整的 review 文档，亦未发布真实 v4 事件面板。此轮仅增加诊断证据与文档，不改变交易契约或既有制品。
+
+验证：隔离报告的摘要、原双源报告字节、16 份 PDF 摘要/证券代码/重整及分配条款均重新读取核对；相对文档链接检查无断链。HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` 的未提交工作树上，`.venv/bin/python -m pytest` → **1866 passed、42 skipped、329 warnings**（188.48 秒）。仅文档和源码摘要在完整测试后收尾，随后单独复核摘要新鲜度及 `git diff --check`。本轮未运行 Qlib 全量、真实 v4 发布或发布认证矩阵。
+
+## 2026-11-21 — 36 个纯送转一致键的发行人核对与空现金版本化评审
+
+仍基于 HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` 的未提交工作树。对原双源报告中 36 个 `agreed` 键逐笔从受治理分红存储读回最新实施记录，取得 36 份除息前发行人实施公告 PDF。证券代码、除息日、实际持有人获转比例与源记录均对齐；32 份公告明确零现金，4 份实施方案只列送转。20 份提及公司回购账户或回购股份，除权参考价的含回购总股本折算率不能代替持仓获转率。36 个键的回溯经济性质现有普通合资格持有人权益证据，与此前 17 个特殊重整排除候选分开。逐项 PDF 链接在 `docs/trading-grade-m1-execution-fact-audit.md`；隔离报告 `data/trading-grade-history/reports/m1-pure-share-agreed-issuer-audit-7fd62b0f9e84edb7.json` 的摘要为 `7fd62b0f9e84edb7701e7cad188df5eeb6b91ba3a84998a427accfb9be992e39`，绑定公告字节摘要、源记录 ID 与原双源报告。全部 36 个源记录也是对应键的唯一最新实施记录；这仍是回溯核查，不证明历史开盘前可见时间或全窗口事件覆盖。
+
+原发布器对 36 个源记录的双空现金字段全数 fail-closed。现在另发 `corporate_action_review.v4` 和 `backtest_market_dataset.v5`：每笔空现金决定须列最新源记录 ID、除息日、实施公告日、实际转增率、零现金和本地公告字节摘要；发布器核对来源、日期、比例、文件路径与字节，缺失、变更、迟报或未使用的决定均拒绝。面板新增绑定评审摘要的 `pure_share_cash_coverage`，权益行用源记录与评审字节推导新身份；旧评审与面板仍按旧语义拒绝源空现金。v4 回测和 v2 纸面复用同一权益事件，未更改其账户规则。合成测试驱动完整 CLI 发布、owning 读回、幂等重试、源篡改及 v4 回测零现金股票应收；相邻发布、回测、纸面、基准和研究入口定向测试 **95 passed**。
+
+真实完整 v5 面板仍未发布：17 个特殊排除、36 个空现金决定及五个同日裁决尚未作为全窗口评审文档一同完成，历史供应商版本和完整特殊事件覆盖亦无证明。测试密钥与回溯公告只支持工程诊断，不构成独立质量授权。
+
+验证：同一 HEAD 的未提交工作树上，`.venv/bin/python -m pytest` → **1868 passed、42 skipped、329 warnings**（204.49 秒）；新增未使用决定的拒绝分支单项回归通过。36 份隔离公告文件的 SHA-256 与审计报告逐项一致，审计报告排除自身摘要字段后的规范 JSON 摘要与记录一致。完整套件后仅更新本节与子系统验证文字并重钉源码快照，随后单独复核摘要新鲜度和 `git diff --check`。未运行 Qlib 全量或 `scripts/run_gate.sh` 发布矩阵。
+
+## 2026-11-21 — 龙虎榜候选 v2 与全量筛选重复扫描补修
+
+基线仍是 HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` 的未提交工作树。M5 的交易行为端点 `top_list` 以前只有原始快照，无候选因子；本地已有 683 份完整单日响应。新增 `tushare_factor_candidate.v2.json` 与可选 `--include-top-list`：前一治理交易日的完整 `top_list(trade_date=...)` 对当前决策日生成 `dragon_tiger_listed` 标记。同证券多条上榜理由只计一次；空响应不能证明全市场零上榜，连同过滤查询、缺日、错日或空上榜理由均拒绝。v1 默认构建、制品读回及筛选保持原口径。Tushare 2K 对 2026-09-07 的真实只读单日查询返回 70 行，其中 4 行证券代码重复；命令只输出行数、字段名和重复数，未输出令牌。
+
+用已存的 `daily_basic`、`moneyflow`、`top_list` 快照发布并读回 2025-08-07 至 2026-09-07 的 264 日诊断候选：1,444,793 行、792 个源快照绑定、18,579 个上榜标记，代次 `6193d023d3f8afa9664e7b6d67907350962a69f5d6c8014d81eaf09d290d1ca0`。首次与既有标签的全量筛选运行超过数分钟仍在满核扫描；进程采样和 SIGINT 回溯均落在 `factor_screening.py` 对整表按日期重复比较处，且未生成报告。现按日分组复用截面，旧实现预先计算的小样本完整报告与优化后 SHA-256 相同；同范围重跑完成，报告代次 `743db89ed1ab994d454ea773dad27fdf71a3467db3d65127f124b17195de1817`，含 9 个因子、2,376 条逐日记录、36 组相关。龙虎榜标记在已观察窗口平均 RankIC 约 -0.0296，未绑定经评审的成本配置，不得据此选择或晋升。
+
+`hk_hold` 的 267 个 OOS 原始快照只有四个季末日含沪深 A 股北向持股（13,200 行）；其余多为港股通港股持仓，不可当作北向零持仓。港交所通告明确 2024-08-19 后北向持股改为季报、季末后第五个北向交易日披露；回溯的 `trade_date` 不能代替披露时点。详见进度页和数据源子系统页。本轮只完成可用龙虎榜日度诊断，北向须另行定义低频数据的实际可见日及完整性。历史供应商版本、独立验证窗口、成本和增量收益均未获证。
+
+空响应拒绝回归、候选 v1/v2 与筛选定向测试 **44 passed**；最终
+`.venv/bin/python -m pytest` → **1874 passed、42 skipped、329 warnings**（179.98 秒），
+`git diff --check` 通过。此前一次全套测试因发现空响应误判风险而主动中断；
+修复并重新运行完整套件后通过。诊断制品仍可按收紧后的 v2 契约读回，其 264 份
+`top_list` 绑定行数下界为 57。未运行 Qlib 全量或发布认证矩阵；没有正式质量结论。
+
+## 2026-11-21 — 2022–2023 年原始数据两日能力探测
+
+基于同一 HEAD 的未提交工作树，用已授权的 Tushare 2K 令牌做 2022-01-04 与
+2023-12-29 的八次单日查询，并将 `daily`、`daily_basic`、`moneyflow`、`top_list`
+原始响应发布到现有 `TushareDependencyStore`，逐份读回验证查询日期、代次和数据摘要。
+两日各端点行数依次为：`daily` 4,737/5,329，`daily_basic` 4,670/5,329，
+`moneyflow` 4,592/5,089，`top_list` 79/81。与日线代码集合相比，2022-01-04
+的 `daily_basic` 少 67 只北交所证券；`moneyflow` 两日少 145/240 只，主要为
+北交所证券。`top_list` 两日各有两个不在日线集合内的代码，候选因子仍须按
+当日合资格股票集合相交。带抓取时间和源摘要的本地隔离报告为
+`data/trading-grade-history/reports/history-capability-probe-0e4fbcab27aeda20.json`，
+代次 `0e4fbcab27aeda203a974f6e8d23dcf39fa0623ec4ada4f5281b93e46aeea30e`。
+没有输出或保存令牌。此探测不证明整年数据、历史供应商版本或开盘前可得性；
+更长窗口不能据此宣称已就绪。
+
+同日发现 `scripts/fetch_tushare_dependency.py` 的 `--range-start/--range-end`
+原先不接受 `daily`，与长窗口原始日线采集目标不符；即使只加入端点白名单，
+逐日请求也缺适配器强制的 `fields`。现加入受限 `daily` 范围和九个明确字段，
+空响应或非请求日响应在发布前拒绝。合成入口回归用真实临时 store 验证
+查询、发布与读回；四个拒绝用例覆盖新抓取和已有快照的空/错日响应，前者验证无制品写入。真实 2023-12-28..29
+短范围通过交易日历执行：前一日发布并读回 5,326 行，后一日复用已读回
+的 5,329 行；本地摘要为 `data/trading-grade-history/reports/history-daily-range-smoke-20261121.json`。
+仍未据此断言 2022–2023 全窗口可用或历史开盘前可见。
+
+继续使用同一入口抓取 2023 全年原始日线：Tushare 交易日历返回 242 个会话，
+240 份新快照发布、2 份既有快照复用；逐份 owning 读回得到 1,258,734 行，
+最少/最多单日 5,061/5,329 行，无空日、错日期或重复证券键。另存东财
+CSI300 指数 K 线原始响应，独立会话集合亦为 242 日，与逐日快照差集为空。
+隔离核验报告 `data/trading-grade-history/reports/history-daily-2023-validation-743483039e6df683.json`
+代次 `743483039e6df683d120bc59cea9906deafbcab0f1c37bc0cb2c826b45e18e95`，
+绑定抓取摘要及东财响应字节。此成果只关闭 2023 **原始日线日期覆盖**，
+不代表 canonical 质量、成员/标签/执行事实/公司行为齐备或历史供应商版本合格。
+
+验证：旧 HEAD 入口对 `daily` 范围请求实际退出 2，新增入口及空/错日边界
+`tests/test_fetch_tushare_dependency.py` **15 passed**；同一 HEAD 的未提交工作树
+`.venv/bin/python -m pytest` → **1879 passed、42 skipped、329 warnings**（175.38 秒）。
+完整套件后仅补年度原始数据的文档和源码摘要，该阶段源 pin 与采集入口
+定向测试 **16 passed**，隔离报告自哈希、东财原始响应摘要、两份抓取报告摘要及
+242 日会话集合重新核对通过；`git diff --check` 通过。Qlib 全量和发布认证矩阵未运行。
+
+后续同日继续抓取 2022 年 242 个原始日线会话：241 份新发布、1 份已有复用，
+逐份 owning 读回共 1,179,072 行，单日 4,731–5,063 行；空日、错日期、
+单日证券键重复均为零。另存东财 CSI300 独立日历原始响应，242 日期完全一致。
+隔离报告 `data/trading-grade-history/reports/history-daily-2022-validation-8e15b46b5a5c533e.json`
+代次 `8e15b46b5a5c533e3ca3f5e267a45a8e6b704480f625627e257e4de793452869`，
+自哈希绑定抓取摘要、东财响应字节和会话集合。两年共 484 日、2,437,806 行
+受治理**原始**日线；尚未建立更早年份的 canonical 质量、完整研究输入或历史 PIT 证明。
+两份年度报告的自哈希、抓取摘要、东财原始响应摘要与 242 日集合已再次
+独立重读通过；当前源码 pin 与采集入口定向测试 **16 passed**，`git diff --check` 通过。
+
+## 2026-11-21 — 两年四类日频原始源覆盖核验
+
+在同一 HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` 的未提交工作树上，
+已获授权的 Tushare 2K 范围入口又完成 2022、2023 年各 242 个交易日的
+`daily_basic`、`moneyflow`、`top_list` 原始响应。采集入口对 `daily`、
+`daily_basic`、`moneyflow` 的空日与错日期、新抓取与已有快照复用均拒绝；
+`top_list` 拒绝错日期但保留真实空日供审计判定。无令牌进入命令输出或跟踪文件。
+
+新增 `scripts/audit_tushare_factor_source_coverage.py` 将四类全年抓取摘要与
+独立东财日历验证报告绑定，逐份经 `TushareDependencyStore.read_frame` 核验
+快照字节、字段、日期和证券键；同目录临时写入再不可覆盖地发布报告。
+2022 年 `daily_basic` 为 1,171,418 行，较日线少 7,654 个北交所证券日；
+2023 年 1,258,734 行与日线证券集逐日一致。`moneyflow` 分别为
+1,146,266 / 1,209,660 行，较日线少 32,809 / 49,074 个证券日，主要是北交所。
+`top_list` 分别为 17,052 / 15,286 行，无空日或空理由，存在证券重复上榜理由；
+298 / 450 个代码日不在相应日线集合，需按合资格股票集合相交；未上榜证券不算
+源缺行。隔离报告 `history-factor-sources-2022-audit-20261121.json` 和
+`history-factor-sources-2023-audit-20261121.json` 的代次分别为
+`b5636e8178858eecf6f7625fea2f9625b4c80953f93e1d0a19ee06f815072e28`、
+`a9776cb2a65a29100ee6862787e26b0e54b124574e592219c2d5b35d8b0078b9`。
+最终源码再次 owning-read 重算，两个报告与已保存内容逐字段相同。
+
+验证：年度真实抓取六份范围摘要均完成并发布 242 日；
+`.venv/bin/python -m pytest tests/test_audit_tushare_factor_source_coverage.py tests/test_fetch_tushare_dependency.py tests/test_trading_grade_source_pins.py -q`
+→ **32 passed**；`.venv/bin/python -m pytest` → **1895 passed、42 skipped、329 warnings**
+（224.31 秒）。本轮不声称历史供应商版本、严格 PIT 资格、canonical 质量或已可运行
+更长年度 OOS；Qlib 全量与发布认证矩阵未运行。2026-10-31 审查节页首的当前
+验证计数已同步更新，历史审查基线与各轮原始计数保留原义。
+
+## 2026-11-21 — 年度成员、停牌、执行参考和复权因子审计补充
+
+在同一 HEAD 的未提交工作树上，已获授权的 Tushare 2K 账户补取并通过 owning
+reader 读回 2021-11 至 2023-09 的 23 份 CSI-All 月度成员快照和对应 universe
+制品；2023 年后两份已存在的制品复用。按独立日历及五交易日可见性滞后逐日核对，
+2022/2023 年分别有 1,442/1,149 个成员证券日缺同日日线。两年各 242 个
+`suspend_d(S)` 响应解释了 2022 年全部缺行及 2023 年的 1,099 行；2023 年
+剩余 50 行落在四只证券的有效退市日及其后。报告保留原始缺行及来源绑定，
+不将停牌或退市解释成行情已完整可用。
+
+同范围的 `stk_limit` 和 `adj_factor` 逐日快照也已发布和读回。执行参考审计发现，
+有日线的 CSI-All 成员均有 `stk_limit` 行；2022 年原始日线缺参考的 7,792 个
+代码日全部属于北交所。可比较前收差异不超过 0.005 元，但 123/1 个代码日不可
+比较，价带占位行有 1,490/1,179 行。复权因子审计发现 2022 年 308 个原始
+日线代码日无因子，全部属于北交所；2023 年无此类缺口，两年有日线的 CSI-All
+成员均无因子缺行，也未发现无效因子值。两份 v6 综合报告代次为
+`a0fa97b84c1de0897aca84b3caae36af2cae5aa1dafbcfc69d701d00398c3707` /
+`b7ff9052814f1cf9a137866715caf7b0063994ba77c11fc7e27c0ebfa6f63394`，
+均位于 gitignored 的 `data/trading-grade-history/reports/`。报告固定历史版本、
+严格 PIT 和来源就绪审批为 false；Tushare 文档所述同日复权因子入库时间晚于
+09:00 决策时点，不能把回溯覆盖当成开盘前可见性证据。
+
+原始 `adj_factor` 的 allowlist、单交易日边界、必需字段和保守响应上限已接入
+`TushareAdapter`、依赖快照契约及范围抓取入口；快照 v1 的 endpoint 枚举仅追加新值，
+既有端点语义和单位不变。年度审计 v1–v5 的报告结构保留，v6 增加因子覆盖字段。
+定向 `.venv/bin/python -m pytest tests/test_audit_tushare_factor_source_coverage.py tests/test_tushare_dependency_store.py tests/test_fetch_tushare_dependency.py -q --tb=short`
+→ **67 passed**。这些仍是回溯原始源诊断，不是 canonical-v2 质量报告或新年度 OOS 资格。
+同一未提交工作树的完整普通环境套件 `.venv/bin/python -m pytest` →
+**1905 passed、42 skipped、329 warnings**（205.50 秒）。该次验证后只补写本段
+计数并重钉源码快照；在该次验证时 Qlib 全量、发布认证矩阵和新年度 canonical
+发布均未运行。后续 canonical 工作见下节。
+
+## 2026-11-21 — 两年源绑定 canonical-v2 隔离诊断发布
+
+在同一 HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` 的未提交工作树，
+新增 `scripts/publish_historical_canonical_diagnostic.py`。它只接受年度 v6 原始源
+审计，核对报告身份、四类范围摘要及每个 `daily`、`adj_factor`、`stk_limit`、
+`suspend_d` 快照的 owning 读回；全部会话先通过 schema 预检，才发布首个不可变
+分区。原始成交量从手换算为股，成交额从千元换算为元；缺失复权因子和缺失/占位
+价带保留为空。每个 canonical-v2 分区绑定来源代次及数据摘要、年度审计和转换代码
+指纹，并配有仅作机械检查的通过质量报告；血缘和报告警告均明确否认历史版本、严格
+PIT 与独立质量资格。同源续跑须逐日核验已发布内容、血缘和代码指纹后复用。
+
+2022 和 2023 年各 242 日先分别通过只读全年预检，随后在 gitignored 的
+`data/trading-grade-history/test-key-smoke/canonical-v2-2022-2023-diagnostic/`
+发布并读回 484 个分区、2,437,806 行。2022 年有 308 个复权因子空值、
+9,281/7,875 个上/下限空值；2023 年分别为 0、1,178/77。2022 同源重跑
+完成而未改写分区。另一次独立遍历逐日按 `read_canonical_v2` 读回全部分区，
+核对代次、四类来源绑定、行数和空值计数，报告代次
+`d56d34e3d83c70ed3bb636190a920df9065786ee8acf2f299b3b3a74e5b99849`；
+该报告和年度发布摘要仅保存在本地忽略目录。定向合成测试覆盖单位、占位、停牌及
+后续坏日不得先发布前日。此次诊断没有发布正式年度因子、标签、执行事实、公司行为
+或模型比较，也没有独立质量结论。
+本次新脚本与源码 pin 定向测试 **4 passed**；完整普通环境套件
+`.venv/bin/python -m pytest` → **1908 passed、42 skipped、329 warnings**
+（200.69 秒）。完整测试后只补写此验证计数并重钉摘要；Qlib 全量和发布认证矩阵
+未运行。
+
+## 2026-11-21 — 历史标签读路径与年度诊断标签补修
+
+同一 HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` 的未提交工作树上，
+`scripts/build_label_sets.py` 原先用通用 v1 reader 读取 canonical-v2，未核对分区
+绑定的质量报告。新增缺报告回归先在旧实现失败；现由
+`read_canonical_partition` 按清单版本调用 v1 或 v2 owning reader，市场数据与
+Qlib 因子发布入口也共用该读路径。标签设计审计原先也绕过 v2 报告，并把未入选
+证券的缺失复权因子当作已发布标签的失败；两个回归在旧实现失败。现审计逐日按
+owning reader 校验全部原始分区，随后只对已发布标签的证券重算收益及执行腿，
+仍要求原始分区集合与受治理日历完全相同。
+
+直接对两年全部 2,437,806 行建标签曾因 2022 年 308 个北交所证券日无复权因子
+而拒绝，未发布部分结果。随后用两份年度成员审计绑定的月度 owning 快照选择
+CSI-All 成员并集；4,747 只入选证券均有复权因子。上市日期快照补录旧代码
+`300114.XSHE` 的 2010-08-27 上市日期并绑定[深交所上市公告](https://disc.static.szse.cn/disc/disk01/finalpage/2010-08-26/0d5a2794-89fc-4d16-9a69-8b3372d778ad.PDF)
+及[2025 年改码公告](https://disc.static.szse.cn/download/disc/disk03/finalpage/2025-02-07/e2d8b9d3-879b-4587-9e1e-235ebf4c8a44.PDF)；
+受治理日历覆盖 484 个交易日。隔离根
+`data/trading-grade-history/test-key-smoke/annual-oos-2022-2023-diagnostic-labels/`
+已发布并 owning-read 一份合并标签，代次
+`9ec50714652d156ed1028ed6b872445a133d9c2b221bcdc47486b6ef4a99a342`，
+共 2,215,955 行，其中 25,945 行为空。完整标签腿审计核对 484 个原始分区，
+重现 2,190,010 个非空标签及其 T+1 开盘腿，完整 T+6 开盘腿为 2,184,833 行；
+报告位于 gitignored 的
+`data/trading-grade-history/reports/history-label-leg-audit-2022-2023-csiall-20261121.json`。
+这些制品仅作回溯工程诊断，月度成员精度、历史供应商版本、退市 PIT 完整性和
+独立质量结论仍未获证；尚未发布年度 Alpha158 因子或配对模型比较。
+
+验证基线为上述 HEAD 的最终未提交工作树。缺失 v2 报告的标签发布和标签审计
+回归，以及未入选证券空因子的标签审计回归，均先在旧读路径失败；新增 Qlib 因子
+入口回归要求计算开始前拒绝缺失报告。定向
+`.venv/bin/python -m pytest tests/test_publish_qlib_factor_partitions.py tests/test_build_label_sets.py tests/test_label_design_audit.py -q --tb=short`
+→ **28 passed**。普通环境 `.venv/bin/python -m pytest --tb=short` →
+**1913 passed、42 skipped、389 warnings**（206.42 秒）；Qlib 环境
+`.venv-qlib/bin/python -m pytest --tb=short` → **1954 passed、1 skipped、392 warnings**
+（358.20 秒）。首次定向运行受本机磁盘空间不足影响，出现临时目录创建和写入错误；
+空间恢复后的重跑及两套完整测试均正常通过，该次环境错误不作为代码行为验证。
+源码摘要在最终文档修改后重钉并定向校验；`git diff --check` 复核通过。
+未运行 `scripts/run_gate.sh` 发布认证矩阵，也未发布年度 Alpha158、训练数据集或模型结果。
+
+## 2026-11-21 — 两年 Alpha158 输入预检与逐日发布性能补修
+
+基于同一 HEAD 的未提交工作树，按 `read_canonical_partition` 逐日读取 2022–2023
+年 484 个诊断 canonical-v2 分区，并与已发布的受治理日历逐日相等核对；共
+2,437,806 条源行、2,437,608 条可投影交易行，5,430 只证券的 Qlib 必需价格列
+无空值或无穷值。按 reviewed 60 日预热，余下 424 日最多 2,150,913 条因子行。
+用既有 2024–2026 年 42 个 Alpha158 分区的每行 Parquet 字节中位数估算，最终
+因子文件约需 1.54 GB；该估算未包含 Qlib 临时文件。预检时内盘约有 1.03 GB
+可用，因此没有在那里启动会产生部分不可变分区的真实年度发布。只读报告保存在
+gitignored 的 `data/trading-grade-history/reports/history-qlib-factor-input-preflight-20261121.json`。
+
+`scripts/publish_qlib_factor_partitions.py` 原先为每个发布日扫描完整 Qlib 结果帧，
+并把适配器允许的未排序合法结果直接交给按键排序序列化的 FactorStore；合成入口
+回归先复现两个发布日均因读回逻辑指纹不一致而失败。现一次建立日期行索引，
+逐日取出并按键排序，在计算完成后释放原始输入面板；该修改不改变因子定义、
+公式、输入绑定或已发布制品。修复后同一回归发布并 owning-read 两个日分区，
+核对 60 日预热和报告中的会话集合。当次补修后，普通环境完整测试
+`.venv/bin/python -m pytest --tb=short` → **1913 passed、43 skipped、389 warnings**
+（166.44 秒）；Qlib 环境完整测试
+`.venv-qlib/bin/python -m pytest --tb=short` → **1955 passed、1 skipped、454 warnings**
+（269.04 秒）。普通环境新增的跳过是需 Qlib 运行时的入口发布集成测试。
+
+随后内盘释放可用空间，同一 HEAD 的隔离诊断根
+`data/trading-grade-history/test-key-smoke/annual-oos-2022-2023-diagnostic-factors/`
+真实发布 `alpha158/2.0.0`：484 个输入交易日中前 60 日预热，后 424 个日分区
+全部发布，0 失败，累计 **2,097,277 行**；每个发布日期有部分证券的 157 维
+向量不完整，逐日排除合计 205,043 行，发布报告保留每日期与样本证券。分区集合
+digest 为 `771d393c26993eab16d2c66c54ccfd086b600002ed44ad5a64d63fe444d7019f`。
+独立第二遍按 `read_factor_partition` 读回全部 424 个分区，核对清单、数据、
+质量报告和逻辑指纹；日期恰为受治理日历去掉前 60 日，424 份上游 canonical
+代次与数据摘要也逐份匹配。与已发布诊断标签按日期及证券相交，2022/2023 年
+分别有 812,824 / 1,101,704 条非空标签可连接因子，合计 1,914,528 条。
+发布、分区集合和独立读回报告都留在 gitignored 的
+`data/trading-grade-history/reports/`；未提交市场数据或 Qlib `.bin`。这仍是回溯
+诊断输入，历史供应商版本、严格 PIT、独立质量和年度模型比较尚未获证。
+
+随后在 `data/trading-grade-history/test-key-smoke/annual-oos-2022-2023-diagnostic-market/`
+发布并读回覆盖因子窗口的 424 日日历，代次
+`096d31a5f474a3e10269e5f06c72adbe66a51c1e69886d84f09f517baed1f537`。
+发布前将 canonical-v2 owning 日历与 2022/2023 两份已核对独立东财日历的年度
+会话集合逐日比较，差集为空。同窗口用 22 份可见月度成员快照发布并 owning-read
+4,746 只证券的 CSI-All 并集，代次
+`32e3bf20934cc3ac1458665f2ad07d14ce9ac47c35ec91c7700c6c6a9ffef1c8`；
+它只作单一 universe 身份锚，逐日资格仍由成员集合裁定。日历根尚无 bars、停牌或
+公司行为分区，不能用于完整纸面执行；年度样本也尚未发布。制品与报告均在
+gitignored 的 `data/` 下，不随本轮代码提交。
+
+## 2026-11-22 — 两年诊断样本读回与因子集合单次索引
+
+基于 HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` 的未提交工作树，
+2022-04-07 至 2023-12-29 的 424 日因子集合、同窗口月度可见成员、合并五日标签
+经 `scripts/publish_sample_construction.py` 生成待审候选。候选 Parquet 字节摘要为
+`98d91c72e93f6333156b5ebbf1e9b05060e824d286ae9497a8f4f2dd15427d2f`。
+独立逐日从 owning stores 读回 2,097,277 行因子、成员快照和标签，核得
+1,860,305 行可见成员，23,338 行缺标签键、24,628 行标签为空；保留的
+1,812,339 行在 419 个交易日的 157 个特征及标签均与候选逐值相同。
+2022 年为 182 日/747,529 行，2023 年为 237 日/1,064,810 行；2023 年最后
+五个交易日没有成熟五日标签。独立复核耗时 171.10 秒，最大 RSS 2,676,637,696
+字节；报告为 `data/trading-grade-history/reports/history-sample-candidate-independent-readback-20261122.json`。
+
+在上述复核通过后，以已获准的测试密钥对该候选单独签发诊断决定，再由生产入口
+发布到隔离 `SampleConstructionStore`。`read_frame` 重新验证签名绑定、清单、
+Parquet 摘要、行数及逻辑指纹，代次为
+`f556e7f6ddc7a57a43294b5200e5b1853c1c84709ecc06cb6702a84173ac8a79`。
+这只是测试密钥诊断发布，不代表独立生产质量授权或历史 PIT 来源合格；年度模型
+数据集与新年度模型比较尚未发布。制品与决定均在 gitignored 的 `data/` 下。
+
+真实发布期间，因子集合验证对 424 个代次分别遍历整棵 factor manifest 树。
+`FactorStore.read_manifests` 现一次遍历解析所需代次，仍拒绝缺失或重复代次，
+并对每个选中分区执行原有 manifest 与数据字节核验；`read_manifest` 保留单代次
+接口，`verify_factor_partition_set` 使用批量入口，其他 store 仍走旧接口。
+回归验证多日集合只扫描一次、同代次歧义拒绝及原有篡改拒绝。同一真实 424
+分区集合在改动后单独验证为 7.35 秒，digest 仍为
+`771d393c26993eab16d2c66c54ccfd086b600002ed44ad5a64d63fe444d7019f`；
+未把这一单项测量冒充整条链路的加速比例。
+
+同一未提交工作树的完整测试：`.venv/bin/python -m pytest --tb=short` →
+**1915 passed、43 skipped、389 warnings**（262.40 秒）；
+`.venv-qlib/bin/python -m pytest --tb=short` → **1957 passed、1 skipped、454 warnings**
+（420.06 秒）。发布认证矩阵 `scripts/run_gate.sh` 未运行；实时来源版本、正式
+评审和连续账户实测也未因此获证。
+
+## 2026-11-22 — 年度预处理、模型数据集与同键预测诊断
+
+基于 HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` 的未提交工作树，
+先于模型结果冻结 2022-04-07～2022-09-30 训练（122 日）、
+2022-10-19～2022-12-12 验证（39 日）、2022-12-22～2023-12-22 测试
+（244 日、首尾 366 个日历日）。相邻区间按 5 日 purge、2 日 embargo 留足距离，
+另有 14 个交易日不参与拟合或评分。固定 Qlib 线性 Ridge `alpha=0.5`、不拟合截距；
+LightGBM 最多三组预定候选，仅用验证集日均 RankIC 选择，种子 7、单线程。
+冻结文件为 gitignored 的 `data/trading-grade-history/reports/history-annual-{split,model-protocol}-freeze-2022-2023-20261122.json`。
+
+`scripts/publish_feature_preprocessing.py` 对 sample 绑定的 424 份因子清单改为一次
+`FactorStore.read_manifests` 查找，并给新增候选模式保留完整输出帧、校验和与清单，
+不签发决定；当前代码的候选模式也不再先发布 feature schema。实际年度候选进程
+在最后一处改动前启动，故它预先发布了两份内容寻址的 schema；这不等于预处理
+质量获批。该进程生成 1,812,339 行、157 列排名候选，耗时 1,174.88 秒，
+最大 RSS 3,586,375,680 字节。独立进程从 `SampleConstructionStore` owning-read
+样本并重算全部逐日排名，最大绝对误差为 0；同时核对候选 Parquet SHA-256
+`4d49a36a5cb2b2ff99b88222b94717273d68bb52bfe0093816d1f5baa74a07e0`、
+输入/输出逻辑摘要、键与 schema 代次。经单独测试密钥诊断决定后，
+`FeaturePreprocessingStore` 发布并读回代次
+`b7e830781338e4944bd17a78e86219dc97dc852fe3c5532edb6942e7ca8cfe38`。
+
+以同一样本、已审计预处理帧和冻结切分预览模型数据集，逐值对齐标签，序列化后
+读回求得代次 `f66fff65322140af9c965725f4408b30b65ce2e70d6a0fff9fa67e8a5f16db7f`；
+预览 265.38 秒、最大 RSS 5,883,953,152 字节。独立测试密钥诊断决定绑定该
+代次后，`DatasetWriter` 重新验证预处理、schema、切分与 Parquet，并发布、
+owning-read 同代次 1,812,339 行；写入及读回 629.93 秒、最大 RSS
+5,946,769,408 字节，数据 SHA-256
+`55e9dfd29af48bf775ecf5e6f43676b1b64cdafe2ee4cc2bca4246fc8093ef27`。
+所有候选、审计、决定和发布报告位于 gitignored 的 `data/trading-grade-history/reports/`，
+未提交市场数据、模型或凭据。
+
+固定参数 sklearn Ridge 先行检查同一数据集，随后实际 Qlib `LinearModel` 通过
+内存 `StaticDataLoader` 仅用 495,859 行训练，非训练期标签在传入 handler 前
+设为空；两者 1,094,263 个同键测试分数的 Pearson 相关系数约
+0.99999999999、平均绝对差约 2.92e-8。LightGBM 三组冻结候选在 39 个验证日的
+日均 RankIC 为 0.04526、0.05615、0.04234，选中 120 棵树、31 叶、学习率
+0.03、最小叶样本 60，只在训练集重拟合并对同一测试行评分。`lightgbm_selection.py`
+的全表无穷值检查改为逐列检查，日期辅助列使用浅拷贝，避免同时保留第二张宽表；
+回归锁定原输入帧不变。Qlib 线性、LightGBM 及固定参数 Ridge 的预测和收据均
+已独立读回。
+
+同键 244 日的逐日 RankIC，Qlib 线性均值 **0.04329**、LightGBM **0.02205**；
+LightGBM 减线性 **-0.02124**，按五日重叠标签取 HAC lag 4 的差值标准误
+0.01009、t 值 **-2.10**。报告为
+`data/trading-grade-history/reports/history-annual-predictive-pair-v2-20261122.json`。
+v2 把数据集清单/数据摘要、两份模型报告及预测 SHA-256、冻结协议与 244 行逐日
+IC Parquet 都纳入绑定；单独读回核对各文件摘要，并由逐日数据重算两模型及差值的
+HAC lag 4 结果，报告为 `history-annual-predictive-pair-v2-readback-20261122.json`。
+早先不含逐日文件与预测输入摘要的 v1 报告保留为过程记录。
+这只是已观察回溯窗口上的测试密钥预测诊断；Qlib 路径无治理导出收据，
+LightGBM 单次选择入口未登记跨运行预算或签发凭证。年度市场执行事实、公司行为、
+同成本连续账户、历史 PIT 和独立生产质量仍未获证，不能由 RankIC 推出累计收益。
+
+本轮软件定向测试 `.venv/bin/python -m pytest tests/test_trading_grade_source_pins.py
+tests/test_lightgbm_selection.py tests/test_publish_feature_preprocessing.py -q --tb=short`
+→ **22 passed**；`.venv/bin/python -m pytest --tb=short` → **1917 passed、43 skipped、
+389 warnings**（193.74 秒）；`.venv-qlib/bin/python -m pytest --tb=short` →
+**1959 passed、1 skipped、454 warnings**（300.03 秒）。两套完整测试运行于
+上述代码及首次文档定稿的同一未提交工作树；随后仅补写本节验证记录、预测 v2
+逐日读回说明并重钉源码摘要，未重跑完整矩阵。`git diff --check` 与源码摘要定向
+回归在最终工作树再次核对。未运行 `scripts/run_gate.sh`、实时供应商调用或生产
+质量评审；测试密钥签名不构成发布授权。

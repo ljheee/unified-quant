@@ -90,6 +90,41 @@ def test_factor_partition_set_binds_each_day_and_verifies(tmp_path):
     verify_factor_partition_set(_store(tmp_path), document, days)
 
 
+def test_factor_partition_set_resolves_all_days_in_one_store_scan(tmp_path, monkeypatch):
+    days = [date(2026, 8, 19), date(2026, 8, 20), date(2026, 8, 21)]
+    for day in days:
+        _publish_day(tmp_path, day)
+    document = _build(tmp_path, days)
+    unrelated = tmp_path / "factors" / "unrelated"
+    unrelated.mkdir()
+    (unrelated / "manifest.json").write_text('{"generation_id": []}', encoding="utf-8")
+
+    original_rglob = Path.rglob
+    scans = 0
+
+    def count_factor_scans(path: Path, pattern: str):
+        nonlocal scans
+        if path == tmp_path / "factors" and pattern == "manifest.json":
+            scans += 1
+        return original_rglob(path, pattern)
+
+    monkeypatch.setattr(Path, "rglob", count_factor_scans)
+    verify_factor_partition_set(_store(tmp_path), document, days)
+    assert scans == 1
+
+
+def test_factor_partition_set_rejects_duplicate_generation_elsewhere_in_store(tmp_path):
+    day = date(2026, 8, 19)
+    _publish_day(tmp_path, day)
+    document = _build(tmp_path, [day])
+    original = next((tmp_path / "factors").rglob("date=2026-08-19/manifest.json"))
+    duplicate = tmp_path / "factors" / "unrelated" / "manifest.json"
+    duplicate.parent.mkdir()
+    duplicate.write_bytes(original.read_bytes())
+    with pytest.raises(ContractError, match="ambiguous factor manifest generation"):
+        verify_factor_partition_set(_store(tmp_path), document, [day])
+
+
 def test_factor_partition_set_rejects_missing_trading_day(tmp_path):
     days = [date(2026, 8, 19), date(2026, 8, 20), date(2026, 8, 21)]
     for day in days[:2]:

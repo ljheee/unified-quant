@@ -1,7 +1,7 @@
 {
-  "captured_on": "2026-11-07",
-  "git_head_at_capture": "e6d9e8b4c21d156edac47d3c12d153bd9320d003",
-  "historical_record_note": "The superseded records document earlier uncommitted worktrees; their source hashes must not be rewritten as current verification.",
+  "captured_on": "2026-11-23",
+  "git_head_at_capture": "9f6397a74005965726b7d9b88d085f1efaeae21f",
+  "historical_record_note": "Historical records document earlier uncommitted worktrees; their source hashes remain historical. This snapshot verifies current source bytes for every path named by those records.",
   "kind": "trading_grade_current_source_pins",
   "record_version": 1,
   "source_files": [
@@ -22,6 +22,10 @@
       "sha256": "62b2ec0389fdc8d4324bf9cfb4fb9616d0f58e236710a53b7255d8a76a550541"
     },
     {
+      "path": "config/schemas/contracts/factor_screen_report.v1.json",
+      "sha256": "a2bbb70d24009c89600089967ed29eac3df47aa07d928959e3959555ad51bc02"
+    },
+    {
       "path": "config/schemas/contracts/model_definition.v2.json",
       "sha256": "76bc2dd51872d372fdc2558e5ad9517ab05baf2e402034cd83c8c09a83832e9c"
     },
@@ -38,48 +42,92 @@
       "sha256": "086d2b8b319f5a0f81ffdc717c19c36ab1d376ffcdf966ab5f3d2c674d08b5d7"
     },
     {
+      "path": "config/schemas/contracts/research_evaluation.v1.json",
+      "sha256": "adb1587822279aa0be401b6db3798a655075496d51771af50fdc2f17144938fd"
+    },
+    {
       "path": "config/schemas/contracts/research_run_request_v7.json",
       "sha256": "ffedc3ecc4616819d7304e486e134e2802fecc9da4f4930519dd1235af2edd80"
     },
     {
       "path": "config/schemas/contracts/research_run_result.v1.json",
-      "sha256": "04f6472d3fc961e81e4c290469b0b90a6804b2fe0c7ee9708ec7581ba9a538f8"
+      "sha256": "7e521dc9fa61d90787a974bad80e91ee2ee49d8fbcf805085f4af93635cd957e"
     },
     {
       "path": "config/schemas/contracts/research_run_state.v1.json",
-      "sha256": "b035d346f21b33b4f931e7ea9e651ec8713f599d36269f118fa19c00fc60e8e6"
+      "sha256": "d3a641535101237b133506256afb597fb6ae45ec55c8b9c112954d460db96dfc"
+    },
+    {
+      "path": "config/schemas/contracts/trading_experiment_archive.v1.json",
+      "sha256": "1aeff59eb8e344ca19243720daf123ecc64a8c5f949cb7fb0d38f153f3c0a834"
+    },
+    {
+      "path": "cr.md",
+      "sha256": "1de8fe7da8741a3c20e5d8db42ef9868c39ae501d47985cdbd903f3dbc0dfe0a"
     },
     {
       "path": "docs/subsystems/README.md",
-      "sha256": "f6c72d25e899988a7eaf56100dcd1167e75c13c9a2970afb5411e71f16a9fbaf"
+      "sha256": "26d96281ec817b860169ccbad114a868285726e761f21a189cff6c1787e7eb47"
     },
     {
       "path": "docs/subsystems/model-layer.md",
-      "sha256": "4e8f19b0c943f675940afc1698ad4a3011bb3cc642158217eef11304f9588335"
+      "sha256": "3f77d463dad6fca7b2f52008486be40f00c4aff98064ba464215e518dbb6d48a"
     },
     {
       "path": "docs/subsystems/portfolio-backtest-risk-execution.md",
-      "sha256": "4db36d5aa038bd6941171531ce589121a9bebcd395d8850647d9d733d896079f"
+      "sha256": "69af5a403ea7bcc2438c02784dbea9d57345a085aa648eee46cad9900248aad5"
     },
     {
       "path": "docs/subsystems/research-chain.md",
-      "sha256": "a87ce40ddab3267ab3e280335a7e86f25e2770b2a6aba670d574dc7e6b79871e"
+      "sha256": "9fe9b37cdcca568aa6cf52308fa3a132d868f9a3681e82db04ad12b1d10cba4f"
+    },
+    {
+      "path": "docs/subsystems/training-evaluation.md",
+      "sha256": "76fa0b6a71b9b678810a63d2102ab68242c88feb55631814d617a8a8b34f5e69"
     },
     {
       "path": "docs/trading-grade-progress.md",
-      "sha256": "dd23983e24aa1ef055eaff06a87d49bb708fbea5ebf419e6d78b99d54c2c92dc"
+      "sha256": "c2eadce21b0b2ec1c897771e62df8d0992ea3f3c34a39e76a3788ff2f16ca9bf"
     },
     {
       "path": "docs/trading-grade-training-plan.md",
-      "sha256": "32db89bf570b29379a4432f93c181384c53b214e805367ad745e88b6657c3e8d"
+      "sha256": "a8c2bab1b2af56df51beb2c0ebfa583db3dbf4dc36b3d28ba792286337a39199"
     },
     {
       "path": "docs/user-guide.md",
-      "sha256": "73088a6bcb30ddddd5bfd063c493c7917a6cb7168ff966d7c97dc089c7db3cda"
+      "sha256": "a4f614640da2d78d5787327c2f3538d96a74cb73a4e6711f1c55a7a673c1b36e"
     },
     {
       "path": "evidence/paper-execution-research-integration/phase-0/evidence-index.json",
-      "sha256": "7a0cba430c2e2887ed4fade8aa37c8a537509fb4da2dfd0b63db3cbc185e6ad4"
+      "sha256": "3e1397801d58457e8963dba6cbd6d3147bbbc2184e359a6207a67a12602d11c1"
+    },
+    {
+      "path": "evidence/trading-grade/label-design-baseline-v1.json",
+      "sha256": "b0395519d095101879db95859a9fefd1e5c73953dcbe8e070bdc07483c8d0133"
+    },
+    {
+      "path": "pyproject.toml",
+      "sha256": "89cd4e51acc441c68fb94386f973203775b3771bc4b8f0415d4f339996c457ac"
+    },
+    {
+      "path": "scripts/archive_trading_experiment.py",
+      "sha256": "f8fa63533203c37c45e3c39af6a6d79d0e78424b8b9fc035ef89ba5a46411139"
+    },
+    {
+      "path": "scripts/audit_label_design.py",
+      "sha256": "b771cc3b2fb44c0ed6d8b884aebc4c428d957a7e8373b83bca1387dbea41d6ba"
+    },
+    {
+      "path": "scripts/build_label_sets.py",
+      "sha256": "027ba3b9b5d0a5e9e62a47f867b29290445e037dadb2b8e520aa799d722b1906"
+    },
+    {
+      "path": "scripts/evaluate_portfolio_exposures.py",
+      "sha256": "425ed948bf89bd096b758dc76a3d312bd64db47734d5c5e6ab96666278b1f47f"
+    },
+    {
+      "path": "scripts/evaluate_training.py",
+      "sha256": "7e5f9935f2cc3dea187fb406ad1a8289093fa65bf26d9714116dc3fc81342d64"
     },
     {
       "path": "scripts/publish_backtest_config.py",
@@ -90,12 +138,28 @@
       "sha256": "6becf05f3fc9ace0d44406cd8daa8449ab7d525af75467a8f0707af2f1c1e642"
     },
     {
+      "path": "scripts/reconcile_paper_backtest.py",
+      "sha256": "062231ab3ed69be7b7cb3457362cdd083939f580dfb368c6f9f5ecdcfda6b689"
+    },
+    {
       "path": "scripts/run_backtest_stress.py",
       "sha256": "ed5372e6ba25fb12a31459299256a49c946ceb962f2fbe0fd8ad2bb59d9e7fad"
     },
     {
+      "path": "scripts/run_walk_forward.py",
+      "sha256": "055df8693fb6690dd74a10ad0ee0ca25476040fbf0e9754571dad50d8489d939"
+    },
+    {
       "path": "scripts/run_walk_forward_continuous_backtest.py",
-      "sha256": "c7334f376183b679ea7cfc216f3743f103334b174e67f4c1f97c4c2ec85486bc"
+      "sha256": "c6bd7b09288c8419dceca430233ba92658c28883543df87be51aa689c5e5933e"
+    },
+    {
+      "path": "scripts/screen_factors.py",
+      "sha256": "947e188dd211d382eb2357ce99796854b36272d584146d76be13c3cd03ddd061"
+    },
+    {
+      "path": "scripts/select_lightgbm_candidate.py",
+      "sha256": "779dea51bcb9d022523f13bb17fe05ea9d116f3bdcfac9537fbd5e33b50af05a"
     },
     {
       "path": "src/uq/backtest/engine.py",
@@ -103,7 +167,7 @@
     },
     {
       "path": "src/uq/backtest/engine_v3.py",
-      "sha256": "835ffb871729f2eb85e92b3a2042d5a1d7427543687171a4329af03ee7e334de"
+      "sha256": "351e116107fe4404bda5f1a48d1ff7e0f0023231fbf19bab8428aebe1619d582"
     },
     {
       "path": "src/uq/backtest/execution_facts.py",
@@ -111,11 +175,39 @@
     },
     {
       "path": "src/uq/contracts/model_layer.py",
-      "sha256": "857c24481c7eb8e5a55000664d0fe896509b15cd2d69115fb0c712cd31fa678a"
+      "sha256": "2ef564dc41a63fd7ec1781a4f2e536fe7ee903f70ad7adc550cea763b0f46c32"
+    },
+    {
+      "path": "src/uq/evaluation/__init__.py",
+      "sha256": "8771ce4f275e7735699138b9a7ea9a40bcdc4b925d52eb31f6834b9b27e61b0b"
     },
     {
       "path": "src/uq/evaluation/benchmark.py",
       "sha256": "bfa1f0d3caf669178e053d9de5bf3b6c5b2651b0fd9acccea0864ef528b1c8e1"
+    },
+    {
+      "path": "src/uq/evaluation/experiment_archive.py",
+      "sha256": "913178e9dd6e504116cff99cab0705fe2877dacc83772338a30fcea6c6600111"
+    },
+    {
+      "path": "src/uq/evaluation/exposures.py",
+      "sha256": "3219987c1efc9c6b4bd050093b71f2b03503070d5e308b3a7f1c968f3cb4e406"
+    },
+    {
+      "path": "src/uq/evaluation/factor_screening.py",
+      "sha256": "efd5f4cdeb422c787ebb7c2c007a93a80c1b989016acb034eba758239754eea9"
+    },
+    {
+      "path": "src/uq/evaluation/label_audit.py",
+      "sha256": "210c8d63b52ff2198ec38ec0a34e68cb3000f81814cdc196e5adf61edf89eaf1"
+    },
+    {
+      "path": "src/uq/evaluation/metrics.py",
+      "sha256": "6e58fdf34ffc4acac4f21d20eddcddb1840126d70782d00bb5567fae3dec5400"
+    },
+    {
+      "path": "src/uq/evaluation/paper_reconciliation.py",
+      "sha256": "dda8cfff9b4aad2e78019b455b045e3c1f7cdc6e3be96ba21ea727427e14047f"
     },
     {
       "path": "src/uq/evaluation/report.py",
@@ -126,12 +218,16 @@
       "sha256": "b65f7e0dcc7fade40dcbcfab7bac0a56720138b0b75df258d43cf012db522b10"
     },
     {
+      "path": "src/uq/evaluation/walk_forward.py",
+      "sha256": "7d487b1781c91d4b955825e1489d0b5562e3435c954ee8ab3aff8746a40967cc"
+    },
+    {
       "path": "src/uq/evaluation/walk_forward_continuous.py",
-      "sha256": "3a56c82991afb9d6710cd9ac2a01f92b91a2f6e38fda4bdfd2f50270b1d59c47"
+      "sha256": "bb5b59ea994095e1a0cae80cf4ca2bf8c06f20d9dfd945c4b3c98d115ec5cd8b"
     },
     {
       "path": "src/uq/evaluation/walk_forward_runner.py",
-      "sha256": "9a9345c9b8036d3ff621c55f3f5ef73656c763e9d6f5bfee70d8c4c1b873a271"
+      "sha256": "9e08fd5cff1dc111afa4cdd0d5813bf8e2da0a0ba3fc5b5e01a01c62aae8a1cd"
     },
     {
       "path": "src/uq/models/definition.py",
@@ -146,6 +242,14 @@
       "sha256": "a6cb5d900793461550fea24da2478a8841b7f0fd680585bee4711b45d7d737d7"
     },
     {
+      "path": "src/uq/models/lightgbm_selection.py",
+      "sha256": "f23ac642d6493820a60974283906cf9fc14251a5eb26e25ec69fbff7dd57b9f7"
+    },
+    {
+      "path": "src/uq/models/qlib_export.py",
+      "sha256": "cd44a425dde1e3b0286b4139503c71a5b5266e52caea07ad5fb2476205bf63b2"
+    },
+    {
       "path": "src/uq/models/qlib_runtime.py",
       "sha256": "da3cb38f057a36a042ac346d1bbe6f2d089b0815dc16ad4415a685beb9e23ca3"
     },
@@ -155,27 +259,31 @@
     },
     {
       "path": "src/uq/research_chain/adapters.py",
-      "sha256": "81b965090a40a3ce3977b2aee9c04ebbb3394ef2be020cf90060f0e0de3733c6"
+      "sha256": "9cb5b5a47226c2735a30e7b75603921fbcc4189058f7b57cb1dca286249df06e"
     },
     {
       "path": "src/uq/research_chain/cli.py",
-      "sha256": "de1034f5a3b9a3874b5a132345dfc115e0415d628ff1247f738d5c2b31181a07"
+      "sha256": "7d2c61a5a37fef98bd5f60f0ccc814770277f07d80f97f861b4c7fdca60ee65e"
     },
     {
       "path": "src/uq/research_chain/contracts.py",
-      "sha256": "7c0286b0a8ef4ae106ead9fa064643a07053a8e2a3d7b34fea8e254d7c7a4417"
+      "sha256": "841445106425101efd4863e092da6ee6a93928c8b9a9100cb7150d030d3e16d4"
     },
     {
       "path": "src/uq/research_chain/owning_contracts.py",
-      "sha256": "84aba5202efb4a8a119ec744d10e10d3b87a01b95bb7bae5f3a5d46c850e7177"
+      "sha256": "c6a684eb8d254046cddced97bdb8d6ceef7b03bc177bf833426f7aa8e5d46676"
     },
     {
       "path": "src/uq/research_chain/resolver.py",
-      "sha256": "955e904bda9c66a2d4637232ef6d0297b4aec23f1dc6ac9ad317ac6aec27f581"
+      "sha256": "1ada27f585056a39b5797c537069475bcac52fb4345bcac061e50f390675e267"
     },
     {
       "path": "src/uq/research_chain/runner.py",
-      "sha256": "3c6140cc29949ef80b8bd397b71e95fb93fce57aa235f9f20391849ac36822c6"
+      "sha256": "c8c5cd86453d4a93f05334a44ed37a334ed4e2396dea17199bb7e25b45d91bf8"
+    },
+    {
+      "path": "src/uq/research_chain/telemetry.py",
+      "sha256": "0ba287dcd9daa91b0dc5333599b1fe6781ffb1206e29d64ac57d0192ec322c0f"
     },
     {
       "path": "tests/test_backtest_execution_facts.py",
@@ -190,24 +298,72 @@
       "sha256": "7e6700a542b19a99b0efd690aada28994062afa7935e6a95cf8c53515b40d29f"
     },
     {
+      "path": "tests/test_build_label_sets.py",
+      "sha256": "173531879d0cc31d8ddc7fea9bbf15d4db79039e99d6bea511df9ff6b327182a"
+    },
+    {
+      "path": "tests/test_evaluation_metrics.py",
+      "sha256": "982c2183924936b9bcfa9e1ec499cf03b7cbaf234ef315a970b4b97be6f3109d"
+    },
+    {
+      "path": "tests/test_evaluation_report.py",
+      "sha256": "9e594ad1c7bf68990ed372ea4fb560ced8750c3c1efaea0130dcd45b2b2644fd"
+    },
+    {
+      "path": "tests/test_experiment_archive.py",
+      "sha256": "68f5dce1edf06a7ebf229a7b375ec5f1dc70726ce7a96e377a8388f435cfc2ba"
+    },
+    {
+      "path": "tests/test_factor_screening.py",
+      "sha256": "784d0f8debc730948ffe051077952fc0cdcb6db54a2236b42dcbee4592621d30"
+    },
+    {
+      "path": "tests/test_label_design_audit.py",
+      "sha256": "1be2e1f4d3319882c0b641526e7faf7676d9604b7d21c3be5e175dd4676e7ee1"
+    },
+    {
+      "path": "tests/test_lightgbm_selection.py",
+      "sha256": "2a9b38498554737746ba8d2d6ac53715c003656196b2204b1ff850d366cecaf2"
+    },
+    {
+      "path": "tests/test_model_qlib_export.py",
+      "sha256": "81170c7e0643ee54d90a5a47daec9392f6377e912b1fd5e8ef0ca91f8d6d0d8e"
+    },
+    {
+      "path": "tests/test_paper_backtest_reconciliation.py",
+      "sha256": "e5e005056dbbc723513599eb8ab5cbc443766cc75995351307dd5eabf826b884"
+    },
+    {
       "path": "tests/test_paper_execution_research_integration_phase0r.py",
-      "sha256": "d79c58b4cc4d05024daf5a0d0426d5ed7057a7e4b792d6cfb0d923835c0fdfb6"
+      "sha256": "73a82057e1b7bde3e9c8907e6db555cbc676a6ee2540bfb9c8d1a97916ce894f"
+    },
+    {
+      "path": "tests/test_portfolio_exposures.py",
+      "sha256": "e2a9ccd3c2150bbd6bd873f77070e6846d5ca32f46e71dc6028d5cf7acaa4d55"
     },
     {
       "path": "tests/test_portfolio_layer.py",
       "sha256": "86a5286b6a118d8ce1bcef1ce129264e2cdb5e91f6bb413d86ed7faa2fc5e4b0"
     },
     {
+      "path": "tests/test_research_chain_phase5.py",
+      "sha256": "a8c0ee9d4d44f652f8bef6d9253481f877fc6ccef1a48eee0c0cc85e7aae2626"
+    },
+    {
       "path": "tests/test_research_v4_contract.py",
-      "sha256": "23ab23d68f83844b3b40b8f0904e8ecdbb3278024de8ad9b677616c9ce5684b8"
+      "sha256": "6f5721d045aef2b2d36f47f5d1683fefecbfebd74823a7b4831e693354f6d65b"
     },
     {
       "path": "tests/test_research_v7_lightgbm.py",
       "sha256": "7b105cbe9f5eb7b086f650cbeb9656b0fb018ba01429e7be42dceff7b1f0066d"
     },
     {
+      "path": "tests/test_walk_forward.py",
+      "sha256": "e07561da5e93c37ef31c9ad75cdd4edaddd59dfe8884745b296b05f4b9ff581b"
+    },
+    {
       "path": "tests/test_walk_forward_runner.py",
-      "sha256": "513cb7b64d5e75ab417d2efb96075cd07f22bb10dd89c673aa8539819c62ef9e"
+      "sha256": "a196a51c1a1c1929225460cca6e0f121ae865e71ffdd281d89c6de3b1238205d"
     },
     {
       "path": "uv.lock",
@@ -215,9 +371,22 @@
     }
   ],
   "supersedes": [
-    "evidence/trading-grade/walk-forward-continuous-implementation-v1.json",
+    "evidence/trading-grade/actual-exposures-v1.json",
+    "evidence/trading-grade/backtest-risk-controls-v1.json",
     "evidence/trading-grade/backtest-v3-implementation-v1.json",
-    "evidence/trading-grade/lightgbm-score-weighted-chain-v1.json"
+    "evidence/trading-grade/evaluation-implementation-v1.json",
+    "evidence/trading-grade/experiment-archive-and-qlib-observability-v1.json",
+    "evidence/trading-grade/experiment-archive-implementation-v1.json",
+    "evidence/trading-grade/factor-screening-v1.json",
+    "evidence/trading-grade/label-audit-implementation-v1.json",
+    "evidence/trading-grade/lightgbm-candidate-implementation-v1.json",
+    "evidence/trading-grade/lightgbm-score-weighted-chain-v1.json",
+    "evidence/trading-grade/paper-backtest-reconciliation-v1.json",
+    "evidence/trading-grade/paper-backtest-window-v1.json",
+    "evidence/trading-grade/qlib-adapter-observability-v1.json",
+    "evidence/trading-grade/qlib-export-observability-v1.json",
+    "evidence/trading-grade/walk-forward-continuous-implementation-v1.json",
+    "evidence/trading-grade/walk-forward-implementation-v1.json"
   ],
   "worktree_status": "uncommitted_worktree_snapshot; source bytes validated independently of HEAD"
 }

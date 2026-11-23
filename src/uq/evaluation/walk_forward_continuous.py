@@ -10,6 +10,7 @@ from typing import Any
 
 import pandas as pd
 
+from ..backtest.corporate_actions import ACTION_EVENT_COLUMNS
 from ..backtest.engine import BacktestEngine, BacktestResultStore
 from ..backtest.execution_facts import ExecutionFactsStore, RawExecutionPriceStore, facts_binding
 from ..contracts.canonical_v2 import fsync_dir
@@ -28,6 +29,24 @@ _ECONOMICS = (
     'contract_version', 'schema_version', 'cost_model', 'execution_model',
     'limit_rules', 'initial_capital', 'risk_constraints',
 )
+_SHARED_ECONOMICS = tuple(key for key in _ECONOMICS if key != 'contract_version')
+
+
+def _verify_fold_economics(config: dict, fold_configs: list[dict], *, receipt: bool) -> None:
+    """Require equal trade economics while allowing v3 targets in a v4 replay."""
+    version = config['contract_version']
+    fields = _ECONOMICS if version == 3 else _SHARED_ECONOMICS
+    baseline = {key: config.get(key) for key in fields}
+    if (any(fold_config.get('contract_version') not in ({3} if version == 3 else {3, 4})
+            or canonical_json({key: fold_config.get(key) for key in fields}) != canonical_json(baseline)
+            or (fold_config.get('contract_version') == 4
+                and fold_config.get('corporate_action_model') != config.get('corporate_action_model'))
+            for fold_config in fold_configs)):
+        scope = (
+            'receipt economics differ from fold configs' if receipt
+            else 'economics differ from a walk-forward fold'
+        )
+        raise ContractError(f'continuous walk-forward {scope}')
 
 
 def _verified_target_weights(root: Path, generation: str, decision_date: str):
@@ -44,14 +63,14 @@ def _verified_target_weights(root: Path, generation: str, decision_date: str):
 
 
 def _read_continuous_inputs(root: Path, config: dict, expected_dates: list[str]):
-    """Read and bind every v3 market input through its owning store."""
+    """Read and bind every v3/v4 market input through its owning store."""
     calendar = BacktestMarketDatasetStore(root).read_frame(
         config['calendar_binding']['generation_id'], config['calendar_binding']['checksum_sha256'],
         dataset_type='calendar', required_columns={'date'},
     )
     calendar_dates = sorted(pd.to_datetime(calendar['date']).dt.strftime('%Y-%m-%d').unique())
     if calendar_dates != expected_dates:
-        raise ContractError('continuous backtest calendar differs from OOS plus next execution session')
+        raise ContractError('continuous backtest calendar differs from the replay window')
 
     price_binding, raw_prices = RawExecutionPriceStore(root).read_window(
         config['start_date'], config['end_date'], config['price_source_binding'],
@@ -83,6 +102,13 @@ def _read_continuous_inputs(root: Path, config: dict, expected_dates: list[str])
         (str(row.date), str(row.instrument))
         for row in suspension_frame.loc[suspension_frame['suspended'].astype(bool)].itertuples(index=False)
     }
+    if config['contract_version'] == 4:
+        corporate_frame = market.read_frame(
+            config['corporate_action_binding']['dataset_generation_id'],
+            config['corporate_action_binding']['data_checksum_sha256'],
+            dataset_type='corporate_action_events', required_columns=set(ACTION_EVENT_COLUMNS),
+        )
+        return price_panel, execution_facts, suspension_dates, corporate_frame
     corporate_frame = market.read_frame(
         config['corporate_action_binding']['dataset_generation_id'],
         config['corporate_action_binding']['data_checksum_sha256'], dataset_type='corporate_action',
@@ -121,8 +147,8 @@ def _fold_targets(plan: dict, attempt: dict) -> tuple[dict[str, pd.DataFrame], l
             raise ContractError('continuous replay attempt/backtest digest mismatch')
 
         backtest, config, _artifacts = _verified_result(root, record['backtest_generation_id'])
-        if backtest['manifest_digest_sha256'] != bound_digest or config['contract_version'] != 3:
-            raise ContractError('continuous replay requires the verified v3 fold backtest')
+        if backtest['manifest_digest_sha256'] != bound_digest or config['contract_version'] not in {3, 4}:
+            raise ContractError('continuous replay requires a verified v3/v4 fold backtest')
         fold_configs.append(config)
         bindings = backtest['target_weight_bindings']
         dates = [binding['decision_date'] for binding in bindings]
@@ -196,22 +222,32 @@ class WalkForwardContinuousStore:
             'terminal_liquidation', 'trading_acceptance', 'checksum_sha256',
         }
         version = record.get('record_version')
-        if version == 2:
+        if version in {2, 3}:
             required |= {
                 'terminal_liquidation_attempted', 'terminal_liquidation_decision_date',
                 'terminal_liquidation_execution_date', 'terminal_remaining_holdings_value',
                 'terminal_liquidation_unfilled_statuses',
             }
-        if (set(record) != required or type(version) is not int or version not in {1, 2}
+        if version == 3:
+            required |= {
+                'backtest_contract_version', 'source_fold_contract_versions',
+                'corporate_action_binding', 'corporate_action_model',
+                'terminal_cash_receivable_cny', 'terminal_share_receivable_value_cny',
+            }
+        if (set(record) != required or type(version) is not int or version not in {1, 2, 3}
                 or record.get('kind') != 'walk_forward_continuous_backtest'
                 or record.get('publication_scope') != 'evidence_only_no_quality_authorization'
                 or record.get('backtest_result_generation_id') != result_generation
                 or record.get('checksum_sha256') != sha256_json({
                     key: value for key, value in record.items() if key != 'checksum_sha256'
                 })
-                or record.get('capital_semantics') != 'single_backtest_engine_run_continuous_cash_and_holdings'
+                or record.get('capital_semantics') != (
+                    'single_backtest_engine_run_continuous_cash_holdings_and_receivables'
+                    if version == 3 else 'single_backtest_engine_run_continuous_cash_and_holdings'
+                )
                 or (version == 1 and record.get('terminal_liquidation') is not False)
-                or (version == 2 and record.get('terminal_liquidation_attempted') is not True)
+                or (version in {2, 3} and record.get('terminal_liquidation_attempted') is not True)
+                or (version == 3 and record.get('backtest_contract_version') != 4)
                 or record.get('trading_acceptance') != 'not_certified_by_continuous_replay'):
             raise ContractError('continuous walk-forward receipt identity or semantics mismatch')
         if any(not isinstance(record[key], str) or not Path(record[key]).is_absolute()
@@ -234,7 +270,7 @@ class WalkForwardContinuousStore:
             'start_date': expected_replay_dates[0], 'end_date': expected_replay_dates[-1],
             'oos_decision_sessions': len(expected_dates), 'replay_sessions': len(expected_replay_dates),
         }
-        if version == 2:
+        if version in {2, 3}:
             expected_window['terminal_liquidation_decision_date'] = expected_replay_dates[-2]
             expected_window['terminal_liquidation_execution_date'] = expected_replay_dates[-1]
         if record['window'] != expected_window:
@@ -243,7 +279,7 @@ class WalkForwardContinuousStore:
         if (not isinstance(sources, list)
                 or [source.get('decision_date') for source in sources] != expected_dates):
             raise ContractError('continuous walk-forward receipt target dates mismatch')
-        _weights, expected_sources, _fold_configs = _fold_targets(plan, attempt)
+        weights, expected_sources, fold_configs = _fold_targets(plan, attempt)
         if sources != expected_sources:
             raise ContractError('continuous walk-forward receipt sources differ from fold results')
         target_bindings = []
@@ -266,30 +302,68 @@ class WalkForwardContinuousStore:
                 'decision_date': source['decision_date'], 'generation_id': source['generation_id'],
                 'manifest_digest_sha256': source['manifest_digest_sha256'],
             })
+        result, config, artifacts = _verified_result(Path(record['backtest_root']), result_generation)
+        if (config['generation_id'] != record['backtest_config_generation_id']
+                or (config['start_date'], config['end_date'])
+                != (expected_replay_dates[0], expected_replay_dates[-1])):
+            raise ContractError('continuous walk-forward receipt/result binding mismatch')
+        if (version in {1, 2} and config['contract_version'] != 3
+                or version == 3 and config['contract_version'] != 4):
+            raise ContractError('continuous walk-forward receipt backtest version mismatch')
+        _verify_fold_economics(config, fold_configs, receipt=True)
         sequence_payload = {
             'kind': 'walk_forward_continuous_target_sequence',
             'plan_generation_id': plan['generation_id'], 'attempt_checksum_sha256': attempt['checksum_sha256'],
             'target_weight_sources': sources,
         }
-        if version == 2:
+        if version in {2, 3}:
+            interval = config['execution_model']['rebalance_every_n_sessions']
+            if interval > 1:
+                sequence_payload['scheduled_decision_dates'] = sorted(
+                    _fold_scheduled_decisions(plan, weights, interval)
+                )
+            if version == 3:
+                source_versions = [fold_config['contract_version'] for fold_config in fold_configs]
+                if (record['source_fold_contract_versions'] != source_versions
+                        or record['corporate_action_binding'] != config['corporate_action_binding']
+                        or record['corporate_action_model'] != config['corporate_action_model']):
+                    raise ContractError('continuous walk-forward v4 corporate-action binding mismatch')
+                sequence_payload.update({
+                    'backtest_contract_version': 4,
+                    'source_fold_contract_versions': source_versions,
+                    'corporate_action_binding': config['corporate_action_binding'],
+                    'corporate_action_model': config['corporate_action_model'],
+                })
             sequence_payload['terminal_liquidation'] = {
                 'decision_date': expected_replay_dates[-2],
                 'execution_date': expected_replay_dates[-1],
-                'policy': 'force_flat_at_final_session_open_under_v3_execution_guards',
+                'policy': f'force_flat_at_final_session_open_under_v{config["contract_version"]}_execution_guards',
             }
         expected_sequence = sha256_json(sequence_payload)
         if expected_sequence != record['portfolio_sequence_generation_id']:
             raise ContractError('continuous walk-forward receipt sequence identity mismatch')
-        result, config, artifacts = _verified_result(Path(record['backtest_root']), result_generation)
         if (result['manifest_digest_sha256'] != record['backtest_result_manifest_digest_sha256']
-                or config['generation_id'] != record['backtest_config_generation_id']
-                or (config['start_date'], config['end_date'])
-                != (expected_replay_dates[0], expected_replay_dates[-1])
                 or result['backtest_config_generation_id'] != record['backtest_config_generation_id']
                 or result['portfolio_definition_generation_id'] != record['portfolio_sequence_generation_id']
                 or result['target_weight_bindings'] != target_bindings):
             raise ContractError('continuous walk-forward receipt/result binding mismatch')
-        if version == 2:
+        if version == 3:
+            daily = artifacts['daily_metrics']
+            if (daily['date'].astype(str).tolist() != expected_replay_dates
+                    or 'rebalance_scheduled' not in daily):
+                raise ContractError('continuous walk-forward v4 daily schedule is incomplete')
+            scheduled_decisions = (
+                _fold_scheduled_decisions(plan, weights, interval)
+                if interval > 1 else set(expected_dates)
+            )
+            expected_executions = [
+                expected_replay_dates[index + 1]
+                for index, day in enumerate(expected_dates) if day in scheduled_decisions
+            ]
+            actual_executions = daily.loc[daily['rebalance_scheduled'], 'date'].astype(str).tolist()
+            if actual_executions != expected_executions:
+                raise ContractError('continuous walk-forward v4 daily schedule differs from fold phase')
+        if version in {2, 3}:
             remaining = float(artifacts['equity_curve']['holdings_value'].iloc[-1])
             unfilled = sorted(set(
                 artifacts['fills'].loc[
@@ -297,7 +371,13 @@ class WalkForwardContinuousStore:
                     & (artifacts['fills']['status'] != 'filled'), 'status'
                 ].astype(str).tolist()
             ))
-            completed = remaining <= 1e-8
+            cash_claim = float(artifacts['equity_curve']['cash_receivable'].iloc[-1]) if version == 3 else 0.
+            share_claim = (float(artifacts['equity_curve']['share_receivable_value'].iloc[-1])
+                           if version == 3 else 0.)
+            if version == 3 and any(not math.isfinite(value) or value < 0
+                                    for value in (remaining, cash_claim, share_claim)):
+                raise ContractError('continuous walk-forward v4 terminal account is invalid')
+            completed = remaining <= 1e-8 and cash_claim <= 1e-8 and share_claim <= 1e-8
             if (type(record['terminal_liquidation']) is not bool
                     or record['terminal_liquidation'] != completed
                     or record['terminal_liquidation_decision_date'] != expected_replay_dates[-2]
@@ -308,10 +388,14 @@ class WalkForwardContinuousStore:
                     or abs(float(record['terminal_remaining_holdings_value']) - remaining) > 1e-8
                     or record['terminal_liquidation_unfilled_statuses'] != unfilled):
                 raise ContractError('continuous walk-forward terminal liquidation does not recompute')
-        baseline = {key: config.get(key) for key in _ECONOMICS}
-        if any(canonical_json({key: fold_config.get(key) for key in _ECONOMICS}) != canonical_json(baseline)
-               for fold_config in _fold_configs):
-            raise ContractError('continuous walk-forward receipt economics differ from fold configs')
+            if version == 3 and (
+                any(type(record[key]) not in {int, float} or not math.isfinite(float(record[key]))
+                    or float(record[key]) < 0 for key in (
+                        'terminal_cash_receivable_cny', 'terminal_share_receivable_value_cny'))
+                or abs(float(record['terminal_cash_receivable_cny']) - cash_claim) > 1e-8
+                or abs(float(record['terminal_share_receivable_value_cny']) - share_claim) > 1e-8
+            ):
+                raise ContractError('continuous walk-forward terminal receivables do not recompute')
         return record
 
 
@@ -338,13 +422,13 @@ def run_continuous_walk_forward_backtest(
     backtest_root: Path | str, backtest_config_generation_id: str,
     quality_decision: dict[str, Any],
 ) -> dict:
-    """Replay every verified fold's OOS targets in one reviewed v3 backtest.
+    """Replay every verified fold's OOS targets in one reviewed v3/v4 backtest.
 
-    The supplied config is a separately reviewed v3 config covering the OOS
+    The supplied config is a separately reviewed v3/v4 config covering the OOS
     decision sessions, the final OOS target's execution session, and one more
     session for terminal liquidation under T+1. It must use the same cost,
     execution, capital and risk settings as every fold. Liquidation is attempted
-    at the last session's open and remains subject to all v3 execution guards;
+    at the last session's open and remains subject to the execution guards;
     the receipt reports whether holdings actually reached zero.
     """
     walk_root, replay_root = Path(walk_forward_root), Path(backtest_root)
@@ -360,13 +444,11 @@ def run_continuous_walk_forward_backtest(
         raise ContractError('continuous replay requires at least one verified fold')
 
     config = BacktestConfigStore(replay_root).read_manifest(backtest_config_generation_id)
-    if config['contract_version'] != 3:
-        raise ContractError('continuous walk-forward replay requires backtest_config_v3')
-    _verify_review(replay_root, config, 'backtest_config_v3', 'backtest_config_v1')
-    baseline = {key: config.get(key) for key in _ECONOMICS}
-    if any(canonical_json({key: fold_config.get(key) for key in _ECONOMICS}) != canonical_json(baseline)
-           for fold_config in fold_configs):
-        raise ContractError('continuous replay economics differ from a walk-forward fold')
+    version = config['contract_version']
+    if version not in {3, 4}:
+        raise ContractError('continuous walk-forward replay requires backtest_config_v3/v4')
+    _verify_review(replay_root, config, f'backtest_config_v{version}', 'backtest_config_v1')
+    _verify_fold_economics(config, fold_configs, receipt=False)
 
     oos_dates = [day for fold in plan['folds'] for day in fold['test_dates']]
     calendar_dates = plan['calendar_dates']
@@ -379,7 +461,7 @@ def run_continuous_walk_forward_backtest(
         )
     replay_dates = calendar_dates[first_index:last_index + 3]
     if (config['start_date'], config['end_date']) != (replay_dates[0], replay_dates[-1]):
-        raise ContractError('continuous v3 config must cover OOS sessions plus two post-OOS sessions')
+        raise ContractError('continuous v3/v4 config must cover OOS sessions plus two post-OOS sessions')
     price_panel, facts, suspension_dates, corporate_actions = _read_continuous_inputs(
         replay_root, config, replay_dates,
     )
@@ -388,7 +470,7 @@ def run_continuous_walk_forward_backtest(
         _fold_scheduled_decisions(plan, weight_partitions, interval) if interval > 1 else None
     )
 
-    sequence_generation = sha256_json({
+    sequence_payload = {
         'kind': 'walk_forward_continuous_target_sequence',
         'plan_generation_id': plan['generation_id'], 'attempt_checksum_sha256': attempt['checksum_sha256'],
         'target_weight_sources': target_sources,
@@ -396,9 +478,17 @@ def run_continuous_walk_forward_backtest(
            if scheduled_decisions is not None else {}),
         'terminal_liquidation': {
             'decision_date': replay_dates[-2], 'execution_date': replay_dates[-1],
-            'policy': 'force_flat_at_final_session_open_under_v3_execution_guards',
+            'policy': f'force_flat_at_final_session_open_under_v{version}_execution_guards',
         },
-    })
+    }
+    if version == 4:
+        sequence_payload.update({
+            'backtest_contract_version': 4,
+            'source_fold_contract_versions': [fold_config['contract_version'] for fold_config in fold_configs],
+            'corporate_action_binding': config['corporate_action_binding'],
+            'corporate_action_model': config['corporate_action_model'],
+        })
+    sequence_generation = sha256_json(sequence_payload)
     receipt_store = WalkForwardContinuousStore(walk_root)
     receipt_dir = walk_root / 'walk_forward' / 'continuous_backtests'
     if receipt_dir.is_dir():
@@ -424,13 +514,21 @@ def run_continuous_walk_forward_backtest(
                     'receipt_path': str(candidate), 'receipt_checksum_sha256': verified['checksum_sha256'],
                     'capital_semantics': verified['capital_semantics'],
                     'terminal_liquidation': verified['terminal_liquidation'],
+                    **({
+                        'terminal_cash_receivable_cny': verified['terminal_cash_receivable_cny'],
+                        'terminal_share_receivable_value_cny': verified['terminal_share_receivable_value_cny'],
+                    } if verified['record_version'] == 3 else {}),
                     'trading_acceptance': verified['trading_acceptance'],
                     'summary_metrics': previous_result['summary_metrics'],
                 }
+    corporate_arguments = (
+        {'corporate_action_events': corporate_actions} if version == 4
+        else {'corporate_action_instruments': corporate_actions}
+    )
     manifest, artifacts = BacktestEngine(replay_root).run(
         config=config, portfolio_definition={'generation_id': sequence_generation},
         weight_partitions=weight_partitions, price_panel=price_panel, execution_facts=facts,
-        suspension_dates=suspension_dates, corporate_action_instruments=corporate_actions,
+        suspension_dates=suspension_dates, **corporate_arguments,
         terminal_liquidation=True, scheduled_decision_dates=scheduled_decisions,
     )
     target_bindings = [{
@@ -452,9 +550,15 @@ def run_continuous_walk_forward_backtest(
             & (restored['fills']['status'] != 'filled'), 'status'
         ].astype(str).tolist()
     ))
-    liquidation_completed = final_holdings_value <= 1e-8
+    final_cash_claim = float(restored['equity_curve']['cash_receivable'].iloc[-1]) if version == 4 else 0.
+    final_share_claim = (float(restored['equity_curve']['share_receivable_value'].iloc[-1])
+                         if version == 4 else 0.)
+    liquidation_completed = (
+        final_holdings_value <= 1e-8 and final_cash_claim <= 1e-8 and final_share_claim <= 1e-8
+    )
     receipt = {
-        'record_version': 2, 'kind': 'walk_forward_continuous_backtest',
+        'record_version': 3 if version == 4 else 2,
+        'kind': 'walk_forward_continuous_backtest',
         'publication_scope': 'evidence_only_no_quality_authorization',
         'plan_generation_id': plan['generation_id'], 'walk_forward_root': str(walk_root.absolute()),
         'attempt_path': str(Path(attempt_path).absolute()), 'attempt_checksum_sha256': attempt['checksum_sha256'],
@@ -468,7 +572,10 @@ def run_continuous_walk_forward_backtest(
                    'terminal_liquidation_decision_date': replay_dates[-2],
                    'terminal_liquidation_execution_date': replay_dates[-1]},
         'target_weight_sources': target_sources,
-        'capital_semantics': 'single_backtest_engine_run_continuous_cash_and_holdings',
+        'capital_semantics': (
+            'single_backtest_engine_run_continuous_cash_holdings_and_receivables'
+            if version == 4 else 'single_backtest_engine_run_continuous_cash_and_holdings'
+        ),
         'terminal_liquidation_attempted': True,
         'terminal_liquidation': liquidation_completed,
         'terminal_liquidation_decision_date': replay_dates[-2],
@@ -477,6 +584,15 @@ def run_continuous_walk_forward_backtest(
         'terminal_liquidation_unfilled_statuses': terminal_unfilled_statuses,
         'trading_acceptance': 'not_certified_by_continuous_replay',
     }
+    if version == 4:
+        receipt.update({
+            'backtest_contract_version': 4,
+            'source_fold_contract_versions': [fold_config['contract_version'] for fold_config in fold_configs],
+            'corporate_action_binding': config['corporate_action_binding'],
+            'corporate_action_model': config['corporate_action_model'],
+            'terminal_cash_receivable_cny': final_cash_claim,
+            'terminal_share_receivable_value_cny': final_share_claim,
+        })
     receipt['checksum_sha256'] = sha256_json(receipt)
     receipt_path = receipt_store.publish(receipt)
     receipt_store.read(result_generation)
@@ -487,6 +603,10 @@ def run_continuous_walk_forward_backtest(
         'receipt_path': str(receipt_path), 'receipt_checksum_sha256': receipt['checksum_sha256'],
         'capital_semantics': receipt['capital_semantics'],
         'terminal_liquidation': receipt['terminal_liquidation'],
+        **({
+            'terminal_cash_receivable_cny': final_cash_claim,
+            'terminal_share_receivable_value_cny': final_share_claim,
+        } if version == 4 else {}),
         'trading_acceptance': receipt['trading_acceptance'],
         'summary_metrics': result['summary_metrics'],
     }

@@ -27,8 +27,12 @@ from .paths import reject_symlinks_within
 
 
 TUSHARE_DEPENDENCY_ENDPOINTS = frozenset({
+    "daily",
+    "adj_factor",
     "stock_basic",
     "suspend_d",
+    "stk_limit",
+    "namechange",
     "daily_basic",
     "index_classify",
     "index_member_all",
@@ -45,8 +49,12 @@ TUSHARE_DEPENDENCY_ENDPOINTS = frozenset({
 })
 
 _REQUIRED_COLUMNS: dict[str, frozenset[str]] = {
+    "daily": frozenset({"ts_code", "trade_date", "close", "pre_close"}),
+    "adj_factor": frozenset({"ts_code", "trade_date", "adj_factor"}),
     "stock_basic": frozenset({"ts_code", "delist_date"}),
     "suspend_d": frozenset({"ts_code", "trade_date"}),
+    "stk_limit": frozenset({"ts_code", "trade_date", "pre_close", "up_limit", "down_limit"}),
+    "namechange": frozenset({"ts_code", "name", "start_date", "end_date", "ann_date", "change_reason"}),
     "daily_basic": frozenset({"ts_code", "trade_date"}),
     "index_classify": frozenset({"index_code", "industry_name", "level"}),
     "index_member_all": frozenset({"ts_code", "l3_code", "in_date", "out_date"}),
@@ -65,8 +73,14 @@ _REQUIRED_COLUMNS: dict[str, frozenset[str]] = {
 # Tushare's documented per-request row limits. A response at the cap might be
 # truncated, so it cannot be published as complete; callers must narrow it.
 _RESPONSE_LIMITS = {
+    "daily": 6000,
+    "adj_factor": 6000,
     "stock_basic": 6000,
     "suspend_d": 5000,
+    "stk_limit": 5800,
+    # A live unfiltered response stopped at exactly 10,000 rows. Annual
+    # announcement-date queries stay below this observed cap.
+    "namechange": 10000,
     "daily_basic": 6000,
     "index_member_all": 2000,
     "report_rc": 3000,

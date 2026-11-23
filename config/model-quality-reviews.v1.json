@@ -84,6 +84,18 @@
       ],
       "policy": "reject_all"
     },
+    "lightgbm_selection_v1": {
+      "allowed_checks": [
+        "reservation_integrity",
+        "candidate_budget",
+        "validation_only_selection",
+        "result_readback"
+      ],
+      "allowed_statuses": [
+        "passed"
+      ],
+      "policy": "reject_all"
+    },
     "model_artifact_v1": {
       "allowed_checks": [
         "artifact_checksum",
@@ -237,6 +249,54 @@
         "cash_non_negative",
         "state_lineage_resolved",
         "state_reconciliation_complete"
+      ],
+      "allowed_statuses": [
+        "passed"
+      ],
+      "policy": "reject_all"
+    },
+    "execution_config_v2": {
+      "allowed_checks": [
+        "schema_valid",
+        "event_calendar_facts_readback",
+        "risk_decision_bound"
+      ],
+      "allowed_statuses": [
+        "passed"
+      ],
+      "policy": "reject_all"
+    },
+    "order_plan_v2": {
+      "allowed_checks": [
+        "schema_valid",
+        "config_lineage_readback",
+        "action_binding_match",
+        "payload_checksum"
+      ],
+      "allowed_statuses": [
+        "passed"
+      ],
+      "policy": "reject_all"
+    },
+    "execution_result_v2": {
+      "allowed_checks": [
+        "schema_valid",
+        "plan_lineage_readback",
+        "action_binding_match",
+        "payload_checksum"
+      ],
+      "allowed_statuses": [
+        "passed"
+      ],
+      "policy": "reject_all"
+    },
+    "paper_portfolio_state_v2": {
+      "allowed_checks": [
+        "schema_valid",
+        "result_lineage_readback",
+        "action_book_snapshot_readback",
+        "claims_nav_reconciled",
+        "payload_checksum"
       ],
       "allowed_statuses": [
         "passed"

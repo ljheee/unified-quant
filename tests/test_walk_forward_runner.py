@@ -149,10 +149,12 @@ def test_production_preflight_refuses_unverified_calendar_before_fitting(tmp_pat
     assert not (tmp_path / 'walk_forward').exists()
 
 
-def test_v7_missing_paper_risk_documents_are_rejected_by_batch_preflight(tmp_path):
+@pytest.mark.parametrize('contract_version', [7, 9])
+def test_missing_paper_risk_documents_are_rejected_by_batch_preflight(tmp_path, contract_version):
     from uq.contracts.model_layer import research_contract_identities
     from uq.evaluation.walk_forward import WalkForwardSpec, plan_from_published_calendar
     from tests.test_research_v7_lightgbm import _build_v7_request
+    from tests.test_research_v9_paper import _v9_request
 
     manifest = publish_calendar(tmp_path / 'calendar')
     plan = plan_from_published_calendar(
@@ -161,14 +163,21 @@ def test_v7_missing_paper_risk_documents_are_rejected_by_batch_preflight(tmp_pat
     )
     jobs = []
     for index, fold in enumerate(plan['folds']):
-        request = _build_v7_request()
+        request = _build_v7_request() if contract_version == 7 else _v9_request()
         request['dataset_policy_template']['split_policy'] = copy.deepcopy(fold['split_policy'])
         request['window_start_date'] = fold['train_start']
         request['window_end_date'] = fold['label_observation_end']
+        if contract_version == 9:
+            template = request['paper_execution_template']
+            template['paper_window_start_date'] = fold['test_dates'][0]
+            template['paper_window_end_date'] = fold['label_observation_end']
+            for field in ('market_data_binding', 'calendar_binding', 'suspension_binding'):
+                template[field]['window_start'] = fold['test_dates'][0]
+                template[field]['window_end'] = fold['label_observation_end']
         request['run_id'] = str(UUID(int=index + 1, version=4))
         request['request_content_generation_id'] = request['manifest_digest_sha256'] = '0' * 64
         request['request_content_generation_id'], request['manifest_digest_sha256'] = (
-            research_contract_identities(request, schema_name='research_run_request_v7')
+            research_contract_identities(request, schema_name=f'research_run_request_v{contract_version}')
         )
         jobs.append(ResearchFoldJob(
             request, tmp_path / fold['fold_id'], {'quality_decisions': {}},
@@ -176,11 +185,133 @@ def test_v7_missing_paper_risk_documents_are_rejected_by_batch_preflight(tmp_pat
             market_dataset_root=tmp_path / 'market',
         ))
 
-    with pytest.raises(ContractError, match='v5-v8 requires membership, market and paper risk documents'):
+    with pytest.raises(ContractError, match='v5-v10 requires membership, market and paper risk documents'):
         run_walk_forward(
             plan, jobs, executor=ResearchFoldExecutor(Path(__file__).resolve().parents[1]),
             store=WalkForwardStore(tmp_path / 'evidence'), allow_short_diagnostic=True,
         )
+    assert not (tmp_path / 'evidence/walk_forward').exists()
+
+
+def test_v9_later_fold_paper_input_failure_prevents_first_fold_publication(tmp_path, monkeypatch):
+    from uq.contracts.model_layer import ModelContractLoader
+    from uq.evaluation.walk_forward import WalkForwardSpec, plan_from_published_calendar
+    from uq.research_chain.resolver import ResearchChainRequestResolver, ResearchResolutionError
+    from tests.test_research_v9_paper import _rebind_v9_request, _v9_request
+
+    manifest = publish_calendar(tmp_path / 'calendar')
+    plan = plan_from_published_calendar(
+        tmp_path / 'calendar', manifest['generation_id'], manifest['data_checksum_sha256'],
+        WalkForwardSpec(20, 10, 10),
+    )
+    risk_path = tmp_path / 'paper-risk.json'
+    risk_path.write_text('{"policy": {}, "policy_review": {}}', encoding='utf-8')
+    jobs = []
+    for index, fold in enumerate(plan['folds']):
+        request = _v9_request()
+        request['dataset_policy_template']['split_policy'] = copy.deepcopy(fold['split_policy'])
+        request['window_start_date'] = fold['train_start']
+        request['window_end_date'] = fold['label_observation_end']
+        test_end_index = plan['calendar_dates'].index(fold['test_dates'][-1])
+        paper_end = plan['calendar_dates'][test_end_index + 1]
+        template = request['paper_execution_template']
+        template['paper_window_start_date'] = fold['test_dates'][0]
+        template['paper_window_end_date'] = paper_end
+        for field in ('market_data_binding', 'calendar_binding', 'suspension_binding'):
+            template[field]['window_start'] = fold['test_dates'][0]
+            template[field]['window_end'] = paper_end
+        request['run_id'] = str(UUID(int=index + 1, version=4))
+        _rebind_v9_request(request)
+        ModelContractLoader.validate('research_run_request_v9', request)
+        jobs.append(ResearchFoldJob(
+            request, tmp_path / fold['fold_id'], {'quality_decisions': {}},
+            membership_root=tmp_path / 'membership',
+            market_dataset_root=tmp_path / 'market',
+            paper_risk_documents_path=risk_path,
+        ))
+
+    seen = []
+
+    def verify_paper(self, request, *, expected_sessions):
+        assert expected_sessions[-1] == request['paper_execution_template']['paper_window_end_date']
+        seen.append(request['run_id'])
+        if len(seen) == 2:
+            raise ResearchResolutionError('input_unresolved', 'later fold action panel is missing')
+
+    monkeypatch.setattr(ResearchChainRequestResolver, '_verify_v9_paper_bindings', verify_paper)
+    with pytest.raises(ContractError, match='later fold action panel is missing'):
+        run_walk_forward(
+            plan, jobs, executor=ResearchFoldExecutor(Path(__file__).resolve().parents[1]),
+            store=WalkForwardStore(tmp_path / 'evidence'), allow_short_diagnostic=True,
+        )
+    assert seen == [job.request['run_id'] for job in jobs[:2]]
+    assert not (tmp_path / 'evidence/walk_forward').exists()
+
+
+def test_v10_later_fold_selection_failure_prevents_first_fold_publication(tmp_path, monkeypatch):
+    from uq.evaluation.walk_forward import WalkForwardSpec, plan_from_published_calendar
+    from uq.models.lightgbm_selection_store import LightGBMSelectionStore
+    from uq.research_chain.resolver import ResearchChainRequestResolver
+    from tests.test_research_v9_paper import _v9_request
+    from tests.test_research_v10_selection import _rebind
+
+    manifest = publish_calendar(tmp_path / 'calendar')
+    plan = plan_from_published_calendar(
+        tmp_path / 'calendar', manifest['generation_id'], manifest['data_checksum_sha256'],
+        WalkForwardSpec(20, 10, 10),
+    )
+    risk_path = tmp_path / 'paper-risk.json'
+    risk_path.write_text('{"policy": {}, "policy_review": {}}', encoding='utf-8')
+    jobs = []
+    for index, fold in enumerate(plan['folds']):
+        request = _v9_request()
+        request['contract_version'] = 10
+        request['schema_version'] = '10.0.0'
+        request['dataset_policy_template']['split_policy'] = copy.deepcopy(fold['split_policy'])
+        request['window_start_date'] = fold['train_start']
+        request['window_end_date'] = fold['label_observation_end']
+        test_end_index = plan['calendar_dates'].index(fold['test_dates'][-1])
+        paper_end = plan['calendar_dates'][test_end_index + 1]
+        template = request['paper_execution_template']
+        template['paper_window_start_date'] = fold['test_dates'][0]
+        template['paper_window_end_date'] = paper_end
+        for field in ('market_data_binding', 'calendar_binding', 'suspension_binding'):
+            template[field]['window_start'] = fold['test_dates'][0]
+            template[field]['window_end'] = paper_end
+        request['selection_credential_binding'] = {
+            'family': 'lightgbm_selection_credential',
+            'dataset_generation_id': 'a' * 64,
+            'result_generation_id': 'b' * 64,
+            'generation_id': 'c' * 64,
+        }
+        request['run_id'] = str(UUID(int=index + 1, version=4))
+        _rebind(request)
+        jobs.append(ResearchFoldJob(
+            request, tmp_path / fold['fold_id'], {'quality_decisions': {}},
+            membership_root=tmp_path / 'membership',
+            market_dataset_root=tmp_path / 'market',
+            paper_risk_documents_path=risk_path,
+            selection_store_root=tmp_path / 'selection',
+        ))
+
+    seen = []
+
+    def verify_selection(self, **kwargs):
+        seen.append(kwargs['dataset_policy_template']['split_policy']['splits'][-1]['end_date'])
+        if len(seen) == 2:
+            raise ContractError('later fold selection credential is missing')
+
+    monkeypatch.setattr(LightGBMSelectionStore, 'verify_request_binding', verify_selection)
+    monkeypatch.setattr(
+        ResearchChainRequestResolver, '_verify_v9_paper_bindings',
+        lambda self, request, *, expected_sessions: None,
+    )
+    with pytest.raises(ContractError, match='later fold selection credential is missing'):
+        run_walk_forward(
+            plan, jobs, executor=ResearchFoldExecutor(Path(__file__).resolve().parents[1]),
+            store=WalkForwardStore(tmp_path / 'evidence'), allow_short_diagnostic=True,
+        )
+    assert len(seen) == 2
     assert not (tmp_path / 'evidence/walk_forward').exists()
 
 
@@ -262,13 +393,19 @@ def test_production_preflight_reverifies_real_calendar_labels_configs_and_enviro
     assert not list(tmp_path.rglob('model_runs'))
 
 
-def test_v3_preflight_verifies_all_raw_partitions_and_execution_facts_before_fitting(tmp_path):
+@pytest.mark.parametrize('version', [3, 4])
+def test_v3_v4_preflight_verifies_late_raw_facts_and_actions_before_fitting(tmp_path, version):
     from dataclasses import replace
+    from datetime import date
     import pandas as pd
     from uq.backtest.execution_facts import ExecutionFactsStore, RawExecutionPriceStore, facts_binding
-    from uq.research_chain.owning_contracts import BacktestConfigStore
+    from uq.backtest.corporate_actions import (
+        ACTION_EVENT_COLUMNS, dividend_coverage_row, rights_issue_coverage_row,
+    )
+    from uq.research_chain.owning_contracts import BacktestConfigStore, BacktestMarketDatasetStore
     from tests.test_backtest_execution_facts import publish_raw
     from tests.test_backtest_v3 import NAME, inputs
+    from tests.test_backtest_v4_corporate_action_engine import MODEL
     from tests.test_research_chain_phase4 import _config_decision
     from tests.test_walk_forward import reidentify
 
@@ -290,6 +427,26 @@ def test_v3_preflight_verifies_all_raw_partitions_and_execution_facts_before_fit
                        ('contract_version', 'cost_model', 'execution_model', 'limit_rules', 'risk_constraints')})
         config['execution_facts_binding'] = facts_binding(facts)
         config['price_source_binding'], _ = RawExecutionPriceStore(root).read_window(days[0], days[-1])
+        if version == 4:
+            config['contract_version'] = 4
+            panel = pd.DataFrame([
+                rights_issue_coverage_row(start_date=days[0], end_date=days[-1],
+                                          source_approval_ref='reviewed-fold-rights'),
+                dividend_coverage_row(start_date=days[0], end_date=days[-1],
+                                      source_approval_ref='reviewed-fold-dividends'),
+            ], columns=ACTION_EVENT_COLUMNS)
+            published = BacktestMarketDatasetStore(root).publish(
+                panel, dataset_type='corporate_action_events',
+                window_start=date.fromisoformat(days[0]),
+                window_end=date.fromisoformat(days[-1]),
+                sources={'fixture': 'complete-fold-actions'}, producer='test',
+            )
+            config['corporate_action_binding'] = {
+                'dataset_type': 'corporate_action_events',
+                'dataset_generation_id': published['generation_id'],
+                'data_checksum_sha256': published['data_checksum_sha256'],
+            }
+            config['corporate_action_model'] = MODEL
         for name in ('generation_id', 'manifest_digest_sha256', 'quality_report_checksum_sha256'):
             config[name] = '0' * 64
         config = BacktestConfigStore(root).publish(config, quality_decision=_config_decision())
@@ -300,11 +457,26 @@ def test_v3_preflight_verifies_all_raw_partitions_and_execution_facts_before_fit
         updated.append(replace(job, request=request))
     executor = ResearchFoldExecutor(Path(__file__).resolve().parents[1])
     executor.preflight(plan, updated)
-    late = next((updated[-1].data_root / 'backtest_execution_facts').glob('generation=*/data.parquet'))
+    family = 'backtest_market_data' if version == 4 else 'backtest_execution_facts'
+    pattern = 'dataset=*/data.parquet' if version == 4 else 'generation=*/data.parquet'
+    late_root = updated[-1].data_root / family
+    if version == 4:
+        action_id = updated[-1].request['backtest_config_binding']['generation_id']
+        action_config = BacktestConfigStore(updated[-1].data_root).read_manifest(action_id)
+        late = (late_root / f"dataset={action_config['corporate_action_binding']['dataset_generation_id']}"
+                / 'data.parquet')
+    else:
+        late = next(late_root.glob(pattern))
     with late.open('ab') as stream:
         stream.write(b'tampered-before-any-fit')
     with pytest.raises(ContractError, match='checksum'):
         executor.preflight(plan, updated)
+    with pytest.raises(ContractError, match='checksum'):
+        run_walk_forward(
+            plan, updated, executor=executor, store=WalkForwardStore(tmp_path / 'evidence'),
+            allow_short_diagnostic=True,
+        )
+    assert not (tmp_path / 'evidence/walk_forward').exists()
     assert not list(tmp_path.rglob('model_runs'))
 
 

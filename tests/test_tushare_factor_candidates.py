@@ -8,8 +8,7 @@ import pandas as pd
 import pytest
 
 from uq.contracts.canonical_v2 import file_sha256_bytes
-from uq.contracts.gate_contracts import sha256_bytes, sha256_json
-from uq.contracts.gate_contracts import sha256_json, validate_contract
+from uq.contracts.gate_contracts import sha256_bytes, sha256_json, validate_contract
 from uq.contracts.tushare_dependency import TushareDependencyStore
 from uq.errors import ContractError
 from uq.evaluation.factor_screening import select_factor_candidates
@@ -96,6 +95,129 @@ def _raw_store(root, day: str, *, include_flow: bool = True) -> None:
         )
 
 
+def _top_list_store(root, day: str, *, rows: list[dict] | None = None,
+                    query: dict | None = None) -> dict:
+    frame = pd.DataFrame(rows if rows is not None else [
+        {"ts_code": "000001.SZ", "trade_date": day, "reason": "价格异动"},
+        {"ts_code": "000001.SZ", "trade_date": day, "reason": "换手异动"},
+    ], columns=["ts_code", "trade_date", "reason"])
+    return TushareDependencyStore(root).publish(
+        "top_list", query=query or {"trade_date": day},
+        source_fetched_at=datetime(2026, 10, 31, tzinfo=timezone.utc), frame=frame,
+    )
+
+
+def test_v2_candidate_top_list_is_lagged_and_deduplicates_reasons(tmp_path):
+    bars_root = tmp_path / "bars"
+    first, decision = date(2024, 1, 2), date(2024, 1, 3)
+    for day in (first, decision):
+        _calendar_partition(bars_root, day)
+    source_root = tmp_path / "source"
+    _raw_store(source_root, "20240102")
+    _top_list_store(source_root, "20240102")
+
+    bundle = build_tushare_factor_candidates(
+        source_root=source_root, bars_root=bars_root,
+        start_date=decision, end_date=decision, include_top_list=True,
+    )
+    assert bundle.manifest["contract_version"] == 2
+    assert bundle.manifest["strict_pit_eligible"] is False
+    listed = bundle.factors.set_index("instrument")["dragon_tiger_listed"].to_dict()
+    assert listed == {"000001.XSHE": 1, "600000.XSHG": 0}
+    assert set(bundle.factors["decision_date"]) == {"2024-01-03"}
+    assert {item["dataset"] for item in bundle.manifest["source_snapshots"]} == {
+        "daily_basic", "moneyflow", "top_list",
+    }
+    store = TushareFactorCandidateStore(tmp_path / "candidate-store")
+    manifest = store.publish(bundle)
+    assert store.read(manifest["generation_id"], source_root=source_root,
+                      bars_root=bars_root)["manifest"] == manifest
+    validate_contract("tushare_factor_candidate.v2.json", manifest)
+
+
+def test_v2_candidate_rejects_empty_top_list(tmp_path):
+    bars_root = tmp_path / "bars"
+    first, decision = date(2024, 1, 2), date(2024, 1, 3)
+    for day in (first, decision):
+        _calendar_partition(bars_root, day)
+    source_root = tmp_path / "source"
+    _raw_store(source_root, "20240102")
+    _top_list_store(source_root, "20240102", rows=[])
+    with pytest.raises(ContractError, match="zero listings cannot be certified"):
+        build_tushare_factor_candidates(
+            source_root=source_root, bars_root=bars_root,
+            start_date=decision, end_date=decision, include_top_list=True,
+        )
+
+
+def test_v2_candidate_cli_selects_top_list_contract(tmp_path, capsys):
+    from scripts.build_tushare_factor_candidates import main
+
+    bars_root = tmp_path / "bars"
+    first, decision = date(2024, 1, 2), date(2024, 1, 3)
+    for day in (first, decision):
+        _calendar_partition(bars_root, day)
+    source_root = tmp_path / "source"
+    _raw_store(source_root, "20240102")
+    _top_list_store(source_root, "20240102")
+    output_root = tmp_path / "candidates"
+    receipt_path = tmp_path / "receipt.json"
+    assert main([
+        "--source-root", str(source_root), "--bars-root", str(bars_root),
+        "--output-root", str(output_root), "--start", decision.isoformat(),
+        "--end", decision.isoformat(), "--include-top-list", "--out", str(receipt_path),
+    ]) == 0
+    capsys.readouterr()
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    manifest = TushareFactorCandidateStore(output_root).read(
+        receipt["generation_id"], source_root=source_root, bars_root=bars_root,
+    )["manifest"]
+    assert manifest["contract_version"] == 2
+    assert receipt["factor_columns"][-1] == "dragon_tiger_listed"
+
+
+def test_v2_candidate_rejects_filtered_or_wrong_day_top_list(tmp_path):
+    bars_root = tmp_path / "bars"
+    first, decision = date(2024, 1, 2), date(2024, 1, 3)
+    for day in (first, decision):
+        _calendar_partition(bars_root, day)
+    source_root = tmp_path / "source"
+    _raw_store(source_root, "20240102")
+    _top_list_store(source_root, "20240102", query={
+        "trade_date": "20240102", "ts_code": "000001.SZ",
+    })
+    with pytest.raises(ContractError, match="top_list lacks exact raw snapshots"):
+        build_tushare_factor_candidates(
+            source_root=source_root, bars_root=bars_root,
+            start_date=decision, end_date=decision, include_top_list=True,
+        )
+    _top_list_store(source_root, "20240102", rows=[
+        {"ts_code": "000001.SZ", "trade_date": "20240103", "reason": "价格异动"},
+    ])
+    with pytest.raises(ContractError, match="another session"):
+        build_tushare_factor_candidates(
+            source_root=source_root, bars_root=bars_root,
+            start_date=decision, end_date=decision, include_top_list=True,
+        )
+
+
+def test_v2_candidate_rejects_blank_top_list_reason(tmp_path):
+    bars_root = tmp_path / "bars"
+    first, decision = date(2024, 1, 2), date(2024, 1, 3)
+    for day in (first, decision):
+        _calendar_partition(bars_root, day)
+    source_root = tmp_path / "source"
+    _raw_store(source_root, "20240102")
+    _top_list_store(source_root, "20240102", rows=[
+        {"ts_code": "000001.SZ", "trade_date": "20240102", "reason": ""},
+    ])
+    with pytest.raises(ContractError, match="empty listing reason"):
+        build_tushare_factor_candidates(
+            source_root=source_root, bars_root=bars_root,
+            start_date=decision, end_date=decision, include_top_list=True,
+        )
+
+
 def test_build_candidate_bundle_lags_to_next_calendar_session_and_keeps_raw_lineage(tmp_path):
     bars_root = tmp_path / "bars"
     first, decision = date(2024, 1, 2), date(2024, 1, 3)
@@ -148,6 +270,34 @@ def test_build_candidate_bundle_rejects_missing_prior_session_source(tmp_path):
     with pytest.raises(ContractError, match="moneyflow lacks exact raw snapshots"):
         build_tushare_factor_candidates(
             source_root=tmp_path / "source",
+            bars_root=bars_root,
+            start_date=decision,
+            end_date=decision,
+        )
+
+
+@pytest.mark.parametrize("linked_entry", ["directory", "manifest", "data"])
+def test_build_candidate_bundle_rejects_symlinked_calendar_partition(tmp_path, linked_entry):
+    bars_root = tmp_path / "bars"
+    first, decision = date(2024, 1, 2), date(2024, 1, 3)
+    _calendar_partition(bars_root, first)
+    _calendar_partition(bars_root, decision)
+    partition_root = bars_root / "canonical" / "bars_daily" / "v2"
+    if linked_entry == "directory":
+        (partition_root / "date=2024-01-04").symlink_to(partition_root / "date=2024-01-02")
+    else:
+        filename = "manifest.json" if linked_entry == "manifest" else "data.parquet"
+        path = partition_root / f"date={decision.isoformat()}" / filename
+        outside = tmp_path / filename
+        outside.write_bytes(path.read_bytes())
+        path.unlink()
+        path.symlink_to(outside)
+    source_root = tmp_path / "source"
+    _raw_store(source_root, "20240102")
+
+    with pytest.raises(ContractError, match="symbolic links"):
+        build_tushare_factor_candidates(
+            source_root=source_root,
             bars_root=bars_root,
             start_date=decision,
             end_date=decision,
@@ -262,6 +412,13 @@ def test_factor_selection_is_configured_directional_and_deduplicates_collinear_c
     validate_contract("factor_selection_shortlist.v1.json", result)
 
 
+def test_factor_selection_rejects_report_changed_after_generation_binding():
+    report = _screen_report()
+    report["feature_summary"][0]["mean_rank_ic"] = 0.9
+    with pytest.raises(ContractError, match="content identity mismatch"):
+        select_factor_candidates(report, policy=_selection_policy())
+
+
 def test_factor_selection_blocks_candidates_when_pairwise_history_is_missing():
     report = _screen_report()
     report["pairwise_collinearity"][0]["valid_sessions"] = 2
@@ -307,7 +464,10 @@ def test_factor_selection_records_selected_candidate_limit():
     assert "maximum_selected_features_reached" in decisions["c"]["reasons"]
 
 
-def test_candidate_screen_report_binds_bundle_labels_calendar_and_environment(tmp_path, monkeypatch):
+@pytest.mark.parametrize("contract_version", [1, 2])
+def test_candidate_screen_report_binds_bundle_labels_calendar_and_environment(
+    tmp_path, monkeypatch, contract_version,
+):
     dates = ["2024-01-03", "2024-01-04", "2024-01-05"]
     factors = pd.DataFrame([
         {
@@ -332,9 +492,11 @@ def test_candidate_screen_report_binds_bundle_labels_calendar_and_environment(tm
         "columns": ["instrument", "datetime", "market_cap", "liquidity", "available_at"],
     }
     candidate_manifest = {
-        "contract_version": 1,
+        "contract_version": contract_version,
         "kind": "tushare_factor_candidate_bundle",
-        "availability_policy": "prior_session_data_visible_by_decision_session_close_assumption_v1",
+        "availability_policy": (
+            f"prior_session_data_visible_by_decision_session_close_assumption_v{contract_version}"
+        ),
         "strict_pit_eligible": False,
         "historical_vintage_verified": False,
         "builder_code_sha256": "8" * 64,
@@ -367,6 +529,12 @@ def test_candidate_screen_report_binds_bundle_labels_calendar_and_environment(tm
         "factor_artifact": factor_artifact,
         "exposure_artifact": exposure_artifact,
     }
+    if contract_version == 2:
+        candidate_manifest["source_snapshots"].append({
+            "dataset": "top_list", "trade_date": "2024-01-02", "generation_id": "a" * 64,
+            "data_checksum_sha256": "b" * 64,
+            "source_fetched_at": "2026-10-31T00:00:00+00:00", "row_count": 1,
+        })
     candidate_manifest["generation_id"] = sha256_json(candidate_manifest)
     labels = pd.DataFrame([
         {"instrument": row.instrument, "decision_date": row.decision_date,

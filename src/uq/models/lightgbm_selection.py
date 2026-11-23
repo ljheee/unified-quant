@@ -35,6 +35,44 @@ class LightGBMSelectionResult:
     test_predictions: pd.DataFrame
 
 
+class LightGBMSelectionFailed(ContractError):
+    """A launched selection failed; ``receipt`` retains every attempted trial."""
+
+    def __init__(self, receipt: dict[str, Any]) -> None:
+        super().__init__("all LightGBM candidates failed, or selected refit failed")
+        self.receipt = receipt
+
+
+def validate_selection_candidates(candidates: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Return the bounded, ordered candidate list used by both selector and ledger."""
+    if not candidates or len(candidates) > 3:
+        raise ContractError("LightGBM trial budget is fixed at one to three candidates")
+    allowed = {"n_estimators", "num_leaves", "learning_rate", "min_child_samples"}
+    normalized: list[dict[str, Any]] = []
+    for index, item in enumerate(candidates):
+        if not isinstance(item, Mapping) or set(item) != allowed:
+            raise ContractError(f"LightGBM candidate {index} must declare exactly four bounded parameters")
+        params = dict(item)
+        for name, lower, upper in (("n_estimators", 1, 1000), ("num_leaves", 2, 255),
+                                   ("min_child_samples", 1, 100000)):
+            value = params[name]
+            if type(value) is not int or not lower <= value <= upper:
+                raise ContractError(f"LightGBM candidate {index} has invalid {name}")
+        rate = params["learning_rate"]
+        if (type(rate) not in {int, float} or not np.isfinite(rate)
+                or not 0 < rate <= 1):
+            raise ContractError(f"LightGBM candidate {index} has invalid learning_rate")
+        params["learning_rate"] = float(rate)
+        if params in normalized:
+            raise ContractError("LightGBM candidate list repeats a parameter set")
+        normalized.append(params)
+    return normalized
+
+
+def _failure(exc: Exception) -> dict[str, str]:
+    return {"type": type(exc).__name__, "reason": str(exc)[:240]}
+
+
 def _split(manifest: Mapping[str, Any], name: str) -> tuple[str, str]:
     matches = [item for item in manifest["split_policy"]["splits"] if item["name"] == name]
     if len(matches) != 1:
@@ -76,8 +114,7 @@ def select_lightgbm_candidate(
     to fit or the selection metric.
     """
     ModelContractLoader.validate("model_dataset", dataset_manifest)
-    if not candidates or len(candidates) > 3:
-        raise ContractError("LightGBM trial budget is fixed at one to three candidates")
+    params_by_trial = validate_selection_candidates(candidates)
     if (type(seed) is not int or seed < 0
             or type(thread_count) is not int or thread_count < 1):
         raise ContractError("LightGBM seed must be non-negative and thread_count positive")
@@ -94,10 +131,13 @@ def select_lightgbm_candidate(
     validation_start, validation_end = _split(dataset_manifest, "validation")
     test_start, test_end = _split(dataset_manifest, "test")
     dates = pd.to_datetime(dataset_frame["datetime"]).dt.strftime("%Y-%m-%d")
-    feature_values = dataset_frame[features].to_numpy(dtype="float64", na_value=np.nan)
-    if np.isinf(feature_values).any():
-        raise ContractError("LightGBM dataset features contain infinite values")
-    frame = dataset_frame.copy()
+    for feature in features:
+        if np.isinf(dataset_frame[feature].to_numpy(dtype="float64", na_value=np.nan)).any():
+            raise ContractError("LightGBM dataset features contain infinite values")
+    # Adding the date helper does not modify any source column. Share the wide
+    # verified panel here; the three split projections below allocate only the
+    # rows they actually use.
+    frame = dataset_frame.copy(deep=False)
     frame["_day"] = dates
     SplitValidator.validate_splits(
         dataset_manifest["split_policy"]["splits"],
@@ -131,49 +171,9 @@ def select_lightgbm_candidate(
     except ImportError as exc:
         raise ContractError("LightGBM candidate selection requires the gbdt extra") from exc
 
-    trial_receipts = []
-    for index, params in enumerate(candidates):
-        model = LGBMRegressor(
-            objective="regression",
-            random_state=seed,
-            n_jobs=thread_count,
-            deterministic=True,
-            force_col_wise=True,
-            verbosity=-1,
-            **dict(params),
-        )
-        model.fit(train[features], train[label_column].astype("float64"))
-        scored = validation[["instrument", "datetime", label_column]].copy()
-        scored["score"] = model.predict(validation[features])
-        rank_ic, date_count = _rank_ic_by_date(scored, label_column)
-        trial_receipts.append({
-            "trial_index": index,
-            "parameters": dict(params),
-            "validation_mean_daily_rank_ic": rank_ic,
-            "validation_cross_section_count": date_count,
-        })
-
-    selected_index = max(
-        range(len(trial_receipts)),
-        key=lambda index: (trial_receipts[index]["validation_mean_daily_rank_ic"], -index),
-    )
-    selected = dict(candidates[selected_index])
-    refit = LGBMRegressor(
-        objective="regression",
-        random_state=seed,
-        n_jobs=thread_count,
-        deterministic=True,
-        force_col_wise=True,
-        verbosity=-1,
-        **selected,
-    )
-    refit.fit(train[features], train[label_column].astype("float64"))
-    model_text = refit.booster_.model_to_string().encode("utf-8")
-    prediction = test[["instrument", "datetime"]].copy()
-    prediction["score"] = refit.predict(test[features])
-    prediction = prediction.sort_values(["datetime", "instrument"], kind="mergesort").reset_index(drop=True)
     receipt = {
-        "protocol": "lightgbm-validation-selection-v1",
+        "protocol": "lightgbm-validation-selection-v2",
+        "status": "running",
         "lightgbm_version": lightgbm.__version__,
         "dataset_generation_id": dataset_manifest["generation_id"],
         "dataset_manifest_digest_sha256": dataset_manifest["manifest_digest_sha256"],
@@ -185,18 +185,70 @@ def select_lightgbm_candidate(
         "test_period": [test_start, test_end],
         "selection_metric": "mean_daily_cross_sectional_rank_ic",
         "test_labels_used_for_selection": False,
-        "trial_budget": len(candidates),
-        "trials": trial_receipts,
-        "selected_trial_index": selected_index,
-        "selected_parameters": selected,
+        "trial_budget": len(params_by_trial),
+        "trials": [],
+        "selected_trial_index": None,
+        "selected_parameters": None,
         "seed": seed,
         "thread_count": thread_count,
-        "model_sha256": hashlib.sha256(model_text).hexdigest(),
-        "test_prediction_rows": len(prediction),
-        "test_prediction_sha256": hashlib.sha256(
-            prediction.to_csv(index=False, float_format="%.17g").encode("utf-8")
-        ).hexdigest(),
+        "model_sha256": None,
+        "test_prediction_rows": None,
+        "test_prediction_sha256": None,
     }
+    for index, params in enumerate(params_by_trial):
+        trial = {"trial_index": index, "parameters": params, "status": "running",
+                 "validation_mean_daily_rank_ic": None,
+                 "validation_cross_section_count": None, "failure": None}
+        receipt["trials"].append(trial)
+        try:
+            model = LGBMRegressor(
+                objective="regression", random_state=seed, n_jobs=thread_count,
+                deterministic=True, force_col_wise=True, verbosity=-1, **params,
+            )
+            model.fit(train[features], train[label_column].astype("float64"))
+            scored = validation[["instrument", "datetime", label_column]].copy()
+            scored["score"] = model.predict(validation[features])
+            rank_ic, date_count = _rank_ic_by_date(scored, label_column)
+        except Exception as exc:
+            trial["status"] = "failed"
+            trial["failure"] = _failure(exc)
+            continue
+        trial["status"] = "passed"
+        trial["validation_mean_daily_rank_ic"] = rank_ic
+        trial["validation_cross_section_count"] = date_count
+
+    passed = [item for item in receipt["trials"] if item["status"] == "passed"]
+    if not passed:
+        receipt["status"] = "failed"
+        raise LightGBMSelectionFailed(receipt)
+    selected_trial = max(
+        passed,
+        key=lambda item: (item["validation_mean_daily_rank_ic"], -item["trial_index"]),
+    )
+    selected_index = selected_trial["trial_index"]
+    selected = params_by_trial[selected_index]
+    receipt["selected_trial_index"] = selected_index
+    receipt["selected_parameters"] = selected
+    try:
+        refit = LGBMRegressor(
+            objective="regression", random_state=seed, n_jobs=thread_count,
+            deterministic=True, force_col_wise=True, verbosity=-1, **selected,
+        )
+        refit.fit(train[features], train[label_column].astype("float64"))
+        model_text = refit.booster_.model_to_string().encode("utf-8")
+        prediction = test[["instrument", "datetime"]].copy()
+        prediction["score"] = refit.predict(test[features])
+        prediction = prediction.sort_values(["datetime", "instrument"], kind="mergesort").reset_index(drop=True)
+    except Exception as exc:
+        receipt["status"] = "failed"
+        receipt["refit_failure"] = _failure(exc)
+        raise LightGBMSelectionFailed(receipt) from exc
+    receipt["status"] = "passed"
+    receipt["model_sha256"] = hashlib.sha256(model_text).hexdigest()
+    receipt["test_prediction_rows"] = len(prediction)
+    receipt["test_prediction_sha256"] = hashlib.sha256(
+        prediction.to_csv(index=False, float_format="%.17g").encode("utf-8")
+    ).hexdigest()
     return LightGBMSelectionResult(receipt, model_text, prediction)
 
 

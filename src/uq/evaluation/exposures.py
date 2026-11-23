@@ -29,8 +29,11 @@ def calculate_position_exposures(
     *, config: dict, equity: pd.DataFrame, fills: pd.DataFrame,
     raw_prices: pd.DataFrame, execution_facts: pd.DataFrame,
     corporate_actions: pd.DataFrame | None = None,
+    include_position_snapshots: bool = False,
 ) -> dict:
     """Rebuild end-of-day positions from fills; unavailable classifications stay visible."""
+    if type(include_position_snapshots) is not bool:
+        raise ContractError('include_position_snapshots must be boolean')
     if ({'date', 'portfolio_value', 'cash', 'holdings_value'} - set(equity)
             or {'date', 'instrument', 'side', 'filled_shares', 'status'} - set(fills)
             or {'session_date', 'instrument', 'close', 'volume'} - set(raw_prices)
@@ -112,6 +115,7 @@ def calculate_position_exposures(
     share_claims: dict[str, tuple[str, int]] = {}
     claim_instruments: dict[str, str] = {}
     daily = []
+    snapshots = []
     for day, equity_row in zip(days, equity.to_dict('records')):
         current_prices = prices_by_day[day]
         day_start_holdings = dict(holdings)
@@ -223,6 +227,17 @@ def calculate_position_exposures(
         economic_values = dict(values)
         for instrument, value in share_claim_values.items():
             economic_values[instrument] = economic_values.get(instrument, 0.) + value
+        if include_position_snapshots:
+            cash_claim_values: dict[str, float] = {}
+            for event_id, amount in cash_claims.items():
+                instrument = claim_instruments[event_id]
+                cash_claim_values[instrument] = cash_claim_values.get(instrument, 0.) + amount
+            snapshots.append({
+                'date': day,
+                'economic_position_values_cny': dict(sorted(economic_values.items())),
+                'cash_claim_values_cny': dict(sorted(cash_claim_values.items())),
+                'stock_claim_values_cny': dict(sorted(share_claim_values.items())),
+            })
         weights = {instrument: value / nav for instrument, value in economic_values.items()}
         by_industry: dict[str, float] = {}
         unclassified = 0.
@@ -278,7 +293,7 @@ def calculate_position_exposures(
                         label='ex-date reference', positive=True,
                     )
         previous_liquidity = current_prices
-    return {
+    report = {
         'profile': 'actual_v4_position_exposures_v1' if version == 4 else 'actual_v3_position_exposures_v1',
         'scope': 'diagnostic_only_no_quality_authorization',
         'daily': daily,
@@ -294,6 +309,9 @@ def calculate_position_exposures(
                if version == 4 else {}),
         },
     }
+    if include_position_snapshots:
+        report['position_snapshots'] = snapshots
+    return report
 
 
 def evaluate_published_exposures(*, backtest_root: Path, backtest_generation: str) -> dict:

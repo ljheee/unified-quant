@@ -28,7 +28,14 @@ in the same data root -- no new vendor, no live API call:
 
 Each family is one immutable whole-window artifact, matching the owning config
 contract. v4 adds a detailed dividend-event panel and a complete-window
-rights-issue exclusion attestation. This is deliberately *not* the paper path's
+rights-issue exclusion attestation. Review v2 adds source-hash-bound special
+events and publishes the version-3 event dataset. Review v3 requires an
+explicit source-bound decision for each ambiguous same-day distribution and
+publishes the version-4 event dataset with one combined economic event per key.
+Review v4 additionally binds issuer evidence before interpreting an implemented
+pure-share record's two missing cash fields as economic zero; it publishes the
+version-5 event dataset.
+This is deliberately *not* the paper path's
 per-session `partition_set` layout, so this script does not write
 `market-datasets/`; see `docs/subsystems/research-chain.md`.
 
@@ -47,9 +54,12 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
+import math
 import sys
-from pathlib import Path
+from decimal import Decimal
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -57,17 +67,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import pandas as pd
 
 from uq.contracts.dividend_events import DividendEventStore
-from uq.contracts.gate_contracts import sha256_json
+from uq.contracts.canonical_v2 import read_canonical_partition
+from uq.contracts.gate_contracts import sha256_json, validate_contract
+from uq.contracts.paths import reject_symlinks_within
+from uq.contracts.schema import load_schema
 from uq.errors import ContractError
 from uq.research_chain.owning_contracts import BacktestMarketDatasetStore
 from uq.backtest.corporate_actions import (
     ACTION_EVENT_COLUMNS,
     dividend_coverage_row,
+    dividend_resolution_coverage_row,
+    pure_share_cash_coverage_row,
     normalize_action_events,
     rights_issue_coverage_row,
+    special_action_coverage_row,
+    special_action_exclusion_row,
 )
 
 PRODUCER = "scripts/publish_backtest_market_data.py"
+_BARS_SCHEMA = load_schema(Path(__file__).resolve().parents[1] / "config/schemas/bars_daily.v2.yaml")
 
 
 def _canonical_sessions(data_root: Path, start: dt.date, end: dt.date) -> list[dt.date]:
@@ -86,10 +104,7 @@ def _canonical_sessions(data_root: Path, start: dt.date, end: dt.date) -> list[d
 
 
 def _canonical_frame(data_root: Path, session: dt.date) -> pd.DataFrame:
-    directory = data_root / "canonical" / "bars_daily" / "v2" / f"date={session.isoformat()}"
-    if not (directory / "manifest.json").is_file():
-        raise SystemExit(f"no canonical bars partition for {session}")
-    return pd.read_parquet(directory / "data.parquet")
+    return read_canonical_partition(data_root, _BARS_SCHEMA, session)
 
 
 def _calendar_frame(sessions: list[dt.date]) -> pd.DataFrame:
@@ -122,12 +137,14 @@ def _suspension_frame(data_root: Path, sessions: list[dt.date]) -> pd.DataFrame:
     """
     rows: list[dict[str, Any]] = []
     seen: set[str] = set()
+    present_by_day: dict[str, set[str]] = {}
     for session in sessions:
         frame = _canonical_frame(data_root, session)
         status = frame["status"].astype(str) if "status" in frame else None
         if status is None:
             raise SystemExit(f"canonical bars partition {session} has no status column")
         present = set(frame["instrument"].astype(str))
+        present_by_day[session.isoformat()] = present
         seen |= present
         suspended = frame.loc[status != "trading", ["instrument"]].copy()
         suspended["date"] = session.isoformat()
@@ -137,8 +154,7 @@ def _suspension_frame(data_root: Path, sessions: list[dt.date]) -> pd.DataFrame:
     # recorded: only names the panel carries on *some* session can be held, so
     # only those need an explicit absence row for the sessions they miss.
     for session in sessions:
-        frame = _canonical_frame(data_root, session)
-        present = set(frame["instrument"].astype(str))
+        present = present_by_day[session.isoformat()]
         for instrument in sorted(seen - present):
             rows.append({"date": session.isoformat(), "instrument": instrument,
                          "suspended": True})
@@ -201,25 +217,65 @@ def _corporate_action_frame(dividend_root: Path, start: dt.date, end: dt.date) -
     ).reset_index(drop=True)
 
 
+def _verify_review_source(
+    review_path: Path, relative_name: str, digest: str, *, label: str,
+) -> None:
+    """Verify a source's exact bytes within the review document directory."""
+    if (not isinstance(relative_name, str) or not relative_name
+            or not isinstance(digest, str) or len(digest) != 64
+            or any(char not in "0123456789abcdef" for char in digest)):
+        raise ContractError(f"{label} source identity is invalid")
+    relative = PurePosixPath(relative_name)
+    if (relative.is_absolute() or ".." in relative.parts
+            or relative.as_posix() != relative_name):
+        raise ContractError(f"{label} source path must stay under review directory")
+    source_path = review_path.parent / relative_name
+    reject_symlinks_within(review_path.parent, source_path,
+                           label=f"{label} source document")
+    try:
+        actual = hashlib.sha256(source_path.read_bytes()).hexdigest()
+    except OSError as exc:
+        raise ContractError(f"{label} source document is unavailable") from exc
+    if actual != digest:
+        raise ContractError(f"{label} source document checksum mismatch")
+
+
 def _corporate_action_events_frame(
     dividend_root: Path, start: dt.date, end: dt.date, sessions: list[dt.date],
     rights_document_path: Path,
+    *, source_exdates: set[tuple[str, str]] | None = None,
 ) -> pd.DataFrame:
     """Build the reviewed v4 settlement panel from implemented disclosures.
 
     Rights issues have no governed source, so v4 requires a separately reviewed,
     complete-window exclusion document. Dividend revisions are selected by the
-    latest announcement visible by ex-date; conflicting latest rows fail closed.
+    latest announcement visible by ex-date. Review v3+ may resolve multiple
+    latest rows into one entitlement. Review v4 alone may resolve a pure-share
+    record's missing cash fields with issuer evidence.
     """
     try:
-        document = json.loads(rights_document_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        review_bytes = rights_document_path.read_bytes()
+        document = json.loads(review_bytes.decode("utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
         raise ContractError("rights-issue exclusion document is unavailable or malformed") from exc
     if not isinstance(document, dict):
         raise ContractError("rights-issue exclusion document must be an object")
     approval_ref = document.get("source_approval_ref")
     dividend_approval_ref = document.get("dividend_source_approval_ref")
     exclusions = document.get("exclusions")
+    review_version = document.get("review_version", 1)
+    if type(review_version) is not int or review_version not in (1, 2, 3, 4):
+        raise ContractError("unsupported corporate-action review version")
+    if review_version in (2, 3, 4):
+        validate_contract(f"corporate_action_review.v{review_version}.json", document)
+    if review_version == 1 and any(
+        key in document for key in ("special_exclusions", "special_source_approval_ref",
+                                 "special_action_coverage_complete", "same_day_resolutions",
+                                 "pure_share_zero_cash_resolutions")
+    ):
+        raise ContractError("legacy corporate-action review cannot declare special exclusions")
+    special_exclusions = document.get("special_exclusions", []) if review_version >= 2 else []
+    special_ref = document.get("special_source_approval_ref")
     if (document.get("window_start") != start.isoformat()
             or document.get("window_end") != end.isoformat()
             or document.get("coverage_complete") is not True
@@ -227,7 +283,86 @@ def _corporate_action_events_frame(
             or not isinstance(dividend_approval_ref, str) or not dividend_approval_ref.strip()
             or not isinstance(exclusions, list)):
         raise ContractError("corporate-action review does not attest complete dividend and rights coverage")
+    if review_version >= 2 and (
+        document.get("special_action_coverage_complete") is not True
+        or not isinstance(special_ref, str) or not special_ref.strip()
+        or not isinstance(special_exclusions, list)
+    ):
+        raise ContractError("v2 corporate-action review lacks special-action coverage")
     rows: list[dict[str, Any]] = []
+    special_names: set[str] = set()
+    if review_version >= 2:
+        rows.append(special_action_coverage_row(
+            start_date=start.isoformat(), end_date=end.isoformat(),
+            source_approval_ref=special_ref,
+        ))
+        for exclusion in special_exclusions:
+            if not isinstance(exclusion, dict) or set(exclusion) != {
+                "instrument", "ex_date", "source_announcement_date", "reason",
+                "source_document_path", "source_document_sha256",
+            }:
+                raise ContractError("special-action exclusion has an invalid review shape")
+            instrument = exclusion["instrument"]
+            relative_name = exclusion["source_document_path"]
+            digest = exclusion["source_document_sha256"]
+            if (not isinstance(instrument, str) or not instrument
+                    or not isinstance(relative_name, str)
+                    or not isinstance(digest, str) or len(digest) != 64
+                    or any(char not in "0123456789abcdef" for char in digest)):
+                raise ContractError("special-action exclusion has invalid source identity")
+            _verify_review_source(rights_document_path, relative_name, digest,
+                                  label="special-action")
+            special_names.add(instrument)
+            rows.append(special_action_exclusion_row(
+                instrument=instrument, ex_date=exclusion["ex_date"],
+                source_announcement_date=exclusion["source_announcement_date"],
+                source_record_id=digest, source_approval_ref=special_ref,
+                reason=exclusion["reason"], start_date=start.isoformat(),
+                end_date=end.isoformat(),
+            ))
+    resolutions: dict[tuple[str, str], dict[str, Any]] = {}
+    if review_version >= 3:
+        rows.append(dividend_resolution_coverage_row(
+            start_date=start.isoformat(), end_date=end.isoformat(),
+            source_approval_ref=dividend_approval_ref,
+            review_digest=hashlib.sha256(review_bytes).hexdigest(),
+        ))
+        for resolution in document["same_day_resolutions"]:
+            key = (resolution["instrument"], resolution["ex_date"])
+            if key in resolutions or not start.isoformat() <= key[1] <= end.isoformat():
+                raise ContractError("same-day dividend resolution is duplicate or outside the window")
+            ids = resolution["source_record_ids"]
+            if ids != sorted(ids):
+                raise ContractError("same-day dividend source ids must be sorted")
+            kind = resolution["resolution_kind"]
+            selected = resolution["selected_record_id"]
+            if (kind == "sum_distinct" and selected is not None
+                    or kind == "deduplicate" and selected not in ids):
+                raise ContractError("same-day dividend resolution selection is invalid")
+            _verify_review_source(
+                rights_document_path, resolution["source_document_path"],
+                resolution["source_document_sha256"], label="same-day dividend",
+            )
+            resolutions[key] = resolution
+    pure_share_decisions: dict[tuple[str, str], dict[str, Any]] = {}
+    if review_version == 4:
+        rows.append(pure_share_cash_coverage_row(
+            start_date=start.isoformat(), end_date=end.isoformat(),
+            source_approval_ref=dividend_approval_ref,
+            review_digest=hashlib.sha256(review_bytes).hexdigest(),
+        ))
+        for decision in document["pure_share_zero_cash_resolutions"]:
+            key = (decision["instrument"], decision["ex_date"])
+            notice_date = decision["issuer_notice_date"]
+            if (key in pure_share_decisions
+                    or not start.isoformat() <= key[1] <= end.isoformat()
+                    or notice_date > key[1]):
+                raise ContractError("pure-share zero-cash decision is duplicate, late or outside the window")
+            _verify_review_source(
+                rights_document_path, decision["source_document_path"],
+                decision["source_document_sha256"], label="pure-share zero-cash",
+            )
+            pure_share_decisions[key] = decision
     store = DividendEventStore(dividend_root)
     candidates: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for announcement in store.list_partitions():
@@ -244,6 +379,12 @@ def _corporate_action_events_frame(
             implementation_date = source.get("imp_ann_date")
             if not implementation_date or str(implementation_date) > str(ex_date):
                 raise ContractError("implemented dividend lacks an implementation announcement visible by ex-date")
+            if source_exdates is not None:
+                source_exdates.add((str(source["instrument"]), str(ex_date)))
+            if str(source["instrument"]) in special_names:
+                # The entire instrument is excluded for the reviewed window;
+                # source distributions cannot be booked as ordinary entitlements.
+                continue
             if source.get("record_date") and str(source["record_date"]) < start.isoformat():
                 # The backtest starts in cash, so a record date before the run
                 # cannot create an entitlement for its holdings.
@@ -251,46 +392,150 @@ def _corporate_action_events_frame(
             key = (str(source["instrument"]), str(ex_date))
             candidates.setdefault(key, []).append({**source, "_announcement": announcement.isoformat()})
 
+    used_resolutions: set[tuple[str, str]] = set()
+    used_pure_share_decisions: set[tuple[str, str]] = set()
     for (instrument, ex_date), revisions in sorted(candidates.items()):
         latest_date = max(row["_announcement"] for row in revisions)
         latest = [row for row in revisions if row["_announcement"] == latest_date]
         economics = set()
         for row in latest:
-            required = ("record_date", "cash_div", "stk_div",
-                        "stk_bo_rate", "stk_co_rate")
+            # The v4 entitlement needs the explicitly reported total shares.
+            # Tushare leaves the bonus/capitalization breakdown blank for many
+            # cash-only distributions; those blanks do not make a reported
+            # zero total ambiguous. For positive shares, present components
+            # must fully explain the total so an unknown bonus part cannot
+            # bypass the investor-tax gate below.
+            required = ("record_date", "stk_div")
             if any(row.get(field) in (None, "") for field in required):
-                raise ContractError("implemented dividend lacks a required date or amount")
-            cash = float(row["cash_div"])
+                raise ContractError(
+                    f"implemented dividend lacks a required date or amount for {instrument} on {ex_date}"
+                )
             reported_stock = float(row["stk_div"])
-            stock_components = float(row["stk_bo_rate"]) + float(row["stk_co_rate"])
-            if (not all(map(lambda value: pd.notna(value) and value >= 0,
-                            (cash, reported_stock, stock_components)))
-                    or abs(reported_stock - stock_components) > 1e-9):
-                raise ContractError("implemented dividend distribution amounts are incomplete or inconsistent")
+            missing_cash = row.get("cash_div") in (None, "") or pd.isna(row.get("cash_div"))
+            missing_pre_tax = (row.get("cash_div_tax") in (None, "")
+                               or pd.isna(row.get("cash_div_tax")))
+            decision = pure_share_decisions.get((instrument, ex_date))
+            if missing_cash or missing_pre_tax:
+                if (not missing_cash or not missing_pre_tax or decision is None
+                        or not math.isfinite(reported_stock) or reported_stock <= 0
+                        or len(latest) != 1
+                        or decision["source_record_id"] != row["record_id"]
+                        or decision["issuer_notice_date"] != row["imp_ann_date"]
+                        or Decimal(str(decision["expected_stock_div_per_share"]))
+                        != Decimal(str(row["stk_div"]))):
+                    raise ContractError(
+                        f"implemented dividend lacks reviewed zero-cash evidence for {instrument} on {ex_date}"
+                    )
+                cash = 0.0
+                used_pure_share_decisions.add((instrument, ex_date))
+            else:
+                cash = float(row["cash_div"])
+            components = [float(row[name]) for name in ("stk_bo_rate", "stk_co_rate")
+                          if row.get(name) not in (None, "") and pd.notna(row[name])]
+            if (not all(math.isfinite(value) and value >= 0
+                        for value in (cash, reported_stock, *components))
+                    or abs(reported_stock - sum(components)) > 1e-9):
+                raise ContractError(
+                    f"implemented dividend distribution amounts are incomplete or inconsistent "
+                    f"for {instrument} on {ex_date}"
+                )
+            bonus_rate = row.get("stk_bo_rate")
+            if pd.notna(bonus_rate) and float(bonus_rate) > 0:
+                # A source cash amount, including zero, does not settle the
+                # investor-dependent tax liability on bonus shares.
+                raise ContractError(
+                    f"bonus-share tax requires an investor policy for {instrument} on {ex_date}"
+                )
             economics.add((row["record_date"], row["pay_date"], row["div_listdate"],
                            cash, reported_stock, row["record_id"], row["_announcement"]))
-        if len(economics) != 1:
-            raise ContractError(f"ambiguous latest implemented dividend on {ex_date} for {instrument}")
-        row = latest[0]
+        resolution_key = (instrument, ex_date)
+        resolution = resolutions.get(resolution_key)
+        if len(latest) > 1:
+            if resolution is None:
+                raise ContractError(f"ambiguous latest implemented dividend on {ex_date} for {instrument}")
+            actual_ids = sorted(row["record_id"] for row in latest)
+            if actual_ids != resolution["source_record_ids"]:
+                raise ContractError("same-day dividend resolution source ids differ from latest records")
+            def normalized_date(value: Any) -> str | None:
+                return None if value is None or pd.isna(value) else str(value)
+
+            if len({tuple(normalized_date(row.get(name)) for name in
+                          ("record_date", "pay_date", "div_listdate", "imp_ann_date"))
+                    for row in latest}) != 1:
+                raise ContractError("same-day dividend records have different settlement dates")
+            kind = resolution["resolution_kind"]
+            if kind == "deduplicate":
+                if len({(float(row["cash_div"]), float(row["stk_div"])) for row in latest}) != 1:
+                    raise ContractError("same-day dividend deduplication would discard distinct amounts")
+                row = next(row for row in latest
+                           if row["record_id"] == resolution["selected_record_id"])
+                cash_total = Decimal(str(row["cash_div"]))
+                stock_total = Decimal(str(row["stk_div"]))
+            else:
+                row = latest[0]
+                cash_total = sum((Decimal(str(item["cash_div"])) for item in latest), Decimal(0))
+                stock_total = sum((Decimal(str(item["stk_div"])) for item in latest), Decimal(0))
+            expected_cash = Decimal(str(resolution["expected_cash_div_after_tax_per_share"]))
+            expected_stock = Decimal(str(resolution["expected_stock_div_per_share"]))
+            if (not expected_cash.is_finite() or not expected_stock.is_finite()
+                    or expected_cash != cash_total or expected_stock != stock_total):
+                raise ContractError("same-day dividend resolution total differs from source records")
+            source_id = sha256_json({
+                "resolution_version": 1, "instrument": instrument, "ex_date": ex_date,
+                "source_record_ids": actual_ids, "resolution_kind": kind,
+                "selected_record_id": resolution["selected_record_id"],
+                "cash_div_after_tax": float(cash_total),
+                "stock_div_per_share": float(stock_total),
+                "source_document_sha256": resolution["source_document_sha256"],
+                "review_digest": hashlib.sha256(review_bytes).hexdigest(),
+            })
+            reason = f"reviewed_same_day_{kind}"
+            used_resolutions.add(resolution_key)
+        else:
+            if len(economics) != 1 or resolution is not None:
+                raise ContractError(f"ambiguous or stale dividend resolution on {ex_date} for {instrument}")
+            row = latest[0]
+            cash_total = Decimal(0) if resolution_key in used_pure_share_decisions else Decimal(str(row["cash_div"]))
+            stock_total = Decimal(str(row["stk_div"]))
+            if resolution_key in used_pure_share_decisions:
+                decision = pure_share_decisions[resolution_key]
+                source_id = sha256_json({
+                    "pure_share_zero_cash_resolution_version": 1,
+                    "instrument": instrument, "ex_date": ex_date,
+                    "source_record_id": row["record_id"],
+                    "expected_cash_div_after_tax_per_share": 0,
+                    "expected_stock_div_per_share": float(stock_total),
+                    "issuer_notice_date": decision["issuer_notice_date"],
+                    "source_document_sha256": decision["source_document_sha256"],
+                    "review_digest": hashlib.sha256(review_bytes).hexdigest(),
+                })
+                reason = "reviewed_pure_share_zero_cash"
+            else:
+                source_id = row["record_id"]
+                reason = "implemented_dividend"
         if not row.get("record_date"):
             raise ContractError("implemented dividend lacks record date")
-        if float(row["cash_div"]) > 0 and not row.get("pay_date"):
+        if cash_total > 0 and not row.get("pay_date"):
             raise ContractError("cash dividend lacks payment date")
-        if float(row["stk_div"]) > 0 and not row.get("div_listdate"):
+        if stock_total > 0 and not row.get("div_listdate"):
             raise ContractError("stock dividend lacks listing date")
         rows.append({
-            "event_type": "dividend", "event_id": row["record_id"],
+            "event_type": "dividend", "event_id": source_id,
             "instrument": instrument, "record_date": row["record_date"],
             "ex_date": ex_date, "pay_date": row["pay_date"],
             "div_listdate": row["div_listdate"],
-            "cash_div_after_tax": float(row["cash_div"]),
-            "stock_div_per_share": float(row["stk_div"]),
+            "cash_div_after_tax": float(cash_total),
+            "stock_div_per_share": float(stock_total),
             "source_announcement_date": row["_announcement"],
             "implementation_announcement_date": row["imp_ann_date"],
-            "source_record_id": row["record_id"], "source_approval_ref": dividend_approval_ref,
-            "reason": "implemented_dividend", "window_start": None,
+            "source_record_id": source_id, "source_approval_ref": dividend_approval_ref,
+            "reason": reason, "window_start": None,
             "window_end": None, "coverage_complete": None,
         })
+    if set(resolutions) != used_resolutions:
+        raise ContractError("same-day dividend review contains unused resolutions")
+    if set(pure_share_decisions) != used_pure_share_decisions:
+        raise ContractError("pure-share zero-cash review contains unused decisions")
 
     coverage = rights_issue_coverage_row(
         start_date=start.isoformat(), end_date=end.isoformat(),
@@ -332,6 +577,59 @@ def _corporate_action_events_frame(
     return frame
 
 
+def _validate_adjustment_event_coverage(
+    data_root: Path, sessions: list[dt.date], action_events: pd.DataFrame,
+    *, source_exdates: set[tuple[str, str]] | None = None,
+) -> None:
+    """Reject an observable adjustment with no reviewed event in its bar gap.
+
+    A dividend coverage attestation cannot detect a dividend absent from the
+    disclosure store. A change in canonical ``adj_factor`` is an independent
+    signal that some adjustment occurred. For suspended names the change may
+    first appear on a later bar, so accept an event between consecutive bars.
+    """
+    event_dates: dict[str, list[str]] = {}
+    excluded_names: set[str] = set()
+    for event in action_events.to_dict(orient="records"):
+        if event["event_type"] == "dividend":
+            event_dates.setdefault(str(event["instrument"]), []).append(str(event["ex_date"]))
+        elif event["event_type"] in {"rights_issue_exclusion", "special_action_exclusion"}:
+            excluded_names.add(str(event["instrument"]))
+    for instrument, ex_date in source_exdates or ():
+        event_dates.setdefault(instrument, []).append(ex_date)
+
+    previous: dict[str, tuple[str, float]] = {}
+    for session in sessions:
+        frame = _canonical_frame(data_root, session)
+        if "adj_factor" not in frame:
+            raise ContractError(f"canonical bars partition {session} lacks adj_factor for v4 coverage check")
+        if frame["instrument"].duplicated().any():
+            raise ContractError(f"canonical bars partition {session} has duplicate instruments")
+        for instrument, value in frame[["instrument", "adj_factor"]].itertuples(index=False, name=None):
+            if not isinstance(instrument, str) or not instrument:
+                raise ContractError(f"canonical bars partition {session} has an invalid instrument")
+            try:
+                factor = float(value)
+            except (TypeError, ValueError) as exc:
+                raise ContractError(f"invalid adjustment factor for {instrument} on {session}") from exc
+            if not math.isfinite(factor) or factor <= 0:
+                raise ContractError(f"invalid adjustment factor for {instrument} on {session}")
+            prior = previous.get(instrument)
+            if prior is not None:
+                prior_date, prior_factor = prior
+                if abs(factor - prior_factor) > max(1e-10, abs(prior_factor) * 1e-8):
+                    covered = instrument in excluded_names or any(
+                        prior_date < date <= session.isoformat()
+                        for date in event_dates.get(instrument, ())
+                    )
+                    if not covered:
+                        raise ContractError(
+                            f"unexplained adjustment-factor change for {instrument} "
+                            f"between {prior_date} and {session.isoformat()}"
+                        )
+            previous[instrument] = (session.isoformat(), factor)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-root", type=Path, required=True,
@@ -341,6 +639,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--contract-version", type=int, choices=(2, 3, 4), default=3)
     parser.add_argument("--rights-issue-exclusions-json", type=Path,
                         help="v4 reviewed complete-window rights issue exclusion attestation")
+    parser.add_argument("--corporate-action-review-json", type=Path,
+                        help="v4 versioned review including special-action exclusions")
     parser.add_argument("--start", type=dt.date.fromisoformat, required=True)
     parser.add_argument("--end", type=dt.date.fromisoformat, required=True)
     parser.add_argument("--out", type=Path, default=None,
@@ -349,16 +649,24 @@ def main(argv: list[str] | None = None) -> int:
 
     sessions = _canonical_sessions(args.data_root, args.start, args.end)
     store = BacktestMarketDatasetStore(args.data_root)
-    if args.contract_version == 4 and args.rights_issue_exclusions_json is None:
-        parser.error("v4 requires --rights-issue-exclusions-json")
-    if args.contract_version != 4 and args.rights_issue_exclusions_json is not None:
-        parser.error("--rights-issue-exclusions-json is only valid for v4")
+    review_paths = [path for path in (args.rights_issue_exclusions_json,
+                                     args.corporate_action_review_json) if path is not None]
+    if args.contract_version == 4 and len(review_paths) != 1:
+        parser.error("v4 requires exactly one corporate-action review JSON")
+    if args.contract_version != 4 and review_paths:
+        parser.error("corporate-action review JSON is only valid for v4")
+    source_exdates: set[tuple[str, str]] = set()
     corporate_actions = (
         _corporate_action_events_frame(args.dividend_root, args.start, args.end, sessions,
-                                       args.rights_issue_exclusions_json)
+                                       review_paths[0],
+                                       source_exdates=source_exdates)
         if args.contract_version == 4
         else _corporate_action_frame(args.dividend_root, args.start, args.end)
     )
+    if args.contract_version == 4:
+        _validate_adjustment_event_coverage(
+            args.data_root, sessions, corporate_actions, source_exdates=source_exdates,
+        )
     corporate_action_type = "corporate_action_events" if args.contract_version == 4 else "corporate_action"
     frames = {
         "calendar": _calendar_frame(sessions),
@@ -389,6 +697,15 @@ def main(argv: list[str] | None = None) -> int:
             window_end=args.end,
             sources=sources[dataset_type],
             producer=PRODUCER,
+            dataset_version=(
+                "5.0.0" if dataset_type == "corporate_action_events"
+                and "pure_share_cash_coverage" in set(frame["event_type"])
+                else ("4.0.0" if dataset_type == "corporate_action_events"
+                and "dividend_resolution_coverage" in set(frame["event_type"])
+                else ("3.0.0" if dataset_type == "corporate_action_events"
+                      and "special_action_coverage" in set(frame["event_type"])
+                      else "2.0.0"))
+            ),
         )
     report = {
         "producer": PRODUCER,

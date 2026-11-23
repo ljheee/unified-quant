@@ -1,0 +1,234 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Corporate-action whole-window review v4 with reviewed pure-share zero-cash decisions",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "review_version",
+    "window_start",
+    "window_end",
+    "coverage_complete",
+    "source_approval_ref",
+    "exclusions",
+    "dividend_coverage_complete",
+    "dividend_source_approval_ref",
+    "special_action_coverage_complete",
+    "special_source_approval_ref",
+    "special_exclusions",
+    "same_day_resolutions",
+    "pure_share_zero_cash_resolutions"
+  ],
+  "properties": {
+    "review_version": {
+      "const": 4
+    },
+    "window_start": {
+      "$ref": "#/$defs/date"
+    },
+    "window_end": {
+      "$ref": "#/$defs/date"
+    },
+    "coverage_complete": {
+      "const": true
+    },
+    "source_approval_ref": {
+      "type": "string",
+      "minLength": 1
+    },
+    "dividend_coverage_complete": {
+      "const": true
+    },
+    "dividend_source_approval_ref": {
+      "type": "string",
+      "minLength": 1
+    },
+    "special_action_coverage_complete": {
+      "const": true
+    },
+    "special_source_approval_ref": {
+      "type": "string",
+      "minLength": 1
+    },
+    "exclusions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "instrument",
+          "reason"
+        ],
+        "properties": {
+          "instrument": {
+            "$ref": "#/$defs/instrument"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "special_exclusions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "instrument",
+          "ex_date",
+          "source_announcement_date",
+          "reason",
+          "source_document_path",
+          "source_document_sha256"
+        ],
+        "properties": {
+          "instrument": {
+            "$ref": "#/$defs/instrument"
+          },
+          "ex_date": {
+            "$ref": "#/$defs/date"
+          },
+          "source_announcement_date": {
+            "$ref": "#/$defs/date"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_document_path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_document_sha256": {
+            "$ref": "#/$defs/sha256"
+          }
+        }
+      }
+    },
+    "same_day_resolutions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "instrument",
+          "ex_date",
+          "resolution_kind",
+          "source_record_ids",
+          "selected_record_id",
+          "expected_cash_div_after_tax_per_share",
+          "expected_stock_div_per_share",
+          "source_document_path",
+          "source_document_sha256"
+        ],
+        "properties": {
+          "instrument": {
+            "$ref": "#/$defs/instrument"
+          },
+          "ex_date": {
+            "$ref": "#/$defs/date"
+          },
+          "resolution_kind": {
+            "enum": [
+              "sum_distinct",
+              "deduplicate"
+            ]
+          },
+          "source_record_ids": {
+            "type": "array",
+            "minItems": 2,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/$defs/sha256"
+            }
+          },
+          "selected_record_id": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/sha256"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "expected_cash_div_after_tax_per_share": {
+            "type": "number",
+            "minimum": 0
+          },
+          "expected_stock_div_per_share": {
+            "type": "number",
+            "minimum": 0
+          },
+          "source_document_path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_document_sha256": {
+            "$ref": "#/$defs/sha256"
+          }
+        }
+      }
+    },
+    "pure_share_zero_cash_resolutions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "instrument",
+          "ex_date",
+          "source_record_id",
+          "expected_cash_div_after_tax_per_share",
+          "expected_stock_div_per_share",
+          "issuer_notice_date",
+          "source_document_path",
+          "source_document_sha256"
+        ],
+        "properties": {
+          "instrument": {
+            "$ref": "#/$defs/instrument"
+          },
+          "ex_date": {
+            "$ref": "#/$defs/date"
+          },
+          "source_record_id": {
+            "$ref": "#/$defs/sha256"
+          },
+          "expected_cash_div_after_tax_per_share": {
+            "const": 0
+          },
+          "expected_stock_div_per_share": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "issuer_notice_date": {
+            "$ref": "#/$defs/date"
+          },
+          "source_document_path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "source_document_sha256": {
+            "$ref": "#/$defs/sha256"
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "date": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "instrument": {
+      "type": "string",
+      "pattern": "^[0-9]{6}\\.(XSHG|XSHE|XBSE)$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

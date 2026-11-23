@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import io
+import math
 from datetime import date, datetime
 import shutil
 import uuid
@@ -13,6 +14,8 @@ from typing import TYPE_CHECKING, Any
 
 import pyarrow as pa
 import pyarrow.parquet as parquet
+import numpy as np
+import pandas as pd
 
 from ..contracts.model_layer import (
     ModelContractLoader,
@@ -52,10 +55,12 @@ def fsync_tree(path: Path) -> None:
 
 
 class _ImmutablePaperManifestStore:
-    def __init__(self, root: Path | str, *, family: str, directory: str) -> None:
+    def __init__(self, root: Path | str, *, family: str, directory: str,
+                 contract_version: int = 1) -> None:
         self.root = Path(root)
         self.family = family
         self.directory = self.root / directory
+        self.contract_version = contract_version
         self._read_index: ContextVar[dict[str, list[Path]] | None] = ContextVar(
             f"paper_read_index_{id(self)}", default=None
         )
@@ -114,6 +119,9 @@ class _ImmutablePaperManifestStore:
         manifest_path = candidates[0] / "manifest.json"
         self._safe_resolve(manifest_path)
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(manifest, dict) or manifest.get("contract_version") != self.contract_version:
+            wanted = "v2" if isinstance(manifest, dict) and manifest.get("contract_version") == 2 else f"v{self.contract_version}"
+            raise ContractError(f"paper {self.family} requires its reviewed {wanted} reader")
         ModelContractLoader.validate(self.family, manifest)
         self._validate_manifest_identity(manifest)
         return candidates[0], manifest
@@ -155,6 +163,15 @@ class _ImmutablePaperManifestStore:
         _, manifest = self._read_manifest(generation_id)
         return manifest
 
+    def _require_publish_version(self, manifest: dict[str, Any]) -> None:
+        if manifest.get("contract_version") != self.contract_version:
+            wanted = "v2" if manifest.get("contract_version") == 2 else f"v{self.contract_version}"
+            raise ContractError(f"{wanted} paper {self.family} requires its reviewed {wanted} publisher")
+
+    @property
+    def quality_binding_type(self) -> str:
+        return f"{self.family}_v{self.contract_version}"
+
 
 class ExecutionConfigStore(_ImmutablePaperManifestStore):
     def __init__(self, root: Path | str) -> None:
@@ -171,6 +188,7 @@ class ExecutionConfigStore(_ImmutablePaperManifestStore):
         risk_decision: dict[str, Any],
         config_publication: "ConfigPublicationBinding",
     ) -> Path:
+        self._require_publish_version(manifest)
         _require_paper_runtime()
         config_publication.assert_can_publish_config()
         _validate_executable_risk_decision(risk_decision, manifest)
@@ -182,11 +200,11 @@ class ExecutionConfigStore(_ImmutablePaperManifestStore):
         )
         report, checksum = bind_reviewed_quality_decision(
             quality_decision,
-            binding_type="execution_config_v1",
+            binding_type=self.quality_binding_type,
             subject_generation_id=manifest["generation_id"],
             subject_content_sha256=manifest["generation_id"],
         )
-        _validate_exact_quality_checks(report, "execution_config_v1")
+        _validate_exact_quality_checks(report, self.quality_binding_type)
         manifest["quality_report_checksum_sha256"] = checksum
         manifest["generation_id"], manifest["manifest_digest_sha256"] = paper_execution_identities(
             manifest, schema_name=self.family
@@ -201,7 +219,7 @@ class ExecutionConfigStore(_ImmutablePaperManifestStore):
 
     def read(self, generation_id: str) -> dict[str, Any]:
         manifest = super().read(generation_id)
-        _validate_bound_quality_report(self.root, manifest, "execution_config_v1")
+        _validate_bound_quality_report(self.root, manifest, self.quality_binding_type)
         return manifest
 
 
@@ -223,8 +241,9 @@ class OrderPlanStore(_ImmutablePaperManifestStore):
         quality_decision: dict[str, Any],
         risk_decision: dict[str, Any],
     ) -> Path:
+        self._require_publish_version(manifest)
         _require_paper_runtime()
-        config_store = ExecutionConfigStore(self.root)
+        config_store = self._config_store()
         config = config_store.read(manifest["execution_config_generation_id"])
         _validate_executable_risk_decision(risk_decision, config)
         expected_risk_binding = config["risk_decision_binding"]
@@ -240,11 +259,11 @@ class OrderPlanStore(_ImmutablePaperManifestStore):
         )
         report, report_checksum = bind_reviewed_quality_decision(
             quality_decision,
-            binding_type="order_plan_v1",
+            binding_type=self.quality_binding_type,
             subject_generation_id=manifest["generation_id"],
             subject_content_sha256=manifest["generation_id"],
         )
-        _validate_exact_quality_checks(report, "order_plan_v1")
+        _validate_exact_quality_checks(report, self.quality_binding_type)
         manifest["quality_report_checksum_sha256"] = report_checksum
         manifest["generation_id"], manifest["manifest_digest_sha256"] = paper_execution_identities(
             manifest, schema_name=self.family
@@ -272,7 +291,7 @@ class OrderPlanStore(_ImmutablePaperManifestStore):
 
     def read(self, generation_id: str) -> tuple[dict[str, Any], Any]:
         partition, manifest = self._read_manifest(generation_id)
-        _validate_bound_quality_report(self.root, manifest, "order_plan_v1")
+        _validate_bound_quality_report(self.root, manifest, self.quality_binding_type)
         data_path = partition / manifest["data_file"]
         self._safe_resolve(data_path)
         artifact = data_path.read_bytes()
@@ -288,6 +307,9 @@ class OrderPlanStore(_ImmutablePaperManifestStore):
         parquet.write_table(table, sink, compression="snappy")
         artifact = sink.getvalue().to_pybytes()
         return artifact, file_sha256_bytes(artifact)
+
+    def _config_store(self) -> ExecutionConfigStore:
+        return ExecutionConfigStore(self.root)
 
 
 class ExecutionResultStore(_ImmutablePaperManifestStore):
@@ -307,8 +329,9 @@ class ExecutionResultStore(_ImmutablePaperManifestStore):
         *,
         quality_decision: dict[str, Any],
     ) -> Path:
+        self._require_publish_version(manifest)
         _require_paper_runtime()
-        plan_store = OrderPlanStore(self.root)
+        plan_store = self._plan_store()
         plan_manifest, _plan_frame = plan_store.read(manifest["order_plan_generation_id"])
         for field in ("execution_id", "state_mode", "decision_date", "execution_date"):
             if plan_manifest[field] != manifest[field]:
@@ -326,11 +349,11 @@ class ExecutionResultStore(_ImmutablePaperManifestStore):
         )
         report, report_checksum = bind_reviewed_quality_decision(
             quality_decision,
-            binding_type="execution_result_v1",
+            binding_type=self.quality_binding_type,
             subject_generation_id=manifest["generation_id"],
             subject_content_sha256=manifest["generation_id"],
         )
-        _validate_exact_quality_checks(report, "execution_result_v1")
+        _validate_exact_quality_checks(report, self.quality_binding_type)
         manifest["quality_report_checksum_sha256"] = report_checksum
         manifest["generation_id"], manifest["manifest_digest_sha256"] = paper_execution_identities(
             manifest, schema_name=self.family
@@ -358,7 +381,7 @@ class ExecutionResultStore(_ImmutablePaperManifestStore):
 
     def read(self, generation_id: str) -> tuple[dict[str, Any], Any]:
         partition, manifest = self._read_manifest(generation_id)
-        _validate_bound_quality_report(self.root, manifest, "execution_result_v1")
+        _validate_bound_quality_report(self.root, manifest, self.quality_binding_type)
         data_path = partition / manifest["data_file"]
         self._safe_resolve(data_path)
         artifact = data_path.read_bytes()
@@ -385,6 +408,9 @@ class ExecutionResultStore(_ImmutablePaperManifestStore):
         artifact = sink.getvalue().to_pybytes()
         return artifact, file_sha256_bytes(artifact)
 
+    def _plan_store(self) -> OrderPlanStore:
+        return OrderPlanStore(self.root)
+
 
 class PaperPortfolioStateStore(_ImmutablePaperManifestStore):
     """Publish and read immutable next paper portfolio state partitions."""
@@ -405,8 +431,9 @@ class PaperPortfolioStateStore(_ImmutablePaperManifestStore):
         *,
         quality_decision: dict[str, Any],
     ) -> Path:
+        self._require_publish_version(manifest)
         _require_paper_runtime()
-        result_manifest, _result_frame = ExecutionResultStore(self.root).read(
+        result_manifest, _result_frame = self._result_store().read(
             manifest["execution_result_binding"]["generation_id"]
         )
         if manifest["risk_decision_binding"] != result_manifest["risk_decision_binding"]:
@@ -423,11 +450,11 @@ class PaperPortfolioStateStore(_ImmutablePaperManifestStore):
         )
         report, report_checksum = bind_reviewed_quality_decision(
             quality_decision,
-            binding_type="paper_portfolio_state_v1",
+            binding_type=self.quality_binding_type,
             subject_generation_id=manifest["generation_id"],
             subject_content_sha256=manifest["generation_id"],
         )
-        _validate_exact_quality_checks(report, "paper_portfolio_state_v1")
+        _validate_exact_quality_checks(report, self.quality_binding_type)
         manifest["quality_report_checksum_sha256"] = report_checksum
         manifest["generation_id"], manifest["manifest_digest_sha256"] = paper_execution_identities(
             manifest, schema_name=self.family
@@ -455,7 +482,7 @@ class PaperPortfolioStateStore(_ImmutablePaperManifestStore):
 
     def read(self, generation_id: str) -> tuple[dict[str, Any], Any]:
         partition, manifest = self._read_manifest(generation_id)
-        _validate_bound_quality_report(self.root, manifest, "paper_portfolio_state_v1")
+        _validate_bound_quality_report(self.root, manifest, self.quality_binding_type)
         data_path = partition / manifest["data_file"]
         self._safe_resolve(data_path)
         artifact = data_path.read_bytes()
@@ -485,6 +512,686 @@ class PaperPortfolioStateStore(_ImmutablePaperManifestStore):
         parquet.write_table(table, sink, compression="snappy")
         artifact = sink.getvalue().to_pybytes()
         return artifact, file_sha256_bytes(artifact)
+
+    def _result_store(self) -> ExecutionResultStore:
+        return ExecutionResultStore(self.root)
+
+
+class _PaperV2ActionStore:
+    """Re-read owning action, fact, and market datasets for v2 paper manifests."""
+
+    action_root: Path
+    market_root: Path
+
+    def _market_partitions(self, manifest: dict[str, Any], trading_dates: list[str]) -> None:
+        from .market_dataset_publisher import MarketDatasetPublisher
+        from .market_source import PublishedPaperMarketData, _BARS_COLUMNS
+
+        publisher = MarketDatasetPublisher(self.market_root)
+        bounds = (trading_dates[0], trading_dates[-1])
+        market = PublishedPaperMarketData(
+            publisher, window_start=date.fromisoformat(bounds[0]),
+            window_end=date.fromisoformat(bounds[1]),
+        )
+        if [day.isoformat() for day in market.sessions()] != trading_dates:
+            raise ContractError("v2 paper market calendar differs from action calendar")
+        calendar = market.calendar_binding(date.fromisoformat(manifest["execution_date"]))
+        if (manifest["calendar_binding"]["generation_id"] != calendar["generation_id"]
+                or manifest["calendar_binding"]["manifest_digest_sha256"]
+                != calendar["manifest_digest_sha256"]):
+            raise ContractError("v2 paper calendar binding differs from owning market partition")
+        suspension, suspended_frame = publisher.read_partition_frame(
+            "suspension_snapshot_v1", date.fromisoformat(manifest["execution_date"]),
+            required_columns={"instrument"},
+        )
+        if (manifest["suspension_binding"]["generation_id"] != suspension["generation_id"]
+                or manifest["suspension_binding"]["manifest_digest_sha256"]
+                != suspension["manifest_digest_sha256"]):
+            raise ContractError("v2 paper suspension binding differs from owning market partition")
+        if suspended_frame["instrument"].astype(str).duplicated().any():
+            raise ContractError("v2 paper suspension partition has duplicate instruments")
+        for field, day in (
+            ("market_data_binding", manifest["decision_date"]),
+            ("execution_market_binding", manifest["execution_date"]),
+        ):
+            binding = manifest[field]
+            if (set(binding["required_columns"]) != _BARS_COLUMNS
+                    or len(binding["required_columns"]) != len(_BARS_COLUMNS)):
+                raise ContractError(f"v2 paper {field} requires the complete paper bar columns")
+            partition, frame = publisher.read_partition_frame(
+                "bars_daily_v2", date.fromisoformat(day),
+                required_columns={"instrument", *_BARS_COLUMNS},
+            )
+            if (partition["generation_id"] != binding["generation_id"]
+                    or partition["manifest_digest_sha256"] != binding["manifest_digest_sha256"]):
+                raise ContractError(f"v2 paper {field} differs from owning market partition")
+            if (partition["window_start"], partition["window_end"]) != bounds:
+                raise ContractError(f"v2 paper {field} window differs from action calendar")
+            if frame["instrument"].astype(str).duplicated().any():
+                raise ContractError(f"v2 paper {field} has duplicate instruments")
+            if "date" in frame.columns and not frame["date"].astype(str).eq(day).all():
+                raise ContractError(f"v2 paper {field} payload date mismatch")
+
+    def _action_book(self, manifest: dict[str, Any], *, snapshot: dict[str, Any] | None = None):
+        from ..backtest.execution_facts import ExecutionFactsStore, facts_binding
+        from ..execution.corporate_action_book import PaperCorporateActionBook
+        from ..research_chain.owning_contracts import BacktestMarketDatasetStore
+
+        action = manifest["corporate_action_binding"]
+        calendar = manifest["action_calendar_binding"]
+        store = BacktestMarketDatasetStore(self.action_root)
+        action_manifest = store.read_manifest_by(
+            action["dataset_generation_id"], dataset_type="corporate_action_events"
+        )
+        calendar_manifest = store.read_manifest_by(
+            calendar["dataset_generation_id"], dataset_type="calendar"
+        )
+        bounds = (action_manifest["window_start"], action_manifest["window_end"])
+        if bounds != (calendar_manifest["window_start"], calendar_manifest["window_end"]):
+            raise ContractError("v2 paper action panel and calendar windows differ")
+        book = PaperCorporateActionBook.from_bound_panels(
+            self.action_root,
+            action_generation_id=action["dataset_generation_id"],
+            action_checksum_sha256=action["data_checksum_sha256"],
+            calendar_generation_id=calendar["dataset_generation_id"],
+            calendar_checksum_sha256=calendar["data_checksum_sha256"],
+            start_date=bounds[0], end_date=bounds[1], snapshot=snapshot,
+        )
+        if manifest.get("execution_date", manifest.get("state_date")) not in book.trading_dates:
+            raise ContractError("v2 paper execution date lies outside the bound action calendar")
+        if manifest.get("decision_date") is not None and manifest["decision_date"] not in book.trading_dates:
+            raise ContractError("v2 paper decision date lies outside the bound action calendar")
+        bound_facts = manifest["execution_facts_binding"]
+        facts_manifest, facts = ExecutionFactsStore(self.action_root).read(
+            bound_facts["generation_id"]
+        )
+        if facts_binding(facts_manifest) != bound_facts:
+            raise ContractError("v2 paper execution facts binding mismatch")
+        if (facts_manifest["window_start"], facts_manifest["window_end"]) != bounds:
+            raise ContractError("v2 paper execution facts window differs from action calendar")
+        if sorted(facts["date"].unique().tolist()) != book.trading_dates:
+            raise ContractError("v2 paper execution facts omit governed sessions")
+        return book
+
+    def _settled_opening(self, config: dict[str, Any], source_book: Any):
+        """Rebuild the execution-day opening from the decision close or prior state."""
+        from .corporate_action_book import PaperCorporateActionBook
+
+        decision_day = config["decision_date"]
+        execution_day = config["execution_date"]
+        dates = source_book.trading_dates
+        if (decision_day not in dates or execution_day not in dates
+                or dates.index(execution_day) != dates.index(decision_day) + 1):
+            raise ContractError("v2 paper transition must advance one governed session")
+        previous = config["input_state_binding"]
+        if previous is None:
+            if config["state_mode"] != "initial" or decision_day != dates[0]:
+                raise ContractError("v2 paper initial transition requires the first governed session")
+            base_holdings = config["initial_state"]["holdings"]
+            base_cash = config["initial_state"]["cash"]
+            prior_snapshot = None
+        else:
+            if config["state_mode"] != "continuation":
+                raise ContractError("v2 paper continuation transition requires a prior state")
+            prior_store = PaperPortfolioStateV2Store(
+                self.root, action_root=self.action_root, market_root=self.market_root,
+            )
+            # The caller has already read the complete config ancestry. The
+            # base reader checks the signed predecessor payload without
+            # recursively traversing that ancestry a second time.
+            prior_manifest, prior_frame = PaperPortfolioStateStore.read(
+                prior_store, previous["generation_id"]
+            )
+            if (prior_manifest["manifest_digest_sha256"] != previous["manifest_digest_sha256"]
+                    or prior_manifest["state_date"] != decision_day):
+                raise ContractError("v2 paper predecessor differs from the decision state")
+            base_holdings = prior_frame.to_dict(orient="records")
+            base_cash = prior_manifest["cash"]
+            prior_snapshot = prior_manifest["action_book_snapshot"]
+        book = PaperCorporateActionBook(
+            source_book.schedule, dates,
+            panel_generation_id=source_book.panel_generation_id,
+            panel_checksum_sha256=source_book.panel_checksum_sha256,
+            snapshot=prior_snapshot,
+        )
+        if prior_snapshot is None:
+            book.open_session(decision_day)
+            book.close_session(
+                decision_day,
+                {str(item["instrument"]): int(item["quantity"]) for item in base_holdings},
+            )
+        opening = book.open_portfolio_session(execution_day, base_holdings, base_cash)
+        return book, opening
+
+    @staticmethod
+    def _match_action_lineage(manifest: dict[str, Any], parent: dict[str, Any]) -> None:
+        for field in ("corporate_action_binding", "action_calendar_binding",
+                      "execution_facts_binding", "corporate_action_model"):
+            if manifest[field] != parent[field]:
+                raise ContractError(f"v2 paper {field} differs from published parent")
+
+    @staticmethod
+    def _match_parent_fields(manifest: dict[str, Any], parent: dict[str, Any],
+                             fields: tuple[str, ...]) -> None:
+        for field in fields:
+            if manifest[field] != parent[field]:
+                raise ContractError(f"v2 paper {field} differs from published parent")
+
+    def _validate_frame_metadata(self, manifest: dict[str, Any], frame: Any,
+                                 *, key: str) -> None:
+        if len(frame) != manifest["row_count"] or list(frame.columns) != manifest["columns"]:
+            raise ContractError("v2 paper payload shape mismatch")
+        if frame[key].duplicated().any():
+            raise ContractError(f"v2 paper {key} is not unique")
+        for field, expected in manifest["dtypes"].items():
+            if str(frame[field].dtype) != expected:
+                raise ContractError(f"v2 paper payload dtype mismatch for {field}")
+        try:
+            numeric = frame.select_dtypes(include="number").to_numpy(dtype=float)
+        except (TypeError, ValueError) as exc:
+            raise ContractError("v2 paper payload has invalid numeric values") from exc
+        if not np.isfinite(numeric).all():
+            raise ContractError("v2 paper payload has non-finite numeric values")
+        if self.family == "order_plan":
+            fingerprint = sha256_json(
+                frame.sort_values("plan_sequence", kind="mergesort").to_dict(orient="records")
+            )
+        elif self.family == "execution_result":
+            from .engine import PaperExecutionEngine
+
+            fingerprint = sha256_json(PaperExecutionEngine()._canonical_records(frame))
+        else:
+            fingerprint = sha256_json(
+                frame.sort_values("instrument", kind="mergesort").to_dict(orient="records")
+            )
+        if fingerprint != manifest["logical_fingerprint"]:
+            raise ContractError("v2 paper payload logical fingerprint mismatch")
+
+
+class ExecutionConfigV2Store(_PaperV2ActionStore, ExecutionConfigStore):
+    """Own reviewed v2 paper config partitions with a complete action calendar."""
+
+    def __init__(self, root: Path | str, *, action_root: Path | str,
+                 market_root: Path | str) -> None:
+        _ImmutablePaperManifestStore.__init__(
+            self, root, family="execution_config", directory="execution-configs-v2",
+            contract_version=2,
+        )
+        self.action_root = Path(action_root)
+        self.market_root = Path(market_root)
+
+    def publish(self, manifest: dict[str, Any], *, quality_decision: dict[str, Any],
+                risk_decision: dict[str, Any],
+                config_publication: "ConfigPublicationBinding") -> Path:
+        self._require_publish_version(manifest)
+        ModelContractLoader.validate(self.family, manifest)
+        book = self._action_book(manifest)
+        self._market_partitions(manifest, book.trading_dates)
+        if manifest["state_mode"] == "continuation":
+            previous = manifest["input_state_binding"]
+            state, _ = PaperPortfolioStateV2Store(
+                self.root, action_root=self.action_root, market_root=self.market_root,
+            ).read(previous["generation_id"])
+            if (state["manifest_digest_sha256"] != previous["manifest_digest_sha256"]
+                    or state["state_date"] != previous["as_of_date"]):
+                raise ContractError("v2 paper config input state binding mismatch")
+            self._match_action_lineage(manifest, state)
+        return super().publish(
+            manifest, quality_decision=quality_decision, risk_decision=risk_decision,
+            config_publication=config_publication,
+        )
+
+    def read(self, generation_id: str) -> dict[str, Any]:
+        manifest = super().read(generation_id)
+        book = self._action_book(manifest)
+        self._market_partitions(manifest, book.trading_dates)
+        if manifest["state_mode"] == "continuation":
+            previous = manifest["input_state_binding"]
+            state, _ = PaperPortfolioStateV2Store(
+                self.root, action_root=self.action_root, market_root=self.market_root,
+            ).read(previous["generation_id"])
+            if (state["manifest_digest_sha256"] != previous["manifest_digest_sha256"]
+                    or state["state_date"] != previous["as_of_date"]):
+                raise ContractError("v2 paper config input state binding mismatch")
+            self._match_action_lineage(manifest, state)
+        return manifest
+
+
+class OrderPlanV2Store(_PaperV2ActionStore, OrderPlanStore):
+    """Own reviewed v2 order plans, including the published action lineage."""
+
+    def __init__(self, root: Path | str, *, action_root: Path | str,
+                 market_root: Path | str) -> None:
+        _ImmutablePaperManifestStore.__init__(
+            self, root, family="order_plan", directory="order-plans-v2",
+            contract_version=2,
+        )
+        self.action_root = Path(action_root)
+        self.market_root = Path(market_root)
+
+    def _config_store(self) -> ExecutionConfigV2Store:
+        return ExecutionConfigV2Store(
+            self.root, action_root=self.action_root, market_root=self.market_root,
+        )
+
+    def _validate_config_lineage(self, manifest: dict[str, Any],
+                                 config: dict[str, Any]) -> None:
+        self._match_action_lineage(manifest, config)
+        self._match_parent_fields(
+            manifest, config,
+            ("execution_id", "state_mode", "decision_date", "execution_date",
+             "target_weights_binding", "input_state_binding", "calendar_binding",
+             "suspension_binding", "risk_decision_binding", "run_id", "created_at"),
+        )
+        expected_market = {
+            "family": config["market_data_binding"]["dataset_family"],
+            "generation_id": config["market_data_binding"]["generation_id"],
+            "manifest_digest_sha256": config["market_data_binding"]["manifest_digest_sha256"],
+        }
+        if manifest["market_data_binding"] != expected_market:
+            raise ContractError("v2 paper market data binding differs from config")
+        expected_execution_market = {
+            "family": config["execution_market_binding"]["dataset_family"],
+            "generation_id": config["execution_market_binding"]["generation_id"],
+            "manifest_digest_sha256": config["execution_market_binding"]["manifest_digest_sha256"],
+        }
+        if manifest["execution_market_binding"] != expected_execution_market:
+            raise ContractError("v2 paper execution market binding differs from config")
+        expected_provenance = (
+            config["initial_state"]["provenance_sha256"]
+            if config["state_mode"] == "initial" else None
+        )
+        if manifest["initial_state_provenance_sha256"] != expected_provenance:
+            raise ContractError("v2 paper initial state provenance differs from config")
+
+    def publish(self, manifest: dict[str, Any], frame: Any, *,
+                quality_decision: dict[str, Any], risk_decision: dict[str, Any]) -> Path:
+        self._require_publish_version(manifest)
+        ModelContractLoader.validate(self.family, manifest)
+        parent = self._config_store().read(manifest["execution_config_generation_id"])
+        self._validate_config_lineage(manifest, parent)
+        self._validate_frame_metadata(manifest, frame, key="plan_sequence")
+        self._action_book(manifest)
+        return super().publish(
+            manifest, frame, quality_decision=quality_decision, risk_decision=risk_decision,
+        )
+
+    def read(self, generation_id: str) -> tuple[dict[str, Any], Any]:
+        manifest, frame = super().read(generation_id)
+        parent = self._config_store().read(manifest["execution_config_generation_id"])
+        self._validate_config_lineage(manifest, parent)
+        self._validate_frame_metadata(manifest, frame, key="plan_sequence")
+        return manifest, frame
+
+
+class ExecutionResultV2Store(_PaperV2ActionStore, ExecutionResultStore):
+    """Own reviewed v2 fills bound to an exact v2 order plan."""
+
+    def __init__(self, root: Path | str, *, action_root: Path | str,
+                 market_root: Path | str) -> None:
+        _ImmutablePaperManifestStore.__init__(
+            self, root, family="execution_result", directory="execution-results-v2",
+            contract_version=2,
+        )
+        self.action_root = Path(action_root)
+        self.market_root = Path(market_root)
+
+    def _plan_store(self) -> OrderPlanV2Store:
+        return OrderPlanV2Store(
+            self.root, action_root=self.action_root, market_root=self.market_root,
+        )
+
+    @staticmethod
+    def _validate_result_accounting(manifest: dict[str, Any], frame: Any,
+                                    plan_frame: Any) -> None:
+        from .state import PaperPortfolioStateBuilder
+
+        PaperPortfolioStateBuilder._validate_result_payload(manifest, frame, plan_frame)
+        PaperPortfolioStateBuilder._validate_plan_mapping(plan_frame, frame)
+        PaperPortfolioStateBuilder._validate_reconciliation(plan_frame, frame, manifest)
+        if not math.isclose(
+            manifest["opening_cash"] + manifest["aggregate_reconciliation"]["net_cash_movement"],
+            manifest["closing_cash"], rel_tol=0.0, abs_tol=1e-6,
+        ):
+            raise ContractError("v2 paper result closing cash does not reconcile")
+        for field in ("decision_date", "execution_date"):
+            if not frame[field].dt.strftime("%Y-%m-%d").eq(manifest[field]).all():
+                raise ContractError(f"v2 paper result {field} payload mismatch")
+
+    def _validate_bound_market_replay(self, manifest: dict[str, Any], frame: Any,
+                                      plan: dict[str, Any], plan_frame: Any) -> None:
+        """Reject a self-consistent fill that the bound execution inputs cannot produce."""
+        from .engine import PaperExecutionEngine
+        from .market_dataset_publisher import MarketDatasetPublisher
+
+        plan_store = self._plan_store()
+        _, config = plan_store._config_store()._read_manifest(
+            plan["execution_config_generation_id"]
+        )
+        publisher = MarketDatasetPublisher(self.market_root)
+        day = date.fromisoformat(manifest["execution_date"])
+        bars_manifest, bars = publisher.read_partition_frame(
+            "bars_daily_v2", day,
+            required_columns={"instrument", *PaperExecutionEngine.REQUIRED_MARKET_COLUMNS},
+        )
+        expected_bar_binding = manifest["execution_market_binding"]
+        if (bars_manifest["generation_id"] != expected_bar_binding["generation_id"]
+                or bars_manifest["manifest_digest_sha256"]
+                != expected_bar_binding["manifest_digest_sha256"]):
+            raise ContractError("v2 paper result execution bars differ from its binding")
+        suspension_manifest, suspension = publisher.read_partition_frame(
+            "suspension_snapshot_v1", day, required_columns={"instrument"},
+        )
+        expected_suspension_binding = manifest["suspension_binding"]
+        if (suspension_manifest["generation_id"]
+                != expected_suspension_binding["generation_id"]
+                or suspension_manifest["manifest_digest_sha256"]
+                != expected_suspension_binding["manifest_digest_sha256"]):
+            raise ContractError("v2 paper result suspension differs from its binding")
+        if (bars["instrument"].astype(str).duplicated().any()
+                or suspension["instrument"].astype(str).duplicated().any()):
+            raise ContractError("v2 paper result market inputs have duplicate instruments")
+        book = self._action_book(manifest)
+        rights_excluded = set(book.schedule["excluded_instruments"])
+        _, opening = self._settled_opening(config, book)
+        if not math.isclose(
+            opening["available_cash_cny"], manifest["opening_cash"],
+            rel_tol=0.0, abs_tol=1e-6,
+        ):
+            raise ContractError("v2 paper result opening cash differs from action settlement")
+        market = {
+            str(row["instrument"]): row for row in bars.to_dict(orient="records")
+        }
+        suspended = set(suspension["instrument"].astype(str))
+        engine = PaperExecutionEngine()
+        replayed = engine._execute_orders(
+            config, plan_frame, market, suspended, rights_excluded,
+            float(manifest["opening_cash"]),
+        )
+        replayed_frame = pd.DataFrame(
+            replayed, columns=engine.COLUMNS,
+        ).astype(engine.DTYPES)
+        if engine._canonical_records(replayed_frame) != engine._canonical_records(frame):
+            raise ContractError("v2 paper fills differ from bound market replay")
+
+    def publish(self, manifest: dict[str, Any], frame: Any, *,
+                quality_decision: dict[str, Any]) -> Path:
+        self._require_publish_version(manifest)
+        ModelContractLoader.validate(self.family, manifest)
+        plan, plan_frame = self._plan_store().read(manifest["order_plan_generation_id"])
+        self._match_action_lineage(manifest, plan)
+        self._match_parent_fields(
+            manifest, plan,
+            ("execution_id", "state_mode", "decision_date", "execution_date",
+             "target_weights_binding", "input_state_binding", "calendar_binding",
+             "suspension_binding", "risk_decision_binding", "market_data_binding",
+             "execution_market_binding", "initial_state_provenance_sha256"),
+        )
+        self._validate_frame_metadata(manifest, frame, key="plan_sequence")
+        self._validate_result_accounting(manifest, frame, plan_frame)
+        self._validate_bound_market_replay(manifest, frame, plan, plan_frame)
+        return super().publish(manifest, frame, quality_decision=quality_decision)
+
+    def read(self, generation_id: str) -> tuple[dict[str, Any], Any]:
+        manifest, frame = super().read(generation_id)
+        plan, plan_frame = self._plan_store().read(manifest["order_plan_generation_id"])
+        self._match_action_lineage(manifest, plan)
+        self._match_parent_fields(
+            manifest, plan,
+            ("execution_id", "state_mode", "decision_date", "execution_date",
+             "target_weights_binding", "input_state_binding", "calendar_binding",
+             "suspension_binding", "risk_decision_binding", "market_data_binding",
+             "execution_market_binding", "initial_state_provenance_sha256"),
+        )
+        self._validate_result_accounting(manifest, frame, plan_frame)
+        self._validate_bound_market_replay(manifest, frame, plan, plan_frame)
+        return manifest, frame
+
+
+class PaperPortfolioStateV2Store(_PaperV2ActionStore, PaperPortfolioStateStore):
+    """Read back claims against the event schedule before publishing v2 state."""
+
+    def __init__(self, root: Path | str, *, action_root: Path | str,
+                 market_root: Path | str) -> None:
+        _ImmutablePaperManifestStore.__init__(
+            self, root, family="paper_portfolio_state", directory="paper-states-v2",
+            contract_version=2,
+        )
+        self.action_root = Path(action_root)
+        self.market_root = Path(market_root)
+
+    def _result_store(self) -> ExecutionResultV2Store:
+        return ExecutionResultV2Store(
+            self.root, action_root=self.action_root, market_root=self.market_root,
+        )
+
+    def _validate_state_actions(self, manifest: dict[str, Any]):
+        book = self._action_book(manifest, snapshot=manifest["action_book_snapshot"])
+        if book.snapshot() != manifest["action_book_snapshot"]:
+            raise ContractError("v2 paper action book snapshot changed on readback")
+        if book.expected_closed_ledger() != manifest["corporate_action_ledger"]:
+            raise ContractError("v2 paper action ledger does not match the complete session schedule")
+        return book
+
+    def _validate_state_accounting(self, manifest: dict[str, Any], frame: Any,
+                                   book: Any) -> None:
+        self._validate_frame_metadata(manifest, frame, key="instrument")
+        for row in frame.itertuples(index=False):
+            if (int(row.quantity) <= 0 or int(row.buy_locked_quantity) < 0
+                    or int(row.sellable_quantity) != int(row.quantity) - int(row.buy_locked_quantity)
+                    or not math.isfinite(float(row.average_cost)) or float(row.average_cost) < 0
+                    or not math.isfinite(float(row.market_value)) or float(row.market_value) <= 0):
+                raise ContractError("v2 paper state contains an invalid holding")
+        if not math.isclose(
+            float(frame["market_value"].sum()), manifest["holdings_value_cny"],
+            rel_tol=0.0, abs_tol=1e-6,
+        ):
+            raise ContractError("v2 paper state holdings value does not reconcile")
+        if frame["instrument"].tolist() != sorted(frame["instrument"].tolist()):
+            raise ContractError("v2 paper state holdings order mismatch")
+        prices = manifest["valuation_prices"]
+        names = [item["instrument"] for item in prices]
+        if names != sorted(set(names)):
+            raise ContractError("v2 paper valuation prices must be sorted and unique")
+        price_by_name = {item["instrument"]: float(item["price"]) for item in prices}
+        claim_names = {
+            book.events[event_id]["instrument"]
+            for event_id in book.stock_receivables
+        }
+        if set(names) != set(frame["instrument"].tolist()) | claim_names:
+            raise ContractError("v2 paper valuation prices omit or add an instrument")
+        for row in frame.itertuples(index=False):
+            expected = int(row.quantity) * price_by_name[str(row.instrument)]
+            if not math.isclose(float(row.market_value), expected,
+                                rel_tol=0.0, abs_tol=1e-6):
+                raise ContractError("v2 paper holding value differs from valuation price")
+        claim_value = sum(
+            shares * price_by_name[book.events[event_id]["instrument"]]
+            for event_id, shares in book.stock_receivables.items()
+        )
+        if not math.isclose(claim_value, manifest["stock_receivable_value_cny"],
+                            rel_tol=0.0, abs_tol=1e-6):
+            raise ContractError("v2 paper stock claim value differs from valuation prices")
+
+    def _validate_source_valuation(self, manifest: dict[str, Any], frame: Any,
+                                   book: Any) -> None:
+        from ..backtest.execution_facts import ExecutionFactsStore
+        from .market_dataset_publisher import MarketDatasetPublisher
+        from .v4_valuation import value_paper_v4_close
+
+        day = manifest["state_date"]
+        partition, bars = MarketDatasetPublisher(self.market_root).read_partition_frame(
+            "bars_daily_v2", date.fromisoformat(day), required_columns={"instrument", "close"},
+        )
+        binding = manifest["execution_market_binding"]
+        if (partition["generation_id"] != binding["generation_id"]
+                or partition["manifest_digest_sha256"] != binding["manifest_digest_sha256"]):
+            raise ContractError("v2 paper state execution market binding mismatch")
+        _, fact_frame = ExecutionFactsStore(self.action_root).read(
+            manifest["execution_facts_binding"]["generation_id"]
+        )
+        facts = {
+            str(row["instrument"]): row
+            for row in fact_frame.loc[fact_frame["date"] == day].to_dict(orient="records")
+        }
+        market = {
+            str(row["instrument"]): row for row in bars.to_dict(orient="records")
+        }
+        previous_prices: dict[str, float] = {}
+        previous = manifest["previous_state_binding"]
+        if previous is not None:
+            _, prior_manifest = self._read_manifest(previous["generation_id"])
+            if prior_manifest["manifest_digest_sha256"] != previous["manifest_digest_sha256"]:
+                raise ContractError("v2 paper previous state digest mismatch")
+            previous_prices = {
+                item["instrument"]: float(item["price"])
+                for item in prior_manifest["valuation_prices"]
+            }
+        valuation = value_paper_v4_close(
+            day=day,
+            holdings={str(row["instrument"]): row for row in frame.to_dict(orient="records")},
+            book=book, market=market, facts=facts,
+            previous_prices=previous_prices,
+        )
+        if valuation.price_rows() != manifest["valuation_prices"]:
+            raise ContractError("v2 paper valuation prices differ from bound market and facts")
+        if (not math.isclose(valuation.holdings_value_cny, manifest["holdings_value_cny"],
+                             rel_tol=0.0, abs_tol=1e-6)
+                or not math.isclose(valuation.stock_receivable_value_cny,
+                                    manifest["stock_receivable_value_cny"],
+                                    rel_tol=0.0, abs_tol=1e-6)):
+            raise ContractError("v2 paper valuation totals differ from bound market and facts")
+
+    @staticmethod
+    def _validate_previous_state(manifest: dict[str, Any], result: dict[str, Any]) -> None:
+        input_binding = result["input_state_binding"]
+        previous = manifest["previous_state_binding"]
+        expected = None if input_binding is None else {
+            key: input_binding[key]
+            for key in ("family", "generation_id", "manifest_digest_sha256")
+        }
+        if previous != expected:
+            raise ContractError("v2 paper state previous state binding differs from result")
+        # The result's plan/config read path has already verified the prior
+        # state and its as-of date. Reading it again here would duplicate the
+        # entire ancestor chain for every paper session.
+
+    def _validate_state_transition(self, manifest: dict[str, Any], frame: Any,
+                                   result: dict[str, Any], result_frame: Any,
+                                   closed_book: Any) -> None:
+        """Rebuild the close from an independently verified opening state and fills."""
+        from .engine import PaperExecutionEngine
+
+        plan_store = OrderPlanV2Store(
+            self.root, action_root=self.action_root, market_root=self.market_root,
+        )
+        _, plan = plan_store._read_manifest(result["order_plan_generation_id"])
+        config_store = ExecutionConfigV2Store(
+            self.root, action_root=self.action_root, market_root=self.market_root,
+        )
+        _, config = config_store._read_manifest(plan["execution_config_generation_id"])
+        execution_day = result["execution_date"]
+        book, opening = self._settled_opening(config, closed_book)
+        if not math.isclose(
+            opening["available_cash_cny"], result["opening_cash"],
+            rel_tol=0.0, abs_tol=1e-6,
+        ):
+            raise ContractError("v2 paper result opening cash differs from action settlement")
+
+        holdings = {
+            str(item["instrument"]): item for item in opening["holdings"]
+        }
+        sellable = {
+            name: int(item["sellable_quantity"]) for name, item in holdings.items()
+        }
+        events = result_frame.to_dict(orient="records")
+        for event in events:
+            if event["order_state"] != "filled" or event["side"] != "sell":
+                continue
+            name = str(event["instrument"])
+            quantity = int(event["filled_quantity"])
+            if quantity > sellable.get(name, 0):
+                raise ContractError("v2 paper filled sell exceeds day-open sellable shares")
+            sellable[name] -= quantity
+        closing = PaperExecutionEngine()._closing_holdings(
+            holdings, events, same_session_prior_state=True,
+        )
+        actual = {str(row["instrument"]): row for row in frame.to_dict(orient="records")}
+        if set(actual) != set(closing):
+            raise ContractError("v2 paper transition holdings differ from published state")
+        for name, expected in closing.items():
+            row = actual[name]
+            quantity = int(expected["quantity"])
+            locked = int(expected["buy_locked_quantity"])
+            if (locked > quantity
+                    or int(row["quantity"]) != quantity
+                    or int(row["buy_locked_quantity"]) != locked
+                    or int(row["sellable_quantity"]) != quantity - locked
+                    or not math.isclose(float(row["average_cost"]),
+                                        float(expected["average_cost"]),
+                                        rel_tol=0.0, abs_tol=1e-9)):
+                raise ContractError("v2 paper transition holdings differ from published state")
+        closed = book.close_session(
+            execution_day, {name: int(item["quantity"]) for name, item in closing.items()}
+        )
+        if (closed["snapshot"] != manifest["action_book_snapshot"]
+                or opening["effects"]["ledger"] + closed["ledger"]
+                != manifest["corporate_action_ledger"]):
+            raise ContractError("v2 paper state action transition differs from published ledger")
+
+    def publish(self, manifest: dict[str, Any], frame: Any, *,
+                quality_decision: dict[str, Any]) -> Path:
+        self._require_publish_version(manifest)
+        ModelContractLoader.validate(self.family, manifest)
+        result, result_frame = self._result_store().read(
+            manifest["execution_result_binding"]["generation_id"]
+        )
+        self._match_action_lineage(manifest, result)
+        self._match_parent_fields(
+            manifest, result,
+            ("execution_id", "state_mode", "target_weights_binding",
+             "risk_decision_binding", "market_data_binding", "execution_market_binding"),
+        )
+        if (manifest["state_date"] != result["execution_date"]
+                or manifest["execution_result_binding"]["manifest_digest_sha256"]
+                != result["manifest_digest_sha256"]):
+            raise ContractError("v2 paper state result binding does not match published result")
+        if (not math.isclose(manifest["cash"], result["closing_cash"], rel_tol=0.0, abs_tol=1e-6)
+                or not math.isclose(manifest["portfolio_value_cny"], result["closing_portfolio_value"],
+                                    rel_tol=0.0, abs_tol=1e-6)):
+            raise ContractError("v2 paper state cash or NAV differs from published result")
+        book = self._validate_state_actions(manifest)
+        self._validate_state_accounting(manifest, frame, book)
+        self._validate_source_valuation(manifest, frame, book)
+        self._validate_previous_state(manifest, result)
+        self._validate_state_transition(manifest, frame, result, result_frame, book)
+        return super().publish(manifest, frame, quality_decision=quality_decision)
+
+    def read(self, generation_id: str) -> tuple[dict[str, Any], Any]:
+        manifest, frame = super().read(generation_id)
+        result, result_frame = self._result_store().read(
+            manifest["execution_result_binding"]["generation_id"]
+        )
+        self._match_action_lineage(manifest, result)
+        self._match_parent_fields(
+            manifest, result,
+            ("execution_id", "state_mode", "target_weights_binding",
+             "risk_decision_binding", "market_data_binding", "execution_market_binding"),
+        )
+        if (manifest["state_date"] != result["execution_date"]
+                or manifest["execution_result_binding"]["manifest_digest_sha256"]
+                != result["manifest_digest_sha256"]):
+            raise ContractError("v2 paper state result binding does not match published result")
+        if (not math.isclose(manifest["cash"], result["closing_cash"], rel_tol=0.0, abs_tol=1e-6)
+                or not math.isclose(manifest["portfolio_value_cny"], result["closing_portfolio_value"],
+                                    rel_tol=0.0, abs_tol=1e-6)):
+            raise ContractError("v2 paper state cash or NAV differs from published result")
+        book = self._validate_state_actions(manifest)
+        self._validate_state_accounting(manifest, frame, book)
+        self._validate_source_valuation(manifest, frame, book)
+        self._validate_previous_state(manifest, result)
+        self._validate_state_transition(manifest, frame, result, result_frame, book)
+        return manifest, frame
 
 
 def _require_paper_runtime() -> None:

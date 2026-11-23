@@ -5,6 +5,7 @@ import inspect
 import json
 import math
 import re
+from datetime import date
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -75,7 +76,7 @@ _QUALITY_BOUND_FIELDS = {
     "qlib_init_receipt": {"quality_report_checksum_sha256", "resolved_provider_uri_sha256", "cache_root"},
     "prediction_set": {"quality_report_checksum_sha256"},
 }
-_MODEL_CONTRACT_FAMILIES = {*_SCHEMA_NAMES, "model_quality_report", "paper_execution_template_v2"}
+_MODEL_CONTRACT_FAMILIES = {*_SCHEMA_NAMES, "model_quality_report", "paper_execution_template_v2", "paper_execution_template_v3"}
 _RESEARCH_SCHEMA_NAMES = {
     "research_run_request",
     "research_run_request_v2",
@@ -85,6 +86,8 @@ _RESEARCH_SCHEMA_NAMES = {
     "research_run_request_v6",
     "research_run_request_v7",
     "research_run_request_v8",
+    "research_run_request_v9",
+    "research_run_request_v10",
 
     "research_run_state",
     "research_run_result",
@@ -105,6 +108,8 @@ _RESEARCH_IDENTITY_EXCLUDED_FIELDS = {
     "research_run_request_v6": {"request_content_generation_id", "manifest_digest_sha256", *_RUN_LOCAL_FIELDS},
     "research_run_request_v7": {"request_content_generation_id", "manifest_digest_sha256", *_RUN_LOCAL_FIELDS},
     "research_run_request_v8": {"request_content_generation_id", "manifest_digest_sha256", *_RUN_LOCAL_FIELDS},
+    "research_run_request_v9": {"request_content_generation_id", "manifest_digest_sha256", *_RUN_LOCAL_FIELDS},
+    "research_run_request_v10": {"request_content_generation_id", "manifest_digest_sha256", *_RUN_LOCAL_FIELDS},
     "research_run_state": {"state_content_generation_id", "manifest_digest_sha256"},
     "research_run_result": {
         "result_content_generation_id", "manifest_digest_sha256",
@@ -234,6 +239,9 @@ def initial_state_provenance_sha256(initial_state: Mapping[str, Any]) -> str:
 
 
 def _validate_paper_execution_bindings(payload: dict[str, Any], *, schema_name: str) -> None:
+    version = payload.get("contract_version")
+    state_family = "paper_portfolio_state_v2" if version == 2 else "paper_portfolio_state_v1"
+    result_family = "execution_result_v2" if version == 2 else "execution_result_v1"
     required_families = {
         "target_weights_binding": "target_weights_v1",
         "risk_decision_binding": "risk_decision_v1",
@@ -241,20 +249,21 @@ def _validate_paper_execution_bindings(payload: dict[str, Any], *, schema_name: 
     if schema_name != "execution_config":
         required_families["calendar_binding"] = "trading_calendar_v1"
         required_families["suspension_binding"] = "suspension_snapshot_v1"
-        required_families["corporate_action_binding"] = "corporate_action_v1"
+        if version == 1:
+            required_families["corporate_action_binding"] = "corporate_action_v1"
     for field, expected_family in required_families.items():
         binding = payload.get(field)
         if isinstance(binding, dict) and binding.get("family") != expected_family:
             raise ContractError(f"paper {field} must bind {expected_family}")
     state_binding = payload.get("input_state_binding")
-    if isinstance(state_binding, dict) and state_binding.get("family") != "paper_portfolio_state_v1":
-        raise ContractError("paper input state must bind paper_portfolio_state_v1")
+    if isinstance(state_binding, dict) and state_binding.get("family") != state_family:
+        raise ContractError(f"paper input state must bind {state_family}")
     previous = payload.get("previous_state_binding")
-    if isinstance(previous, dict) and previous.get("family") != "paper_portfolio_state_v1":
-        raise ContractError("paper previous state must bind paper_portfolio_state_v1")
+    if isinstance(previous, dict) and previous.get("family") != state_family:
+        raise ContractError(f"paper previous state must bind {state_family}")
     result = payload.get("execution_result_binding")
-    if isinstance(result, dict) and result.get("family") != "execution_result_v1":
-        raise ContractError("paper execution result must bind execution_result_v1")
+    if isinstance(result, dict) and result.get("family") != result_family:
+        raise ContractError(f"paper execution result must bind {result_family}")
     if schema_name == "execution_config" and payload.get("state_mode") == "initial":
         # cr.md U13: recompute the provenance from the declared initial state
         # content so the hash is a commitment, not an existence-only claim.
@@ -263,6 +272,43 @@ def _validate_paper_execution_bindings(payload: dict[str, Any], *, schema_name: 
             raise ContractError(
                 "execution_config initial state provenance does not commit to the initial state content"
             )
+
+
+def _validate_paper_v2_state_accounting(payload: dict[str, Any]) -> None:
+    snapshot = payload["action_book_snapshot"]
+    panel = payload["corporate_action_binding"]
+    if (snapshot["event_panel_generation_id"] != panel["dataset_generation_id"]
+            or snapshot["event_panel_checksum_sha256"] != panel["data_checksum_sha256"]
+            or snapshot["last_closed_session"] != payload["state_date"]):
+        raise ContractError("paper v2 state action book does not bind its panel and state date")
+    snapshot_payload = {key: value for key, value in snapshot.items() if key != "checksum_sha256"}
+    if snapshot["checksum_sha256"] != sha256_json(snapshot_payload):
+        raise ContractError("paper v2 state action book checksum mismatch")
+    for event in payload["corporate_action_ledger"]:
+        if (event["date"] != payload["state_date"]
+                or snapshot["record_shares"].get(event["event_id"])
+                != event["eligible_record_shares"]):
+            raise ContractError("paper v2 state action ledger does not match closed entitlements")
+    if not math.isclose(
+        sum(snapshot["cash_receivables"].values()), payload["cash_receivable_cny"],
+        rel_tol=0.0, abs_tol=1e-6,
+    ):
+        raise ContractError("paper v2 state cash receivables do not reconcile")
+    if sum(snapshot["stock_receivables"].values()) != payload["stock_receivable_shares"]:
+        raise ContractError("paper v2 state stock receivables do not reconcile")
+    stock_shares = payload["stock_receivable_shares"]
+    stock_value = payload["stock_receivable_value_cny"]
+    if (stock_shares == 0 and stock_value != 0) or (stock_shares > 0 and stock_value <= 0):
+        raise ContractError("paper v2 state stock receivable value is inconsistent with shares")
+    if payload["row_count"] == 0 and payload["holdings_value_cny"] != 0:
+        raise ContractError("paper v2 state empty holdings have nonzero market value")
+    accounted_value = (
+        payload["cash"] + payload["cash_receivable_cny"]
+        + payload["stock_receivable_value_cny"] + payload["holdings_value_cny"]
+    )
+    if not math.isclose(accounted_value, payload["portfolio_value_cny"],
+                        rel_tol=0.0, abs_tol=1e-6):
+        raise ContractError("paper v2 state NAV does not reconcile")
 
 
 def _validate_paper_execution_state_transition(payload: dict[str, Any]) -> None:
@@ -365,8 +411,8 @@ def validate_model_contract(schema_name: str, payload: dict[str, Any]) -> None:
         return
     if schema_name == "model_quality_report":
         validate_contract("model_quality_report.v2.json", payload)
-    elif schema_name == "paper_execution_template_v2":
-        validate_contract("paper_execution_template_v2.json", payload)
+    elif schema_name in {"paper_execution_template_v2", "paper_execution_template_v3"}:
+        validate_contract(f"{schema_name}.json", payload)
     elif schema_name == "backtest_config_v2":
         validate_contract("backtest_config.v2.json", payload)
     elif schema_name == "backtest_result_v2":
@@ -381,6 +427,8 @@ def validate_model_contract(schema_name: str, payload: dict[str, Any]) -> None:
         validate_contract("benchmark_weight_panel.v1.json", payload)
     elif schema_name == "feature_preprocessing_v2":
         validate_contract("feature_preprocessing.v2.json", payload)
+    elif schema_name in _PAPER_EXECUTION_FAMILIES and payload.get("contract_version") == 2:
+        validate_contract(f"{schema_name}.v2.json", payload)
     elif schema_name in _SCHEMA_NAMES:
         validate_contract(f"{schema_name}.v1.json", payload)
     else:
@@ -548,7 +596,7 @@ def research_contract_identities(
         content_field, digest_field = "template_generation_id", "template_manifest_digest_sha256"
     elif schema_name == "portfolio_definition_template":
         content_field, digest_field = "template_generation_id", "template_manifest_digest_sha256"
-    elif schema_name in {"research_run_request", "research_run_request_v2", "research_run_request_v3", "research_run_request_v4", "research_run_request_v5", "research_run_request_v6", "research_run_request_v7", "research_run_request_v8"}:
+    elif schema_name in {"research_run_request", "research_run_request_v2", "research_run_request_v3", "research_run_request_v4", "research_run_request_v5", "research_run_request_v6", "research_run_request_v7", "research_run_request_v8", "research_run_request_v9", "research_run_request_v10"}:
         content_field, digest_field = "request_content_generation_id", "manifest_digest_sha256"
     elif schema_name == "research_run_state":
         content_field, digest_field = "state_content_generation_id", "manifest_digest_sha256"
@@ -594,13 +642,13 @@ def research_contract_identities(
 def _validate_stage_record_order(
     stages: list[dict[str, Any]], *, require_complete: bool, payload: dict[str, Any] | None = None
 ) -> None:
-    # V3 through V8 share the ten-stage order (paper_execution before
+    # V3 through V10 share the ten-stage order (paper_execution before
     # result_reconciliation); only V1/V2 omit the paper stage.  The state/result
     # enums were widened as executable request versions were added, but this
     # mapping must also retain the paper stage for each one.
     stage_order = (
         _RESEARCH_STAGE_ORDER_V3
-        if payload.get("contract_version") in {3, 4, 5, 6, 7, 8}
+        if payload.get("contract_version") in {3, 4, 5, 6, 7, 8, 9, 10}
         else _RESEARCH_STAGE_ORDER_V1
     )
     stages_seen: list[str] = []
@@ -656,6 +704,38 @@ def _validate_stage_record_order(
     elif payload is not None and stages:
         if payload.get("final_status") != stages[-1]["status"]:
             raise ContractError("state final status does not match latest stage status")
+
+
+def _validate_v9_paper_split(request: Mapping[str, Any]) -> None:
+    """Keep the v9 paper decision window strictly on the declared OOS split."""
+    splits = request["dataset_policy_template"]["split_policy"]["splits"]
+    test = [item for item in splits if item["name"] == "test"]
+    if len(test) != 1:
+        raise ContractError("v9 paper request requires exactly one test split")
+    train = [item for item in splits if item["name"] == "train"]
+    validation = [item for item in splits if item["name"] == "validation"]
+    if len(train) != 1 or len(validation) != 1 or len(splits) != 3:
+        raise ContractError("v9 paper request requires one train, validation, and test split")
+    try:
+        request_start = date.fromisoformat(request["window_start_date"])
+        request_end = date.fromisoformat(request["window_end_date"])
+        paper = request["paper_execution_template"]
+        paper_start = date.fromisoformat(paper["paper_window_start_date"])
+        paper_end = date.fromisoformat(paper["paper_window_end_date"])
+        bounds = {
+            item["name"]: (date.fromisoformat(item["start_date"]),
+                           date.fromisoformat(item["end_date"]))
+            for item in splits
+        }
+    except (TypeError, ValueError) as exc:
+        raise ContractError("v9 paper request has an invalid split or window date") from exc
+    if (any(not request_start <= start <= end <= request_end
+            for start, end in bounds.values())
+            or not bounds["train"][1] < bounds["validation"][0]
+            or not bounds["validation"][1] < bounds["test"][0]
+            or not request_start <= paper_start == bounds["test"][0]
+            <= bounds["test"][1] < paper_end <= request_end):
+        raise ContractError("v9 paper decisions must be the isolated test split with a later execution session")
 
 
 class ModelContractLoader:
@@ -746,11 +826,15 @@ class ModelContractLoader:
                     "research_run_request_v2", "research_run_request_v3",
                     "research_run_request_v4", "research_run_request_v5",
                     "research_run_request_v6", "research_run_request_v7",
-                    "research_run_request_v8", "paper_execution_template_v2",
+                    "research_run_request_v8", "research_run_request_v9",
+                    "research_run_request_v10",
+                    "paper_execution_template_v2", "paper_execution_template_v3",
                 }
                 else f"{schema_name}.v1.json"
             )
             validate_contract(schema_file, payload)
+            if schema_name in {"research_run_request_v9", "research_run_request_v10"}:
+                _validate_v9_paper_split(payload)
             if schema_name == "research_run_result":
                 _validate_stage_record_order(payload["stage_records"], require_complete=True, payload=payload)
                 expected_final_status = payload["stage_records"][-1]["status"]
@@ -770,6 +854,8 @@ class ModelContractLoader:
                 "research_run_request_v6": "request_content_generation_id",
                 "research_run_request_v7": "request_content_generation_id",
                 "research_run_request_v8": "request_content_generation_id",
+                "research_run_request_v9": "request_content_generation_id",
+                "research_run_request_v10": "request_content_generation_id",
                 "research_run_state": "state_content_generation_id",
                 "research_run_result": "result_content_generation_id",
                 "quality_decision": "decision_checksum_sha256",
@@ -811,6 +897,8 @@ class ModelContractLoader:
                 "research_run_request_v6": "manifest_digest_sha256",
                 "research_run_request_v7": "manifest_digest_sha256",
                 "research_run_request_v8": "manifest_digest_sha256",
+                "research_run_request_v9": "manifest_digest_sha256",
+                "research_run_request_v10": "manifest_digest_sha256",
                 "research_run_state": "manifest_digest_sha256",
                 "research_run_result": "manifest_digest_sha256",
             }[schema_name]
@@ -829,7 +917,7 @@ class ModelContractLoader:
             raise ContractError(f"unknown model contract family: {schema_name}")
         _reject_non_finite(payload)
         validate_model_contract(schema_name, payload)
-        if schema_name == "paper_execution_template_v2":
+        if schema_name in {"paper_execution_template_v2", "paper_execution_template_v3"}:
             return
         if schema_name in _PAPER_EXECUTION_FAMILIES:
             expected_generation, expected_digest = paper_execution_identities(
@@ -848,6 +936,8 @@ class ModelContractLoader:
                 _validate_paper_execution_transition_mode(payload)
             if schema_name == "paper_portfolio_state":
                 _validate_paper_execution_state_transition(payload)
+                if payload.get("contract_version") == 2:
+                    _validate_paper_v2_state_accounting(payload)
             return
         if schema_name in {"accepted_factor_index_query", "accepted_factor_index_response", "model_quality_report"}:
             if schema_name == "model_quality_report":

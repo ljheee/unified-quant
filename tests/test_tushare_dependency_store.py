@@ -45,6 +45,62 @@ def test_research_adapter_fetches_bounded_allowlisted_endpoint():
     assert "report_rc" in TUSHARE_RESEARCH_ENDPOINTS
 
 
+def test_adj_factor_requires_single_session_scope_and_owning_snapshot(tmp_path):
+    class FactorClient(_Client):
+        def adj_factor(self, **params):
+            self.calls.append(("adj_factor", params))
+            return pd.DataFrame({"ts_code": ["600000.SH"], "trade_date": ["20231229"],
+                                 "adj_factor": [1.024]})
+
+    client = FactorClient()
+    adapter = _adapter(client)
+    with pytest.raises(ContractError, match="requires trade_date"):
+        adapter.research_data("adj_factor", ts_code="600000.SH")
+    frame = adapter.research_data("adj_factor", trade_date="20231229")
+    assert client.calls == [("adj_factor", {"trade_date": "20231229"})]
+    store = TushareDependencyStore(tmp_path)
+    manifest = store.publish("adj_factor", query={"trade_date": "20231229"},
+                             source_fetched_at=datetime.now(timezone.utc), frame=frame)
+    saved, loaded = store.read_frame(manifest["generation_id"], dataset="adj_factor")
+    assert saved["row_count"] == 1
+    pd.testing.assert_frame_equal(loaded, frame)
+
+
+def test_daily_raw_prior_close_query_is_bounded_and_archived(tmp_path):
+    class DailyClient(_Client):
+        def daily(self, **params):
+            self.calls.append(("daily", params))
+            return pd.DataFrame({
+                "ts_code": ["920680.BJ"], "trade_date": ["20240705"],
+                "close": [11.22], "pre_close": [11.5],
+            })
+
+    client = DailyClient()
+    adapter = _adapter(client)
+    fields = "ts_code,trade_date,close,pre_close"
+    for query in (
+        {"ts_code": "920680.BJ", "fields": fields},
+        {"ts_code": "920680.BJ", "start_date": "20240601", "fields": fields},
+        {"ts_code": "920680.BJ", "start_date": "20240101", "end_date": "20250705", "fields": fields},
+        {"ts_code": "920680.BJ", "start_date": "20240601", "end_date": "20240705"},
+    ):
+        with pytest.raises(ContractError):
+            adapter.research_data("daily", **query)
+    assert client.calls == []
+    query = {"ts_code": "920680.BJ", "start_date": "20240601",
+             "end_date": "20240705", "fields": fields}
+    frame = adapter.research_data("daily", **query)
+    assert client.calls == [("daily", query)]
+    store = TushareDependencyStore(tmp_path)
+    manifest = store.publish(
+        "daily", query=query, source_fetched_at=datetime(2026, 11, 15, tzinfo=timezone.utc),
+        frame=frame,
+    )
+    saved, loaded = store.read_frame(manifest["generation_id"], dataset="daily")
+    assert saved["query"] == query
+    pd.testing.assert_frame_equal(loaded, frame)
+
+
 def test_research_adapter_fetches_bounded_stock_basic_delisting_dates():
     client = _Client()
     result = _adapter(client).research_data(
@@ -76,6 +132,65 @@ def test_research_adapter_fetches_daily_suspension_snapshots():
     assert client.calls == [(
         "suspend_d", {"trade_date": "20261030", "suspend_type": "S"}
     )]
+
+
+def test_stk_limit_requires_preclose_and_returns_bounded_reference_fields():
+    class LimitClient(_Client):
+        def stk_limit(self, **params):
+            self.calls.append(("stk_limit", params))
+            return pd.DataFrame({
+                "ts_code": ["000525.SZ"], "trade_date": ["20260112"],
+                "pre_close": [5.53], "up_limit": [6.08], "down_limit": [4.98],
+            })
+
+    client = LimitClient()
+    adapter = _adapter(client)
+    with pytest.raises(ContractError, match="must request"):
+        adapter.research_data("stk_limit", trade_date="20260112")
+    with pytest.raises(ContractError, match="requires trade_date"):
+        adapter.research_data("stk_limit", ts_code="000525.SZ",
+                              fields="ts_code,trade_date,pre_close,up_limit,down_limit")
+    assert client.calls == []
+
+    result = adapter.research_data(
+        "stk_limit", trade_date="20260112",
+        fields="ts_code,trade_date,pre_close,up_limit,down_limit",
+    )
+    assert result.loc[0, "pre_close"] == 5.53
+    assert client.calls == [("stk_limit", {
+        "trade_date": "20260112",
+        "fields": "ts_code,trade_date,pre_close,up_limit,down_limit",
+    })]
+
+
+def test_namechange_requires_bounded_announcement_interval_and_all_history_fields():
+    class NameClient(_Client):
+        def namechange(self, **params):
+            self.calls.append(("namechange", params))
+            return pd.DataFrame({
+                "ts_code": ["600848.SH"], "name": ["ST自仪"],
+                "start_date": ["20010508"], "end_date": ["20061008"],
+                "ann_date": ["20010507"], "change_reason": ["ST"],
+            })
+
+    client = NameClient()
+    adapter = _adapter(client)
+    fields = "ts_code,name,start_date,end_date,ann_date,change_reason"
+    for query in (
+        {"start_date": "20250101", "fields": fields},
+        {"start_date": "20240101", "end_date": "20251231", "fields": fields},
+        {"start_date": "2025-01-01", "end_date": "2025-12-31"},
+    ):
+        with pytest.raises(ContractError):
+            adapter.research_data("namechange", **query)
+    assert client.calls == []
+    result = adapter.research_data(
+        "namechange", start_date="20250101", end_date="20251231", fields=fields
+    )
+    assert result.loc[0, "name"] == "ST自仪"
+    assert client.calls == [("namechange", {
+        "start_date": "20250101", "end_date": "20251231", "fields": fields,
+    })]
 
 
 @pytest.mark.parametrize(
@@ -137,6 +252,56 @@ def test_suspension_snapshot_is_supported_and_read_back(tmp_path):
     loaded_manifest, loaded = store.read_frame(manifest["generation_id"], dataset="suspend_d")
     assert loaded_manifest["query"]["suspend_type"] == "S"
     pd.testing.assert_frame_equal(loaded, frame)
+
+
+def test_stk_limit_snapshot_preserves_preopen_candidate_and_refuses_cap(tmp_path):
+    store = TushareDependencyStore(tmp_path)
+    query = {
+        "trade_date": "20260112",
+        "fields": "ts_code,trade_date,pre_close,up_limit,down_limit",
+    }
+    frame = pd.DataFrame({
+        "ts_code": ["000525.SZ"], "trade_date": ["20260112"],
+        "pre_close": [5.53], "up_limit": [6.08], "down_limit": [4.98],
+    })
+    manifest = store.publish(
+        "stk_limit", query=query,
+        source_fetched_at=datetime(2026, 11, 13, tzinfo=timezone.utc),
+        frame=frame,
+    )
+    loaded_manifest, loaded = store.read_frame(manifest["generation_id"], dataset="stk_limit")
+    assert loaded_manifest["query"] == query
+    pd.testing.assert_frame_equal(loaded, frame)
+    with pytest.raises(ContractError, match="5800-row limit"):
+        store.publish(
+            "stk_limit", query=query,
+            source_fetched_at=datetime(2026, 11, 13, tzinfo=timezone.utc),
+            frame=pd.concat([frame] * 5800, ignore_index=True),
+        )
+
+
+def test_namechange_snapshot_requires_history_fields_and_refuses_observed_cap(tmp_path):
+    store = TushareDependencyStore(tmp_path)
+    query = {"start_date": "20250101", "end_date": "20251231",
+             "fields": "ts_code,name,start_date,end_date,ann_date,change_reason"}
+    frame = pd.DataFrame({
+        "ts_code": ["600848.SH"], "name": ["ST自仪"],
+        "start_date": ["20010508"], "end_date": ["20061008"],
+        "ann_date": ["20010507"], "change_reason": ["ST"],
+    })
+    manifest = store.publish(
+        "namechange", query=query,
+        source_fetched_at=datetime(2026, 11, 13, tzinfo=timezone.utc), frame=frame,
+    )
+    restored, data = store.read_frame(manifest["generation_id"], dataset="namechange")
+    assert restored["query"] == query
+    pd.testing.assert_frame_equal(data, frame)
+    with pytest.raises(ContractError, match="10000-row limit"):
+        store.publish(
+            "namechange", query=query,
+            source_fetched_at=datetime(2026, 11, 13, tzinfo=timezone.utc),
+            frame=pd.concat([frame] * 10000, ignore_index=True),
+        )
 
 
 def test_dependency_snapshot_is_checksum_verified_and_idempotent(tmp_path):

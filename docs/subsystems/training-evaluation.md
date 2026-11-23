@@ -1,6 +1,6 @@
 # Training Evaluation Diagnostics
 
-> Current behavior reference. Last checked: `2026-11-07` against the uncommitted worktree based on HEAD `e6d9e8b4c21d156edac47d3c12d153bd9320d003`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-20` against the uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
 
 This subsystem adds recomputable research diagnostics and a fixed walk-forward
 protocol for the trading-grade training plan. Its metric readers consume
@@ -33,11 +33,11 @@ order gate. This is additional evidence, not a production approval.
   `BenchmarkWeightStore` publishes immutable panels bound to PIT membership,
   exposure, config and strategy rebalance-schedule inputs.
 - `scripts/run_benchmark_backtest.py`, `evaluation/benchmark_backtest.py`:
-  publish a benchmark backtest on a reviewed strategy result's v3 config and
+  publish a benchmark backtest on a reviewed strategy result's v3/v4 config and
   rebalance dates (including a continuous walk-forward result), re-reading raw
   prices, calendar, execution facts and market guards through their owning stores.
   The v3 exclusion set uses only company-action rows inside the reviewed window;
-  the v4 rights-exclusion set filters constituents but is carried by the reviewed
+  the v4 rights/special-exclusion set filters constituents but is carried by the reviewed
   event panel, not passed as a separate v3 exclusion argument to the engine.
 - `config/schemas/contracts/research_evaluation.v1.json`: new diagnostic
   contract. Existing backtest, dataset and prediction contracts are unchanged.
@@ -45,11 +45,24 @@ order gate. This is additional evidence, not a production approval.
   session-based rolling/expanding plans and execution of pre-reviewed requests.
 - `scripts/run_walk_forward_continuous_backtest.py`,
   `evaluation/walk_forward_continuous.py`: re-read verified OOS targets and replay
-  them through one shared-capital v3 backtest with an immutable evidence receipt.
+  them through one shared-capital v3/v4 backtest with an immutable evidence receipt.
   When the reviewed rebalance interval exceeds one session, the replay derives
   scheduled decision dates separately for each fold, matching each fold's phase;
   the schedule is bound into the target-sequence identity. A benchmark tied to
   that continuous receipt reuses the reviewed strategy's daily schedule.
+- `scripts/compare_walk_forward_folds.py`,
+  `evaluation/multifold_comparison.py`, and
+  `walk_forward_multifold_comparison.v1.json`: publish a separate immutable
+  comparison of every independent fold. Publication and readback re-read the
+  plan, both passed attempts and every per-fold model-comparison report;
+  require exact planned sessions, research-result/dataset/backtest bindings,
+  and equal cost, execution, risk and initial-capital settings across folds.
+  The report retains every fold's metrics and compounds the archived daily
+  returns under an explicit fold-reset/reinvestment assumption. This is a
+  diagnostic calculation; it does not account for cross-fold liquidation,
+  trades or costs and is never labeled continuous-account PnL. Source report
+  archives are checksum checked and their metrics recomputed on each read;
+  the multi-fold reader does not re-execute the upstream research runs.
 - `scripts/run_backtest_stress.py`, `evaluation/stress.py`: externally reviewed
   v3 cost/capital replays and recomputable `backtest_stress.v1` diagnostics.
 - `scripts/reconcile_paper_backtest.py`, `evaluation/paper_reconciliation.py`:
@@ -57,7 +70,14 @@ order gate. This is additional evidence, not a production approval.
   five-part budget.
 - `scripts/evaluate_portfolio_exposures.py`, `evaluation/exposures.py`:
   read-only actual-holdings concentration, industry and prior-turnover
-  diagnostics for a reviewed v3 backtest.
+  diagnostics for a reviewed v3/v4 backtest.
+- `scripts/evaluate_return_attribution.py`, `evaluation/attribution.py`:
+  read-only security, industry and execution-cost attribution from a reviewed
+  v3/v4 backtest, reconciled to each day's NAV change.
+- `scripts/publish_nav_attribution.py`, `evaluation/attribution_store.py`, and
+  `backtest_nav_attribution.v1.json`: immutable content-addressed diagnostic
+  report of the same accounting attribution; reads re-evaluate the reviewed
+  source result and reject any changed or unreconcilable input.
 - `scripts/screen_factors.py`, `evaluation/factor_screening.py`, and
   `factor_screen_report.v1.json`: read-only per-factor daily IC/RankIC stability,
   daily cross-sectional Spearman collinearity, and top-N membership turnover
@@ -68,6 +88,16 @@ order gate. This is additional evidence, not a production approval.
   `tushare_factor_candidate.v1.json`: immutable diagnostic candidates derived
   from exact-date `daily_basic` and `moneyflow` snapshots, with canonical
   calendar and raw snapshot lineage.
+- `scripts/build_tushare_financial_candidates.py`,
+  `models/tushare_financial_candidates.py`, and
+  `tushare_financial_factor_candidate.v1.json`: immutable diagnostic profit
+  cash conversion, same-quarter revenue growth and debt/assets candidates
+  from per-security income, cashflow and balancesheet snapshots.
+- `scripts/screen_tushare_financial_candidates.py`,
+  `evaluation/tushare_financial_screening.py`, and
+  `tushare_financial_candidate_screen_report.v1.json`: bind one verified
+  candidate generation to published labels and compute IC, RankIC, HAC,
+  collinearity and turnover diagnostics.
 - `scripts/screen_tushare_factor_candidates.py` and
   `evaluation/tushare_factor_screening.py`: recompute the existing IC/RankIC,
   HAC, collinearity and turnover diagnostics over one candidate bundle and a
@@ -133,6 +163,12 @@ governed sessions, then run:
 The report is a version 2 read-only diagnostic. The historical v1 baseline
 evidence remains unchanged; this strengthened auditor does not retroactively
 certify its old window.
+
+For canonical-v2 inputs, the audit uses `read_canonical_partition` to verify each
+bound quality report. It reads every raw session in the window, then recalculates
+price legs only for instruments in the published label set. A missing factor on
+an unselected security cannot invalidate the selected label set; a missing or
+changed source partition still refuses the audit.
 
 ## Experiment Archive
 
@@ -227,9 +263,10 @@ requires the benchmark constituents to fit the same configured universe, applies
 the same period-wide corporate-action exclusions for v3; v4 applies the reviewed
 dividend event ledger and excludes only rights-issue instruments. It executes
 through `BacktestEngine` before publishing a reviewed result of the matching
-version. For a continuous
-walk-forward result, `--walk-forward-root` verifies the matching receipt and
-replays its terminal-liquidation attempt under the same engine guard.
+version. For a continuous walk-forward result, `--walk-forward-root` verifies
+the matching receipt and replays its terminal-liquidation attempt under the same
+engine guard. The benchmark's v4 completion flag also requires zero terminal
+cash and stock receivables; a v4 retry compares the corporate-action ledger.
 
 Example for an already published strategy result and reviewed execution inputs:
 
@@ -310,7 +347,7 @@ statistic; publication is not proof of a passing trading experiment.
 
 ## Actual portfolio exposures
 
-`evaluate_portfolio_exposures.py` reads a reviewed v3 backtest/config and its
+`evaluate_portfolio_exposures.py` reads a reviewed v3/v4 backtest/config and its
 checksum-verified fills/equity, raw `bars_daily/v2` partition set and bound
 pre-open execution facts. It reconstructs shares from actual fills, carries the
 last close over a missing suspended bar, and requires daily marked positions to
@@ -337,8 +374,53 @@ the reviewed fill table, while still checking full session coverage.
 
 ```sh
 .venv/bin/python scripts/evaluate_portfolio_exposures.py \
-  --backtest-root <reviewed-v3-store> --backtest-generation <result-id>
+  --backtest-root <reviewed-v3-or-v4-store> --backtest-generation <result-id>
 ```
+
+## NAV attribution
+
+`evaluate_return_attribution.py` reads the reviewed v3/v4 result and config,
+checksum-verified raw prices, and bound execution facts through their owning
+stores. It reconstructs actual end-of-day shares and v4 cash/stock receivables
+from the reviewed fills and company-action ledger. Every session checks the
+cash movement, the sum of security contributions against the NAV change, the
+gross price and entitlement PnL plus execution/fee drag against that change,
+the industry split, and the published daily return. The published result's
+commission, stamp-duty, slippage and impact totals are checked as well. Cash
+payment transfers value from a receivable to available cash; stock listing
+transfers value from a claim to shares, without creating a second profit.
+
+The report gives per-session and whole-window security PnL, industry PnL,
+unclassified industry PnL, cash settlement and ending claim values, and a cost
+breakdown. Industry uses each session's source-declared execution-fact category;
+it has not been verified against a historical PIT industry source. This is
+accounting attribution, not a causal factor model: there is no governed
+historical market-cap/style attribution yet. The existing evaluation CLI is
+read-only. The separate publisher writes a versioned, content-addressed
+diagnostic manifest under `backtest_nav_attributions/generation=<id>` after
+recomputing the reviewed input. It binds the backtest, config, raw prices,
+execution facts, v4 action panel if applicable, code fingerprint and lockfile.
+Publication checks the staged manifest before atomic rename; the CLI does not
+re-run the full source calculation immediately afterward. A repeated
+publication with the same identity returns the existing manifest. The reader
+checks the manifest identity, exact session window and every recomputed daily
+and summary field against the owning source readers. The report has no quality
+authorization, and its industry and market-cap/style status remains unverified.
+Missing, tampered or unreconcilable inputs are rejected with exit status 2.
+
+```sh
+.venv/bin/python scripts/evaluate_return_attribution.py \
+  --backtest-root <reviewed-v3-or-v4-store> --backtest-generation <result-id>
+
+.venv/bin/python scripts/publish_nav_attribution.py \
+  --backtest-root <reviewed-v3-or-v4-store> --backtest-generation <result-id> \
+  --report-root <diagnostic-report-store> --project-root <repository-root>
+```
+
+`tests/test_nav_attribution_store.py` uses actual published v3/v4 stores to
+verify idempotent publication, CLI publication, source recomputation, changed
+report content, corrupted source bytes and governed symlink handling. It does
+not certify historical PIT industry, a full-year run or a live paper account.
 
 ## Paper/backtest fill reconciliation
 
@@ -388,6 +470,37 @@ Example:
 
 Window example: replace `--paper-generation <paper-result-id>` with
 `--paper-generations-json <paper-result-ids.json>`.
+
+For a v4 backtest and continuous v2 paper chain, use
+`--paper-pairs-json` with one `{ "execution_result_generation_id": "...",
+"paper_portfolio_state_generation_id": "..." }` object per decision date,
+plus `--paper-action-root`, `--paper-market-root` and
+`--account-budget-json`. The last file must declare nonnegative maxima for
+`maximum_cash_gap`, `maximum_cash_receivable_cny_gap`,
+`maximum_stock_receivable_value_cny_gap`, `maximum_holdings_value_cny_gap`
+and `maximum_portfolio_value_cny_gap`. The existing `--budget-json` still
+governs aggregate fill differences. The comparator reads the signed v4
+backtest and each v2 result/state ancestor through their owning stores,
+requires every backtest target decision exactly once, checks the next
+execution session, an unbroken paper state chain, target-weight identity,
+common empty opening account,
+company-action model, and relevant dividend/rights/special/same-day-resolution
+review rows, including the special source-document SHA-256 and, for a v4 event
+panel, the resolution-review document digest. It reports each
+execution day's fills and the five account balances, plus maximum account
+gaps. A numeric budget pass is only a deterministic simulation diagnostic;
+the comparator does not yet establish that raw market bars, execution facts,
+fee models or historical PIT quality are identical. Those inputs must be
+checked separately before treating the comparison as strategy evidence.
+
+```sh
+.venv/bin/python scripts/reconcile_paper_backtest.py \
+  --backtest-root <v4-backtest-store> --backtest-generation <v4-result-id> \
+  --paper-root <v2-paper-store> --paper-pairs-json <result-state-pairs.json> \
+  --paper-action-root <action-store> --paper-market-root <market-store> \
+  --target-root <target-store> --budget-json <fill-budget.json> \
+  --account-budget-json <account-budget.json>
+```
 
 ## Comparable Backtest Inputs
 
@@ -499,7 +612,7 @@ replace point-in-time data and out-of-sample testing.
 
 ### Tushare Candidate Factors and Validation Shortlist
 
-`build_tushare_factor_candidates.py` consumes only immutable exact-date
+`build_tushare_factor_candidates.py` consumes immutable exact-date
 `daily_basic` and `moneyflow` responses plus the canonical `bars_daily/v2`
 session partitions. For decision session T, it uses the previous governed
 session's provider rows and records availability at T's 15:00 Shanghai close.
@@ -510,6 +623,21 @@ sales yield, TTM dividend yield, free-float turnover, volume ratio, net money
 flow/market-cap, and large-order net flow/market-cap. The companion exposure
 panel carries prior-session total market value and free-float turnover rate.
 Provider units and each formula are included in the manifest.
+With `--include-top-list`, candidate contract v2 also requires a whole-market,
+exact-day `top_list(trade_date=...)` snapshot for every prior session. It adds
+`dragon_tiger_listed`: one if the security appears at least once on the previous
+session's Dragon Tiger list, zero otherwise. Multiple listing reasons for the
+same security count once. A filtered query, missing day, off-day response or
+blank listing reason or an empty response refuses construction. An empty provider
+response cannot establish that no securities appeared on the list that day.
+The v2 publisher and reader retain v1 bundle readability, verify all three raw
+source generations and use the same diagnostic-only screening route. Tushare
+documents `top_list` as a per-trading-day response with up to 10,000 rows;
+the raw store refuses a response at that cap. See the
+[Dragon Tiger endpoint](https://tushare.pro/document/2?doc_id=106).
+Calendar discovery refuses symbolic links in the canonical partition root,
+date directories, manifests and Parquet files. A matching `date=*` entry that
+is not a directory is rejected rather than silently skipped.
 
 These bundles always declare `strict_pit_eligible=false` and
 `historical_vintage_verified=false`. The local historical snapshots were fetched
@@ -549,10 +677,97 @@ not replace the held-out OOS comparison with existing factors.
 
 `tests/test_tushare_factor_candidates.py` covers field/unit formulas, strict
 previous-session joins, exposure availability normalization, missing-source
-refusal, raw/calendar lineage re-verification, staged readback, candidate screen
-bindings, direction-adjusted selection, collinearity de-duplication and
+refusal, raw/calendar lineage re-verification, linked-calendar refusal,
+staged readback, v1/v2 screen bindings, prior-day Dragon Tiger listing
+deduplication, empty-response and filtered/off-day refusals, direction-adjusted selection, collinearity de-duplication and
 insufficient correlation-history refusal. These test fixtures verify the
 mechanisms, not provider historical vintages or strategy value.
+
+On the 2026-11-21 uncommitted worktree based on HEAD
+`9f6397a74005965726b7d9b88d085f1efaeae21f`, the v2 builder published
+and the owning reader re-verified a local diagnostic bundle covering 264
+previous-session joins, 1,444,793 factor rows and 792 raw snapshot bindings.
+The Dragon Tiger marker is one on 18,579 rows. Its generation is
+`6193d023d3f8afa9664e7b6d67907350962a69f5d6c8014d81eaf09d290d1ca0`;
+the generated Parquet remains under gitignored local data. This window was
+already used for model comparison, and the raw snapshots lack historical
+provider vintages, so this result does not establish independent validation or
+strict PIT eligibility.
+The same bundle was screened against the previously published five-session
+labels: the diagnostic report `743db89ed1ab994d454ea773dad27fdf71a3467db3d65127f124b17195de1817`
+contains 2,376 daily rows and 36 pairwise comparisons. The Dragon Tiger
+marker had mean RankIC about -0.0296 on this already-observed window; no
+reviewed turnover-cost config was bound, so no cost-qualified shortlist or
+promotion follows. The first full-size screen was interrupted after its
+repeated full-panel date masks were sampled in pandas scalar comparison;
+`screen_factor_panel` now partitions the factor frame by date once for
+turnover and pairwise correlation. A pre-change synthetic report and the new
+result have identical content hash, and the shared screener tests pass.
+
+### Financial statement candidates
+
+`build_tushare_financial_candidates.py` takes explicit per-security raw
+`income`, `cashflow` and `balancesheet` generations and a governed canonical
+calendar window. The builder reads every response through
+`TushareDependencyStore`, requires each row to match its `ts_code` query, and
+uses only consolidated cumulative statements for ordinary industrial companies
+(`report_type=1`, `comp_type=1`). A decision session may use a statement only
+when both its announced date and actual announced date, if present, are strictly
+before that session. For each security it selects the latest report period
+common to all three visible statements, then the latest visible revision of
+each. Same-day conflicting revisions are rejected. Financial firms produce
+null features with `unsupported_company_type` rather than being silently
+calculated using the industrial formula.
+
+The formulas are operating cash flow divided by positive attributable profit,
+same-quarter cumulative revenue divided by the visible prior-year quarter's
+revenue minus one, and liabilities divided by positive assets. Missing or
+invalid denominators produce nulls; malformed nonnumeric values or conflicting
+rows are rejected. Each row records its report period, latest source announcement
+day and source status. A stable digest of all panel rows binds those values to
+the manifest alongside the Parquet checksum. The manifest pins all raw snapshot
+generations, checksums, fetch times, calendar partitions, formulas, code and
+lockfile; its single Parquet
+panel is read back before immutable publication and checked again on read.
+
+```sh
+.venv/bin/python scripts/build_tushare_financial_candidates.py \
+  --source-root <raw-source-root> --bars-root <canonical-bars-root> \
+  --candidate-root <diagnostic-store> \
+  --snapshot-generations-json <income-cashflow-balancesheet-id-map.json> \
+  --start-date <YYYY-MM-DD> --end-date <YYYY-MM-DD>
+```
+
+The ID map has `income`, `cashflow` and `balancesheet` keys, each containing a
+nonempty list of raw generation IDs. Tushare's 2000-point statement APIs are
+queried by security; [income](https://tushare.pro/document/2?doc_id=33),
+[cashflow](https://tushare.pro/document/2?doc_id=44) and
+[balancesheet](https://tushare.pro/document/2?doc_id=36) document the fields
+and report/company types. Historical backfills cannot establish provider
+transaction-time vintages or complete endpoint coverage. The manifest fixes
+`strict_pit_eligible`, `historical_vintage_verified` and
+`source_coverage_verified` to false. The financial screening CLI reads that
+generation with raw and calendar lineage, reads labels through `LabelStore`,
+and optionally binds a reviewed v3 config for the bounded turnover cost proxy.
+It rechecks the panel digest and announcement timing, then writes a diagnostic
+report exclusively. The report includes per-factor IC/RankIC and HAC summaries,
+daily coverage, pairwise collinearity and top-N turnover. The three eligibility
+and coverage flags remain false; unavailable factor values remain null.
+
+```sh
+.venv/bin/python scripts/screen_tushare_financial_candidates.py \
+  --candidate-root <diagnostic-store> --candidate-generation <generation-id> \
+  --source-root <raw-source-root> --bars-root <canonical-bars-root> \
+  --label-root <label-store> --label-generation <label-generation-id> \
+  --out <new-report.json>
+```
+
+`tests/test_tushare_financial_screening.py` covers report schema and lineage
+bindings, unavailable values, changed factor rows, invalid announcement dates,
+calendar drift, missing cost binding and CLI refusal to overwrite a report.
+These are synthetic checks. No real financial candidate generation has been
+screened against historical labels, accepted into a factor set or used in a
+trading comparison.
 
 `tests/test_factor_screening.py` covers direct/inverse IC, collinearity,
 membership turnover, reviewed-config cost calculation, missing-calendar
@@ -590,10 +805,25 @@ and the benchmark-stage full suites passed with `.venv/bin/python -m pytest`
 (`1573 passed, 1 skipped`) at HEAD `cd1befb4b5fcbe954e16aea148cc2332dbc1dc21`. Following
 trust-anchor activation and review fixes, final sequential suites on the same HEAD
 passed with `1563 passed, 33 skipped` and `1595 passed, 1 skipped`, respectively.
-The current reviewed worktree based on HEAD `22d2121c2eeab5c6b4b792dcfce7dc388b50b56b`
+An earlier reviewed worktree based on HEAD `22d2121c2eeab5c6b4b792dcfce7dc388b50b56b`
 passes `.venv/bin/python -m pytest` (`1651 passed, 34 skipped`) and
 `.venv-qlib/bin/python -m pytest` (`1684 passed, 1 skipped`). These are local
 full-suite results, not release-matrix certification.
+The 2026-11-07 uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`
+ran the continuous/benchmark targeted suites with `39 passed` and
+`.venv/bin/python -m pytest` with `1703 passed, 38 skipped`. The v4 receipt,
+cross-fold receivables, pending terminal claims, source-version binding,
+schedule readback and benchmark ledger retry use synthetic reviewed inputs;
+no real annual v4 replay or Qlib full suite was run in this change.
+
+The 2026-11-11 multi-fold change on the uncommitted worktree based on HEAD
+`9f6397a74005965726b7d9b88d085f1efaeae21f` published and read back a
+local two-fold diagnostic from the already passed linear/LightGBM attempts and
+two immutable per-fold reports. Its generation is
+`c8634968444759190e26ac5f79f8a6ad9153278941529ec78b02883db7f70d16`;
+the 264-session reset/reinvestment calculation is -13.1926% versus -19.7104%.
+The input remains test-key, historically PIT-unverified evidence. This run
+did not execute a continuous account or obtain independent quality approval.
 
 The benchmark path now has immutable panel publication and a reviewed same-config
 v3/v4 backtest CLI. Synthetic tests verify the panel and runner handoff; no real
@@ -657,12 +887,20 @@ exact split/window, fixed model/portfolio/missing-data/environment settings,
 actual source/lock bindings, label horizon/digest, reviewed backtest config,
 per-fold calendar and shared cost/execution/capital settings. Reviewer-document
 shape and required paired roots/paper-risk document structure are checked too.
+For v9/v10 the batch also resolves every fold's paper market, action, calendar and
+execution-facts inputs before the first fold publishes, and requires its full
+paper session sequence to equal the protocol test dates followed by exactly
+one execution session. V10 additionally checks each fold's signed LightGBM
+selection credential and its split/model template before the first fold. A missing later-fold input or intermediate test date
+therefore fails the preflight before any immutable fold result is written.
 Full factor/preprocessing resolution remains with each owning research run.
 `ResearchFoldExecutor` invokes the accepted `_execute` entry without external
 scores, so inference comes from that fold's trained artifact.
-For v3 configs the preflight also reads every bound raw canonical partition and
-the execution-facts table and checks their complete fold calendar before any
-fitting starts. Risk constraints must remain fixed across folds.
+For v3/v4 configs the preflight also reads every bound raw canonical partition
+and the execution-facts table and checks their complete fold calendar before
+any fitting starts. V4 additionally reads and normalizes the reviewed
+corporate-action panel against that calendar, including its complete rights
+and dividend coverage attestations. Risk constraints must remain fixed across folds.
 The shared request-plan check is a static validator, so batch preflight does
 not initialize or exercise the rest of the single-runner object.
 The current adapter calls the runner's static `_validate_plan` with a
@@ -681,25 +919,44 @@ and records the verified prefix plus failing fold/request/run/data-root context.
 
 Each fold retains independent initial capital and its existing backtest result.
 After all folds pass, `run_walk_forward_continuous_backtest.py` can re-read their
-research results, reviewed backtests and target-weight partitions, then send
-the ordered OOS targets through one `BacktestEngine` v3 run. Cash and holdings
+research results, reviewed v3/v4 backtests and target-weight partitions, then send
+the ordered OOS targets through one `BacktestEngine` v3/v4 run. Cash and holdings
 carry across fold boundaries; independent fold PnL is not concatenated.
 
-Continuous replay requires a separately published and reviewed v3 config in
+Continuous replay requires a separately published and reviewed v3/v4 config in
 the backtest root. Its calendar, raw prices, execution facts, suspension data
 and corporate-action data must cover the contiguous OOS decision sessions plus
 two following sessions: the first executes the last OOS target, and the second
 is the terminal liquidation attempt. Cost, execution, initial-capital and risk
-settings must match every fold config. The replay result gets its own
+settings must match every fold config; v4 accepts v3 or v4 fold sources when
+their shared economics agree, and checks the dividend accounting policy of v4
+folds. The replay result gets its own
 external quality decision; the orchestration layer never creates one. The
 immutable receipt binds the plan, passed attempt, result, composite target
 sequence and each source target-weight store. Receipt reads re-verify fold
-research/backtest lineage and target sources through their owning stores.
+research/backtest lineage and target sources through their owning stores. For
+rebalance intervals above one session, the sequence identity includes the
+decision dates scheduled from each fold's own first OOS target. Receipt reads
+recompute those dates using the verified replay config and fold targets before
+accepting the sequence identity; an identical retry can then reuse the result.
+
+V4 replay reads its reviewed `corporate_action_events` panel for the complete
+window and lets the engine carry dividend cash and stock receivables across fold
+boundaries. It uses receipt version 3, whose sequence identity binds the v4
+event panel, accounting model and source fold versions. The receipt rechecks
+the actual daily execution schedule against each fold's rebalance phase, plus
+terminal holdings, cash receivable and stock receivable values against the v4
+result; `terminal_liquidation` is true only when all three are zero. The CLI
+returns the two outstanding claim values on publication and reuse. V3 receipt
+version 2 and legacy version 1 keep their original semantics. V4 requires a
+complete reviewed dividend and rights-exclusion panel; the latter's whole-window
+exclusion may have a PIT limitation. Synthetic tests cover the accounting path;
+no real annual continuous replay has been claimed.
 
 The final session forces a zero target at its open while retaining T+1
 sellability, price-band, suspension, participation, risk and cost guards. The
 receipt records the attempt, terminal holdings value and any unfilled statuses;
-`terminal_liquidation` is true only when close-marked holdings reach zero.
+for v3, `terminal_liquidation` is true only when close-marked holdings reach zero.
 Incomplete liquidation is reported as such, and trading acceptance remains
 uncertified. This path does not prove one-year data completeness, coverage of
 three market states, PIT universe completeness, calibrated costs or strategy
@@ -708,7 +965,7 @@ profitability.
 ```sh
 .venv/bin/python scripts/run_walk_forward_continuous_backtest.py \
   --walk-forward-root <evidence-store> --attempt-json <passed-attempt.json> \
-  --backtest-root <v3-market-store> --backtest-config-generation <reviewed-config-id> \
+  --backtest-root <v3-or-v4-market-store> --backtest-config-generation <reviewed-config-id> \
   --quality-decision-json <external-result-review.json>
 ```
 
@@ -761,10 +1018,9 @@ guards make their respective regression tests fail.
   by `test_legacy_v1_cash_only_fold_exposes_undefined_sharpe_contract_gap`.
   New v3 results accept undefined Sharpe as null; original v1/v2 folds retain
   their published schemas and still fail closed in that case.
-- The label-leg audit checks endpoint partitions and records the raw partition
-  count/set, but does not compare partition dates with a separately governed
-  calendar. A missing middle raw partition can therefore stretch the observed
-  session horizon while publisher and audit agree.
+- The label-leg audit compares every requested raw partition date with the
+  separately governed calendar and refuses a missing middle session. It does
+  not certify the historical PIT completeness of the delisting source.
 
 ## Cost and Capital Stress
 

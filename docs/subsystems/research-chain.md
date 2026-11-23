@@ -1,12 +1,12 @@
 # Research Chain Orchestrator
 
-> Current behavior reference. Last checked: `2026-11-05` against the uncommitted worktree based on HEAD `334a12c84bc22698d065e215f846365a1f93c5b4`. Based on source code, configuration, tests, and release evidence; unverified items are marked `UNKNOWN`.
+> Current behavior reference. Last checked: `2026-11-20` against the uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`. Based on source code, configuration, tests, and release evidence; unverified items are marked `UNKNOWN`.
 
 ## Responsibilities and Boundaries
 
 The Research Chain is the top-level governed orchestrator: it validates a reviewed request, resolves every declared input through the owning layer's store, runs the stages in the reviewed order, and reconciles the result. It is **not** a computation engine — it invokes `FactorStore`, dataset writers, the Qlib exporter, the trainers, the portfolio builder, the backtest engine and the paper execution stage through their own APIs, and it never bypasses a manifest, a quality decision, or an accepted reader.
 
-It does **not** own any of those layers, does not create or sign quality decisions (it only looks up and verifies reviewed decisions), and does not generate prediction scores (they are supplied externally).
+It does **not** own any of those layers and does not create or sign quality decisions (it only looks up and verifies reviewed decisions). Prediction scores can be supplied externally or inferred from the model artifact trained by the run.
 
 ## Authoritative Sources
 
@@ -23,7 +23,7 @@ It does **not** own any of those layers, does not create or sign quality decisio
 | Stage-plan trust anchors | `config/research-stage-plan-review-anchor.v1.json`, `config/research-stage-plan-review-anchor.v3.json`, `config/research-stage-plan-review-anchor.v4.json`, `config/research-stage-plan-review-anchor.v5.json`, `config/research-stage-plan-review-anchor.v6.json` |
 | Signed stage-plan builder for reviews | `scripts/sign_stage_plan_review.py` |
 
-Stage order for v1/v2 is `resolve_request → factor_computation → dataset_preparation → qlib_export → model_training → prediction_publication → portfolio_construction → backtest_execution → result_reconciliation`. v3–v8 insert `paper_execution` before `result_reconciliation`; v3/v4 are refused at runtime while v5–v8 are executable. v6 adds `sample_construction_binding` without changing the stage order. v7 keeps the reviewed v6 stage plan because the stage sequence is unchanged, and requires `model_definition_template.v2` with `algorithm=qlib_lightgbm`, `serializer_version=joblib-v1` plus `portfolio_definition_template.v2`, which permits equal or score-weighted allocations. v8 retains the v7 model template and stage plan, and routes portfolio template v3, including optional bound risk-return and point-in-time industry facts for top-N risk parity, industry-balanced weights, and industry caps. The existing `feature_preprocessing_binding` may point to `feature_preprocessing.v2`; the manifest then binds an independently reviewed PIT exposure panel and the dataset stage replays its OLS transform. This does not add a Research Chain stage or change request schema identity. The v2/exposure quality families are not admitted by the active anchored quality-review registry yet.
+Stage order for v1/v2 is `resolve_request → factor_computation → dataset_preparation → qlib_export → model_training → prediction_publication → portfolio_construction → backtest_execution → result_reconciliation`. v3–v10 insert `paper_execution` before `result_reconciliation`; v3/v4 are refused at runtime while v5–v10 are executable. v6 adds `sample_construction_binding` without changing the stage order. v7 keeps the reviewed v6 stage plan because the stage sequence is unchanged, and requires `model_definition_template.v2` with `algorithm=qlib_lightgbm`, `serializer_version=joblib-v1` plus `portfolio_definition_template.v2`, which permits equal or score-weighted allocations. v8 retains the v7 model template and stage plan, and routes portfolio template v3, including optional bound risk-return and point-in-time industry facts for top-N risk parity, industry-balanced weights, and industry caps. v9 retains those model, portfolio and stage-plan contracts but selects `paper_execution_template_v3` and the continuous v2 paper stores. v10 adds a required signed `selection_credential_binding` to the request; it reuses the v9 stage order and paper route. The existing `feature_preprocessing_binding` may point to `feature_preprocessing.v2`; the manifest then binds an independently reviewed PIT exposure panel and the dataset stage replays its OLS transform. This does not add a Research Chain stage.
 
 ## Primary Runtime Paths
 
@@ -31,13 +31,13 @@ Entry point is the console script `uq-research-run` (`uq.research_chain.cli:uq_r
 
 **dry-run** validates the request against its schema, verifies the signed stage-plan review, matches `stage_plan_sha256` to the contract version's expected digest, recomputes the request identity, and publishes a request manifest plus a `stage=00` state manifest. It does **not** read any bound store, so a green dry-run is not evidence that execute can run.
 
-**execute** requires `--quality-decisions-json`; `--scores-json` is optional and, when omitted, scores come from the model artifact this run trained. v5–v8 additionally require `--membership-root` and `--market-dataset-root` together, plus `--paper-risk-documents-json` (missing inputs are refused before any walk-forward fold executes). Without external scores, the default decision dates are every session in the dataset's governed **test split** that the export calendar contains; training and validation dates are not backtested. The runner then:
+**execute** requires one quality-review source: `--quality-decisions-json` or `--decision-provider-json`. An external provider does not require an empty static-decision file. `--scores-json` is optional and, when omitted, scores come from the model artifact this run trained. v5–v10 additionally require `--membership-root` and `--market-dataset-root` together, plus `--paper-risk-documents-json` (missing inputs are refused before any walk-forward fold executes). v10 also requires `--selection-store`, containing the independently signed selection result for the exact request dataset generation. v9/v10 require an ordered, nonoverlapping train/validation/test split. Their paper window begins at the test split and ends at the next governed execution session; every earlier session in that window is a decision date. An external scores document must cover exactly those dates. Other versions default to the dataset's governed test-split sessions; training and validation dates are not backtested. The runner then:
 
-1. validates the plan (`_validate_plan`), refusing contract versions 3/4 and verifying the stage-plan review for v2–v8;
+1. validates the plan (`_validate_plan`), refusing contract versions 3/4 and verifying the stage-plan review for v2–v10; v10 reads the signed selection credential before publishing any stage and checks the owning dataset plus actual model definition before fitting;
 2. publishes the request and resolution state;
 3. **resumes** from stages already recorded `passed` (`src/uq/research_chain/runner.py:992` `_resume_from_passed_stages`), folding each stage's output bindings into the plan so a failure anywhere is retryable without hand-moving directories;
 4. passes the verified export-stage manifest and snapshot directly to model training on a fresh run, avoiding repeated exporter scans; after a resume it checks the export manifest, signed report, inventory and sizes. `ModelStageAdapter` reuses the owner-verified frame from `DatasetWriter.read`; the trainer hashes every export file, then uses Qlib `StaticDataLoader` on that frame. Fresh-run prediction uses the same verified frame for requested dates and reuses the trainer's completed export-content check, avoiding a redundant second hash pass; resumed and standalone inference retain strict export hashing and the `.bin` `QlibDataLoader` fallback when no verified frame is supplied. Final result reconciliation still performs a strict content read. The model-stage hand-off (`model_training` → `model_run`/`model_artifact`) is re-hydrated from published manifests on resume;
-5. runs the remaining stages through the owning adapters, then reconciles the result and publishes a result manifest.
+5. runs the remaining stages through the owning adapters, then reconciles the result and publishes a result manifest. For v10, reconciliation reads the signed credential, dataset, model run and artifact again, checking the run's dataset and definition generations against the selected parameters before result publication.
 
 For an already-published Qlib export the export adapter can recompute its exact
 identity from the current input without writing staging bins, then strictly
@@ -47,6 +47,27 @@ store builds a context-local generation-path index once, then rescans the
 inventory at the end; a changed inventory fails the reconciliation. Every
 individual manifest, quality report and payload is still read and verified.
 
+`PaperV4StageAdapter.run` publishes an ordered continuous v2 paper chain
+through the four reviewed v2 owning stores in direct synthetic tests. It
+requires every governed decision session before the final execution session,
+checks the window-level event, fact, bar, calendar and suspension bindings
+before the first publication, then restores the prior closed action book for
+each next session. Request v9 selects this adapter and resolves its complete
+paper-window market, event, calendar and execution-facts bindings before stage
+execution; v5–v8 continue to select the v1 adapter. v9 static review documents
+must name each paper decision by its exact `*_v2` binding type. Contract,
+dry-run, owning-input, CLI wiring and direct stage/read-back tests pass. A
+synthetic v9 runner execute traverses governed daily factors, PIT members,
+sample construction, actual Qlib LightGBM fitting and prediction, v4 backtest,
+v2 paper publication, and result reconciliation through the owning stores.
+The same synthetic chain also passes the `uq_research_run` execute entry with
+an external test-key decision-provider command, observed checkout fingerprints,
+the real resolver, and a reviewed risk policy (`tests/test_research_v9_full_execute.py`).
+Historical-input execution and independent production quality authorization
+remain unverified.
+`tests/test_paper_v4_stage_adapter.py`
+covers direct publication, cross-session settlement, immutable retry and early gap refusal.
+
 Cancellation/failure writes a failed state on the way out, which is what makes resume possible.
 
 ## Multiple Implementations / Entry Points
@@ -55,14 +76,18 @@ Cancellation/failure writes a failed state on the way out, which is what makes r
   from a governed calendar and executes a batch of already-reviewed requests
   through this same CLI implementation, with external scores disabled. The
   adapter checks exact fold splits and read-back lineage and reads completed
-  results before attempting a retry. It neither changes the single-request
+  results before attempting a retry. For v9/v10 it reads each fold's paper market,
+  action, calendar and execution facts before the first fold runs, and checks
+  that the complete paper session sequence equals that fold's test dates plus
+  its next execution date. V10 also verifies every fold's selection credential
+  before the first fold publishes. It neither changes the single-request
   contracts nor stitches independent backtest capital. See
   [training-evaluation.md](training-evaluation.md) for preflight, evidence and
   remaining continuous-portfolio limitations.
 
-- **Contract versions 1–8** select different schemas and governed inputs. `contract_version` 3 and 4 are intentionally not executable (`research request v3/v4 paper-execution runtime is not enabled`) — a fail-closed behaviour lock registered by a test, not an unfinished wire-up. v5–v8 are executable; v6 adds sample construction, v7 selects the Qlib LightGBM model-definition template, and v8 adds portfolio-definition template v3 with risk-parity, industry-neutral and cap routes. v7/v8 reuse the v6 stage-plan digest and signed activation because no stage was added or reordered. Risk-parity requests resolve the immutable return generation, recheck its calendar and identity, and require sufficient pre-window history. Industry-aware requests resolve the execution-facts generation through the reviewed backtest config and enforce session-open visibility. A v2 preprocessing manifest is resolved through `FactorExposureStore` before stage execution, then re-read and transformed again during dataset preparation. It requires visible-by-close controls; publication is currently blocked until the two new review families are approved in the trust-anchor-pinned registry.
+- **Contract versions 1–10** select different schemas and governed inputs. `contract_version` 3 and 4 are intentionally not executable (`research request v3/v4 paper-execution runtime is not enabled`). v5–v8 retain the v1 paper route; v9/v10 bind a separate paper OOS window and route v2 paper contracts/stores. v6 adds sample construction, v7 selects the Qlib LightGBM model-definition template, v8 adds portfolio-definition template v3 with risk-parity, industry-neutral and cap routes, and v10 requires the signed selection credential. v7–v10 reuse the v6 stage-plan digest and signed activation because no stage was added or reordered. Risk-parity requests resolve the immutable return generation, recheck its calendar and identity, and require sufficient pre-window history. Industry-aware requests resolve the execution-facts generation through the reviewed backtest config and enforce session-open visibility. A v2 preprocessing manifest is resolved through `FactorExposureStore` before stage execution, then re-read and transformed again during dataset preparation.
 - **Decision providers.** The runner resolves quality decisions through a pluggable `QualityDecisionProvider` (`src/uq/research_chain/cli.py` mapping or command provider, or a JSON document). The mapping provider uses the resolver's exact `binding_type` when one is supplied; output-family fallback is allowed only for that family's default binding. Thus a `feature_preprocessing.v2` decision must be keyed as `feature_preprocessing_v2`, and cannot accidentally fall back to a v1 decision. Implementations never sign; they return an immutable owning-layer decision for verification.
-- **Membership filtering.** v5–v8 dataset preparation filters factors by *that day's* visible index members; a missing membership store is a hard error rather than a silent fall back to the unfiltered partition (`src/uq/research_chain/membership_input.py`).
+- **Membership filtering.** v5–v10 dataset preparation filters factors by *that day's* visible index members; a missing membership store is a hard error rather than a silent fall back to the unfiltered partition (`src/uq/research_chain/membership_input.py`).
 - **Window-level universe anchor.** A v6 request binds one `universe_snapshot`, while PIT membership is published in monthly tiles. For a window spanning several tiles, `scripts/publish_universe_union.py` publishes the union of every visible snapshot and declares `semantics=window_level_union_not_daily_pit`. In v6 the snapshot is an **identity anchor**; the authoritative per-day member rule remains `index_membership_binding`, applied by `filtered_factor_frame`.
 - **Paper market inputs.** `MarketDatasetPublisher` supplies the governed trading calendar for the research window; a window not covered by a calendar snapshot fails closed rather than being widened.
 
@@ -175,13 +200,15 @@ frame-local. `drop_unlabelled_factor_rows` now compares key sets with `pandas`
 - `.venv/bin/python -m pytest` → `1265 passed, 28 skipped`; `.venv-qlib/bin/python -m pytest` → `1293 passed, 0 skipped` (the 28 `.venv` skips are Qlib-gated tests). Counts updated by the v6 sample-construction change.
 - Current reviewed worktree based on HEAD `22d2121c2eeab5c6b4b792dcfce7dc388b50b56b`: `.venv/bin/python -m pytest` → `1651 passed, 34 skipped`; `.venv-qlib/bin/python -m pytest` → `1684 passed, 1 skipped`. These are local full-suite results, not release-matrix certification.
 - Research-chain suites: `tests/test_research_chain_phase0.py`–`phase5.py`, `tests/test_research_chain_release_evidence.py`, `tests/test_research_v4_contract.py`, `tests/test_research_membership_input.py`.
+- 2026-11-13 uncommitted v10 binding based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`: `.venv/bin/python -m pytest` → 1,815 passed, 42 skipped; `.venv-qlib/bin/python -m pytest` → 1,856 passed, 1 skipped. These runs preceded the final documentation-only source re-pin. The release gate and real historical v10 run were not executed.
 - Paper-stage integration: `tests/test_paper_execution_research_stage_runner.py` and `tests/test_paper_execution_research_integration_phase*.py`.
 - CLI dry-run smoke with the shipped fixture: `evidence/research-chain/phase-0/fixtures/research_run_request-valid.json` (documented in `docs/user-guide.md` §6).
 - Release record: `evidence/research-chain/release/release-record.json` (v0.8, `release_head` `9f208267e585b0f95a219af2dd3f9367a5fb4d3e`, CI run `34004669663`, 10 covered cells) is verified mechanically by `tests/test_research_chain_release_evidence.py` and `scripts/verify_research_evidence.py`.
 
 ## Unknowns and Pending Confirmation
 
-- `UNKNOWN`: a complete `execute` run from a clean data root in this worktree. Six upstream binding families must be published first; only four have production entry points (`docs/user-guide.md` §7). No `--data-root` was prepared or run during this bootstrap, and no credentials were used.
+- A complete v9 `execute` from an isolated, freshly populated synthetic data root has passed through the CLI with an external test-key review provider. It proves the code path and owning-store handoffs, not historical coverage, PIT quality, or production authorization. Upstream governed artifacts must still be prepared before execute; see `docs/user-guide.md` §7.
+- A synthetic v10 runner execute has read a previously published dataset, verified a test-key signed LightGBM selection credential, trained the selected model and reconciled its model-run/artifact lineage. Credential, parameter and split mismatches fail during request preflight. A later-fold credential failure stops batch preflight before the first fold publishes (`tests/test_research_v10_selection.py`, `tests/test_walk_forward_runner.py`). A full v10 CLI execute with real historical inputs has not been verified.
 - `UNKNOWN`: a full v7 execute on an owner-provided data root. The v7 schema, signed v6 stage-plan reuse, LightGBM model-definition routing and model-level Qlib training/inference are regression-tested; a full request with real published inputs and one-year OOS evidence is not available in this worktree.
 
 ## `adjusted_price_binding`: one partition per session, not a window artifact
@@ -240,8 +267,11 @@ belongs to its own round with a maintainer decision.
 The window-level publisher for the backtest families is
 `scripts/publish_backtest_market_data.py` (store: `BacktestMarketDatasetStore.publish`,
 contracts: `config/schemas/contracts/backtest_market_dataset.v1.json` for legacy reads and
-`backtest_market_dataset.v2.json` for current publications). v2 generations bind the
-dataset version, normalized nulls, column dtypes, window and identity profile; v1 remains
+`backtest_market_dataset.v2.json` for ordinary current publications, and
+`backtest_market_dataset.v3.json` for reviewed special-action event panels, and
+`backtest_market_dataset.v4.json` for reviewed same-day dividend resolutions).
+v2/v3/v4 generations bind the dataset version, normalized nulls, column dtypes,
+window and identity profile; v1 remains
 readable with its original identity. Its input sources
 are fixed by `specs/layers/paper-execution-research-integration-plan.md` phase 0.5, not
 chosen ad hoc:
@@ -258,6 +288,13 @@ chosen ad hoc:
   window. The announcement date is *not* the membership test: the disclosure store is
   announcement-anchored, so a partition dated before the window is ordinary, and an
   announcement inside the window whose ex-date lands later is not this window's event.
+- **corporate_action_events** — the v4 whole-window panel binds ordinary dividend
+  entitlements and reviewed exclusions. Its v3 dataset version adds special-action
+  coverage and source-document hashes; dataset v4 additionally binds the exact
+  review-v3 bytes and one approved settlement event for each resolved same-day
+  source group. `BacktestConfigStore` still binds the
+  immutable panel generation and checksum through its v4 schema. Strategy,
+  benchmark and paper adapters apply the same full-window exclusion union.
 
 A window with no suspensions or no implemented corporate action is a state, not a
 missing input, so the publisher emits an explicit negative row rather than an empty

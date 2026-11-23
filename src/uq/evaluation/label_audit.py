@@ -10,10 +10,10 @@ import numpy as np
 import pandas as pd
 
 from ..contracts.gate_contracts import sha256_json
+from ..contracts.canonical_v2 import read_canonical_partition
 from ..contracts.schema import load_schema
 from ..errors import ContractError
 from ..research_chain.owning_contracts import BacktestMarketDatasetStore, LabelStore
-from ..store.reader import ManifestFirstReader
 from .metrics import session_dates
 
 
@@ -96,9 +96,8 @@ def audit_label_legs(
 ) -> dict:
     """Recompute every non-null label from its raw bars, then measure entry gaps.
 
-    Uses the legacy manifest-first reader that the label publisher used. This
-    verifies schema, manifest anchor and bytes, but does not turn old canonical
-    v1 partitions into quality-signed v2 inputs. No source store is modified.
+    Dispatches each canonical read by manifest version, including the bound v2
+    quality report. Old v1 partitions remain v1 inputs. No source store is modified.
     """
     bars_root, label_root = Path(bars_root), Path(label_root)
     try:
@@ -132,17 +131,21 @@ def audit_label_legs(
     if len(window_dates) < 7:
         raise ContractError('label audit needs at least seven published sessions for both execution legs')
     schema = load_schema(Path(__file__).resolve().parents[3] / 'config/schemas/bars_daily.v2.yaml')
-    reader = ManifestFirstReader(bars_root)
     bars, members = [], []
     for path in paths:
         session = date.fromisoformat(path.parent.name.removeprefix('date='))
         manifest = json.loads(path.read_text(encoding='utf-8'))
-        frame = reader.read(schema, session)
+        frame = read_canonical_partition(bars_root, schema, session)
         bars.append(frame)
         members.append({'date': session.isoformat(), 'generation_id': manifest['generation_id'],
                         'data_checksum_sha256': manifest['data_checksum_sha256'],
                         'manifest_sha256': hashlib.sha256(path.read_bytes()).hexdigest()})
-    prices = pd.concat(bars, ignore_index=True).sort_values(['instrument', 'session_date']).reset_index(drop=True)
+    selected_instruments = set(labels['instrument'].astype(str))
+    prices = pd.concat(bars, ignore_index=True)
+    prices = prices[prices['instrument'].isin(selected_instruments)]
+    if prices.empty or selected_instruments - set(prices['instrument'].astype(str)):
+        raise ContractError('label audit has no raw bars for a published label instrument')
+    prices = prices.sort_values(['instrument', 'session_date']).reset_index(drop=True)
     if not (prices['adj_factor'].gt(0) & prices['open'].gt(0) & prices['close'].gt(0)).all():
         raise ContractError('label audit requires positive raw prices and adjustment factors')
     adjusted_close = prices['close'] * prices['adj_factor']
@@ -245,7 +248,7 @@ def audit_label_legs(
         'raw_manifest_versions': sorted({
             json.loads(path.read_text(encoding='utf-8'))['manifest_version'] for path in paths
         }),
-        'reader': 'ManifestFirstReader: manifest anchor, schema and byte checksum; old v1 quality report not reverified',
+        'reader': 'manifest-version dispatch: v1 manifest reader or v2 owning reader with bound quality report',
         'published_label_rows': len(labels), 'non_null_labels_reproduced': len(actual),
         'overlap_lags_sessions': [1, 2, 3, 4],
         'entry_gap': {'rows': len(entry), 'label_minus_open_entry_close_exit': _summary(entry['unexecutable_entry_leg']),

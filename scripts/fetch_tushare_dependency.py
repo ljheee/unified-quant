@@ -7,6 +7,9 @@ read from the process environment by ``Tushare2kAdapter``; this command never
 loads ``.env`` or prints credential values.
 
 Examples:
+    python scripts/fetch_tushare_dependency.py --endpoint daily \
+      --filter ts_code=920680.BJ --filter start_date=20240601 \
+      --filter end_date=20240705 --filter fields=ts_code,trade_date,close,pre_close
     python scripts/fetch_tushare_dependency.py --endpoint daily_basic \
       --filter trade_date=20261030
     python scripts/fetch_tushare_dependency.py --endpoint income \
@@ -14,6 +17,9 @@ Examples:
       --filter end_date=20261031
     python scripts/fetch_tushare_dependency.py --endpoint daily_basic \
       --range-start 2025-01-01 --range-end 2025-12-31 --max-requests 367
+    python scripts/fetch_tushare_dependency.py --endpoint namechange \
+      --announcement-start 1990-01-01 --announcement-end 2026-09-14 \
+      --max-requests 37
 """
 
 from __future__ import annotations
@@ -32,7 +38,13 @@ from uq.adapters.tushare_2k import Tushare2kAdapter
 from uq.contracts.tushare_dependency import TushareDependencyStore
 from uq.errors import ContractError
 
-_DATE_RANGE_ENDPOINTS = frozenset({"daily_basic", "moneyflow", "hk_hold", "top_list", "suspend_d"})
+_DATE_RANGE_ENDPOINTS = frozenset({"daily", "adj_factor", "daily_basic", "moneyflow", "hk_hold", "top_list", "suspend_d", "stk_limit"})
+_EXACT_SESSION_ENDPOINTS = frozenset({
+    "daily", "adj_factor", "daily_basic", "moneyflow", "top_list", "suspend_d", "stk_limit",
+})
+_NONEMPTY_SESSION_ENDPOINTS = frozenset({"daily", "adj_factor", "daily_basic", "moneyflow", "stk_limit"})
+_NAMECHANGE_FIELDS = "ts_code,name,start_date,end_date,ann_date,change_reason"
+_DAILY_FIELDS = "ts_code,trade_date,open,high,low,close,pre_close,vol,amount"
 DEFAULT_STORE_ROOT = Path("data/trading-grade-history/source")
 
 
@@ -66,6 +78,15 @@ def _write_summary(path: Path | None, report: dict[str, Any]) -> None:
     print(json.dumps({"summary": str(path), "status": report["status"]}, ensure_ascii=False))
 
 
+def _validate_session_response(endpoint: str, query: dict[str, Any], frame: Any) -> None:
+    if endpoint in _NONEMPTY_SESSION_ENDPOINTS and frame.empty:
+        raise ContractError(f"{endpoint} session response is empty")
+    if frame.empty:
+        return
+    if "trade_date" not in frame or set(frame["trade_date"].astype(str)) != {query["trade_date"]}:
+        raise ContractError(f"{endpoint} session response does not match its requested trade_date")
+
+
 def _one_query(
     adapter: Tushare2kAdapter,
     store: TushareDependencyStore,
@@ -77,6 +98,9 @@ def _one_query(
     if not refresh:
         existing = store.existing_generation_for_query(endpoint, query)
         if existing is not None:
+            if endpoint in _EXACT_SESSION_ENDPOINTS and "trade_date" in query:
+                _, existing_frame = store.read_frame(existing["generation_id"], dataset=endpoint)
+                _validate_session_response(endpoint, query, existing_frame)
             return {
                 "status": "already_present",
                 "query": query,
@@ -85,6 +109,8 @@ def _one_query(
                 "data_checksum_sha256": existing["data_artifact"]["checksum_sha256"],
             }
     frame = adapter.research_data(endpoint, **query)
+    if endpoint in _EXACT_SESSION_ENDPOINTS and "trade_date" in query:
+        _validate_session_response(endpoint, query, frame)
     fetched_at = dt.datetime.now(dt.timezone.utc)
     manifest = store.publish(
         endpoint,
@@ -109,6 +135,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="bounded Tushare query filter; repeat for multiple filters")
     parser.add_argument("--range-start", help="fetch each Tushare trading session in this date range")
     parser.add_argument("--range-end", help="fetch each Tushare trading session in this date range")
+    parser.add_argument("--announcement-start", help="start announcement date for annual namechange queries")
+    parser.add_argument("--announcement-end", help="end announcement date for annual namechange queries")
     parser.add_argument("--max-requests", type=int, default=0,
                         help="required request budget for a range fetch, including its calendar query")
     parser.add_argument("--session-interval-seconds", type=float, default=0.5)
@@ -127,6 +155,9 @@ def main(argv: list[str] | None = None) -> int:
     tokens = [value.strip() for value in os.environ.get("TUSHARE_2K_TOKEN", "").split(",") if value.strip()]
     try:
         range_requested = args.range_start is not None or args.range_end is not None
+        announcement_requested = args.announcement_start is not None or args.announcement_end is not None
+        if range_requested and announcement_requested:
+            raise ContractError("session and announcement ranges cannot be combined")
         if range_requested:
             if args.filter:
                 raise ContractError("--filter cannot be combined with --range-start/--range-end")
@@ -152,8 +183,12 @@ def main(argv: list[str] | None = None) -> int:
                 )
             for index, session in enumerate(sessions):
                 query = {"trade_date": session.strftime("%Y%m%d")}
+                if args.endpoint == "daily":
+                    query["fields"] = _DAILY_FIELDS
                 if args.endpoint == "suspend_d":
                     query["suspend_type"] = "S"
+                if args.endpoint == "stk_limit":
+                    query["fields"] = "ts_code,trade_date,pre_close,up_limit,down_limit"
                 result = _one_query(adapter, store, args.endpoint, query, refresh=args.refresh)
                 reports.append(result)
                 if len(reports) % 50 == 0:
@@ -163,6 +198,35 @@ def main(argv: list[str] | None = None) -> int:
                         flush=True,
                     )
                 if (result["status"] == "published" and index + 1 < len(sessions)
+                        and args.session_interval_seconds):
+                    time.sleep(args.session_interval_seconds)
+        elif announcement_requested:
+            if args.filter:
+                raise ContractError("--filter cannot be combined with an announcement range")
+            if args.endpoint != "namechange":
+                raise ContractError("announcement range is supported only for namechange")
+            if args.announcement_start is None or args.announcement_end is None:
+                raise ContractError("announcement range requires both endpoints")
+            start = dt.date.fromisoformat(args.announcement_start)
+            end = dt.date.fromisoformat(args.announcement_end)
+            if end < start:
+                raise ContractError("announcement end precedes start")
+            year_count = end.year - start.year + 1
+            if args.max_requests <= 0 or args.max_requests < year_count:
+                raise ContractError(
+                    f"announcement range requires {year_count} requests, over budget {args.max_requests}"
+                )
+            for year in range(start.year, end.year + 1):
+                lower = max(start, dt.date(year, 1, 1))
+                upper = min(end, dt.date(year, 12, 31))
+                query = {
+                    "start_date": lower.strftime("%Y%m%d"),
+                    "end_date": upper.strftime("%Y%m%d"),
+                    "fields": _NAMECHANGE_FIELDS,
+                }
+                result = _one_query(adapter, store, args.endpoint, query, refresh=args.refresh)
+                reports.append(result)
+                if (result["status"] == "published" and year < end.year
                         and args.session_interval_seconds):
                     time.sleep(args.session_interval_seconds)
         else:

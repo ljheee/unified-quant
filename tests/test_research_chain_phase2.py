@@ -197,14 +197,18 @@ def _dataset_plan(factor_manifest: dict, universe_manifest: dict, adjusted_manif
     )
 
 
-def _publish_adjusted_prices(root: Path, dates: list[pd.Timestamp], instruments: list[str]) -> dict:
+def _publish_adjusted_prices(
+    root: Path, dates: list[pd.Timestamp], instruments: list[str],
+    *, instrument_drift: float = 0.0,
+) -> dict:
     schema = load_schema("config/schemas/bars_daily.research-v1.yaml")
     rows = []
-    for instrument in instruments:
+    for instrument_index, instrument in enumerate(instruments):
         for index, day in enumerate(dates):
             rows.append({
                 "instrument": instrument, "datetime": day,
-                "open": 10.0, "high": 11.0 + index, "low": 9.8, "close": 10.0 + index * 0.1,
+                "open": 10.0, "high": 11.0 + index, "low": 9.8,
+                "close": 10.0 + index * 0.1 * (1.0 + instrument_drift * instrument_index),
                 "volume": 10000.0, "amount": 100000.0,
             })
     frame = pd.DataFrame(rows)

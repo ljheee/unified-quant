@@ -1,0 +1,149 @@
+"""Published NAV attribution must be immutable and recomputable from reviewed inputs."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from datetime import date
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+from tests.test_backtest_stress import baseline
+from tests.test_backtest_execution_facts import governed_inputs
+from tests.test_backtest_v3 import DAYS, NAME
+from tests.test_backtest_v4_corporate_action_engine import MODEL
+from tests.test_research_chain_phase4 import _config_decision, _result_decision
+from uq.backtest.corporate_actions import (
+    ACTION_EVENT_COLUMNS, dividend_coverage_row, rights_issue_coverage_row,
+)
+from uq.backtest.engine import BacktestEngine, BacktestResultStore
+from uq.contracts.gate_contracts import sha256_json
+from uq.errors import ContractError
+from uq.evaluation.attribution_store import NavAttributionStore
+from uq.research_chain.owning_contracts import BacktestConfigStore, BacktestMarketDatasetStore
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_v3_attribution_is_published_recomputed_and_refuses_tampering(tmp_path):
+    backtest = baseline(tmp_path)
+    store = NavAttributionStore(tmp_path / "reports")
+    report = store.publish(
+        backtest_root=tmp_path, backtest_generation=backtest["generation_id"],
+        project_root=ROOT,
+    )
+    generation = report["generation_id"]
+    assert store.read(generation, backtest_root=tmp_path) == report
+    assert store.publish(
+        backtest_root=tmp_path, backtest_generation=backtest["generation_id"],
+        project_root=ROOT,
+    ) == report
+    assert report["summary"]["nav_change_cny"] == pytest.approx(-12.)
+    assert report["publication_scope"] == "diagnostic_only_no_quality_authorization"
+
+    completed = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/publish_nav_attribution.py"),
+         "--backtest-root", str(tmp_path), "--backtest-generation", backtest["generation_id"],
+         "--report-root", str(tmp_path / "reports"), "--project-root", str(ROOT)],
+        capture_output=True, text=True, check=True,
+    )
+    assert json.loads(completed.stdout)["generation_id"] == generation
+
+    path = tmp_path / "reports" / "backtest_nav_attributions" / f"generation={generation}" / "manifest.json"
+    original = path.read_bytes()
+    changed = json.loads(original)
+    changed["summary"]["nav_change_cny"] += 1.
+    path.write_text(json.dumps(changed), encoding="utf-8")
+    with pytest.raises(ContractError, match="identity mismatch"):
+        store.read(generation, backtest_root=tmp_path)
+    path.write_bytes(original)
+
+    changed["generation_id"] = sha256_json({
+        key: value for key, value in changed.items() if key != "generation_id"
+    })
+    forged = path.parent.parent / f"generation={changed['generation_id']}"
+    forged.mkdir()
+    (forged / "manifest.json").write_text(json.dumps(changed), encoding="utf-8")
+    with pytest.raises(ContractError, match="does not recompute"):
+        store.read(changed["generation_id"], backtest_root=tmp_path)
+
+    source = tmp_path / "canonical/bars_daily/v2/date=2025-01-07/data.parquet"
+    with source.open("ab") as stream:
+        stream.write(b"tampered")
+    with pytest.raises(ContractError, match="checksum"):
+        store.read(generation, backtest_root=tmp_path)
+
+
+def test_v4_attribution_recomputes_published_event_coverage(tmp_path):
+    v3_config, prices, facts = governed_inputs(tmp_path)
+    events = pd.DataFrame([
+        rights_issue_coverage_row(start_date=DAYS[0], end_date=DAYS[-1],
+                                  source_approval_ref="synthetic-rights"),
+        dividend_coverage_row(start_date=DAYS[0], end_date=DAYS[-1],
+                              source_approval_ref="synthetic-dividends"),
+    ], columns=ACTION_EVENT_COLUMNS)
+    action = BacktestMarketDatasetStore(tmp_path).publish(
+        events, dataset_type="corporate_action_events",
+        window_start=date.fromisoformat(DAYS[0]), window_end=date.fromisoformat(DAYS[-1]),
+        sources={"fixture": "synthetic"}, producer="test",
+    )
+    config = dict(v3_config)
+    config.update({
+        "contract_version": 4, "corporate_action_binding": {
+            "dataset_type": "corporate_action_events",
+            "dataset_generation_id": action["generation_id"],
+            "data_checksum_sha256": action["data_checksum_sha256"],
+        }, "corporate_action_model": MODEL,
+        "generation_id": "0" * 64, "manifest_digest_sha256": "0" * 64,
+        "quality_report_checksum_sha256": "0" * 64,
+    })
+    config = BacktestConfigStore(tmp_path).publish(config, quality_decision=_config_decision())
+    targets = {
+        DAYS[0]: pd.DataFrame({"instrument": [NAME], "weight": [.1]}),
+        DAYS[1]: pd.DataFrame({"instrument": [NAME], "weight": [0.]}),
+    }
+    manifest, frames = BacktestEngine(tmp_path).run(
+        config=config, portfolio_definition={"generation_id": "b" * 64},
+        weight_partitions=targets, price_panel=prices, execution_facts=facts,
+        corporate_action_events=events,
+    )
+    BacktestResultStore(tmp_path).publish(
+        manifest, frames, quality_decision=_result_decision(),
+        target_weight_generations=[{
+            "decision_date": day, "generation_id": "7" * 64,
+            "manifest_digest_sha256": "8" * 64,
+        } for day in targets],
+    )
+    store = NavAttributionStore(tmp_path / "reports")
+    report = store.publish(
+        backtest_root=tmp_path, backtest_generation=manifest["generation_id"],
+        project_root=ROOT,
+    )
+    assert "corporate_action" in report["source_bindings"]
+    assert store.read(report["generation_id"], backtest_root=tmp_path) == report
+
+
+def test_attribution_store_refuses_symlinked_generation(tmp_path):
+    store = NavAttributionStore(tmp_path / "reports")
+    family = tmp_path / "reports" / "backtest_nav_attributions"
+    family.mkdir(parents=True)
+    (family / ("generation=" + "a" * 64)).symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(ContractError, match="symbolic link"):
+        store.read("a" * 64, backtest_root=tmp_path)
+
+
+def test_attribution_store_accepts_root_spelled_through_symlink(tmp_path):
+    backtest = baseline(tmp_path)
+    actual = tmp_path / "actual-reports"
+    actual.mkdir()
+    link = tmp_path / "reports-link"
+    link.symlink_to(actual, target_is_directory=True)
+    store = NavAttributionStore(link)
+    report = store.publish(
+        backtest_root=tmp_path, backtest_generation=backtest["generation_id"],
+        project_root=ROOT,
+    )
+    assert store.read(report["generation_id"], backtest_root=tmp_path) == report

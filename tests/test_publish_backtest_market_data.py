@@ -31,15 +31,8 @@ SESSIONS = [dt.date(2026, 1, 5), dt.date(2026, 1, 6), dt.date(2026, 1, 7)]
 
 
 def _canonical_bars(root: Path, sessions: list[dt.date]) -> None:
-    """Publish canonical v2-style partitions with the columns the script reads."""
-    import hashlib
-
-    from uq.contracts.canonical_v2 import file_sha256_bytes
-    from uq.contracts.gate_contracts import validate_contract
-
-    for index, session in enumerate(sessions):
-        directory = root / "canonical" / "bars_daily" / "v2" / f"date={session.isoformat()}"
-        directory.mkdir(parents=True, exist_ok=True)
+    """Publish real v1-manifest partitions of the bars_daily.v2 schema."""
+    for session in sessions:
         frame = pd.DataFrame(
             [
                 {"instrument": "600000.XSHG", "session_date": session,
@@ -55,24 +48,42 @@ def _canonical_bars(root: Path, sessions: list[dt.date]) -> None:
                  "volume": 3000.0, "amount": 90000.0, "status": "delisted"},
             ]
         )
-        data_path = directory / "data.parquet"
-        frame.to_parquet(data_path, index=False)
-        checksum = file_sha256_bytes(data_path.read_bytes())
-        manifest = {
-            "manifest_version": 1,
-            "dataset": "bars_daily",
-            "schema_version": "v2",
-            "partition_date": session.isoformat(),
-            "generation_id": hashlib.sha256(
-                json.dumps({"d": "bars_daily", "v": "v2", "p": session.isoformat(),
-                            "i": index}, sort_keys=True).encode("utf-8")
-            ).hexdigest(),
-            "row_count": len(frame),
-            "data_checksum_sha256": checksum,
-            "columns": list(frame.columns),
-            "quality_report_checksum": "0" * 64,
-        }
-        (directory / "manifest.json").write_text(json.dumps(manifest, sort_keys=True))
+        _publish_canonical_bars(root, session, frame)
+
+
+def _publish_canonical_bars(root: Path, session: dt.date, frame: pd.DataFrame) -> None:
+    from uq.contracts.schema import load_schema
+    from uq.store.pit_store import CanonicalStore
+
+    schema = load_schema(ROOT / "config/schemas/bars_daily.v2.yaml")
+    frame = frame.copy()
+    frame["session_date"] = pd.to_datetime(frame["session_date"])
+    for name in ("limit_up", "limit_down", "adj_factor"):
+        if name not in frame:
+            frame[name] = pd.Series([float("nan")] * len(frame), dtype="float64")
+    CanonicalStore(root).publish(
+        schema, session, frame, lineage={}, source_versions={}, quality_checksum="",
+    )
+
+
+def _reseal_canonical_bars(root: Path, session: dt.date) -> None:
+    """Keep a deliberately changed test partition internally consistent."""
+    from uq.contracts.manifest import anchor_generation_id, sha256_json
+
+    directory = root / "canonical" / "bars_daily" / "v2" / f"date={session.isoformat()}"
+    data_path = directory / "data.parquet"
+    manifest_path = directory / "manifest.json"
+    frame = pd.read_parquet(data_path)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["data_checksum_sha256"] = file_sha256_bytes(data_path.read_bytes())
+    manifest["row_count"] = len(frame)
+    manifest["columns"] = list(frame.columns)
+    manifest["dtypes"] = {name: str(dtype) for name, dtype in frame.dtypes.items()}
+    manifest.pop("generation_id")
+    manifest.pop("trust_anchor_sha256")
+    manifest["generation_id"] = sha256_json(manifest)
+    manifest["trust_anchor_sha256"] = anchor_generation_id(manifest["generation_id"])
+    manifest_path.write_text(json.dumps(manifest, sort_keys=True), encoding="utf-8")
 
 
 def _dividend_store(root: Path, announcement: dt.date) -> None:
@@ -323,6 +334,82 @@ def test_a_published_frame_whose_bytes_drift_is_refused_on_read(tmp_path: Path) 
         )
 
 
+def test_canonical_bar_tamper_blocks_market_publication_before_any_family(tmp_path: Path) -> None:
+    _canonical_bars(tmp_path, SESSIONS)
+    _dividend_store(tmp_path / "dividend-store", dt.date(2026, 1, 2))
+    path = (tmp_path / "canonical" / "bars_daily" / "v2"
+            / f"date={SESSIONS[0].isoformat()}" / "data.parquet")
+    frame = pd.read_parquet(path)
+    frame.loc[frame.instrument.eq("600000.XSHG"), "close"] = 10.1
+    frame.to_parquet(path, index=False)
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--data-root", str(tmp_path),
+         "--dividend-root", str(tmp_path / "dividend-store"),
+         "--start", SESSIONS[0].isoformat(), "--end", SESSIONS[-1].isoformat()],
+        capture_output=True, text=True,
+    )
+    assert result.returncode != 0
+    assert "data checksum mismatch" in result.stderr
+    assert not (tmp_path / "backtest_market_data").exists()
+
+
+def test_market_publisher_requires_v2_canonical_quality_readback(tmp_path: Path) -> None:
+    from uq.contracts.artifacts import QualityReportStore
+    from uq.contracts.canonical_v2 import CanonicalV2Store
+    from uq.contracts.schema import load_schema
+
+    session = SESSIONS[0]
+    frame = pd.DataFrame([{
+        "instrument": "600000.XSHG", "session_date": pd.Timestamp(session),
+        "open": 10.0, "high": 10.5, "low": 9.5, "close": 10.0,
+        "volume": 1000.0, "amount": 10000.0, "status": "trading",
+        "limit_up": 11.0, "limit_down": 9.0, "adj_factor": 1.0,
+    }])
+    schema = load_schema(ROOT / "config/schemas/bars_daily.v2.yaml")
+    store = CanonicalV2Store(tmp_path)
+    generation = store.prepare_generation(schema, session, frame, {}, {})
+    report_path = QualityReportStore().save(tmp_path, {
+        "report_version": 1, "binding_type": "canonical_v2",
+        "bound_generation_id": generation, "policy": "reject_all", "status": "passed",
+        "checks": [{"name": "coverage", "threshold": 0, "observed": 0,
+                    "level": "error", "result": "passed"}],
+        "errors": [], "warnings": [],
+    }) / "report.json"
+    store.publish(schema, session, frame, {}, {},
+                  quality_checksum=file_sha256_bytes(report_path.read_bytes()))
+    spec = importlib.util.spec_from_file_location("publish_backtest_market_data", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert len(module._canonical_frame(tmp_path, session)) == 1
+
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    report["status"] = "failed"
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+    with pytest.raises(ContractError):
+        module._canonical_frame(tmp_path, session)
+
+
+def test_market_publisher_rejects_a_self_consistent_wrong_schema_pin(tmp_path: Path) -> None:
+    from uq.contracts.manifest import anchor_generation_id
+
+    _canonical_bars(tmp_path, [SESSIONS[0]])
+    path = (tmp_path / "canonical" / "bars_daily" / "v2"
+            / f"date={SESSIONS[0].isoformat()}" / "manifest.json")
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest["schema_checksum_sha256"] = "0" * 64
+    manifest.pop("generation_id")
+    manifest.pop("trust_anchor_sha256")
+    manifest["generation_id"] = sha256_json(manifest)
+    manifest["trust_anchor_sha256"] = anchor_generation_id(manifest["generation_id"])
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("publish_backtest_market_data", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    with pytest.raises(ContractError, match="schema checksum mismatch"):
+        module._canonical_frame(tmp_path, SESSIONS[0])
+
+
 def test_the_ex_date_not_the_announcement_date_decides_window_membership(tmp_path: Path) -> None:
     """The window filter is on `ex_date`, and an announcement may precede it.
 
@@ -363,27 +450,13 @@ def test_an_all_trading_window_publishes_an_explicit_negative_row(tmp_path: Path
     explicit "nothing suspended" marker rather than failing: a genuinely
     event-free window has to remain publishable and readable.
     """
-    for index, session in enumerate(SESSIONS):
-        directory = tmp_path / "canonical" / "bars_daily" / "v2" / f"date={session.isoformat()}"
-        directory.mkdir(parents=True)
-        import hashlib
-
-        from uq.contracts.canonical_v2 import file_sha256_bytes
-
+    for session in SESSIONS:
         frame = pd.DataFrame(
             [{"instrument": "600000.XSHG", "session_date": session, "open": 10.0,
               "high": 10.5, "low": 9.5, "close": 10.0, "volume": 1000.0,
               "amount": 10000.0, "status": "trading"}]
         )
-        data_path = directory / "data.parquet"
-        frame.to_parquet(data_path, index=False)
-        (directory / "manifest.json").write_text(json.dumps({
-            "manifest_version": 1, "dataset": "bars_daily", "schema_version": "v2",
-            "partition_date": session.isoformat(),
-            "generation_id": hashlib.sha256(str(index).encode()).hexdigest(),
-            "row_count": 1, "data_checksum_sha256": file_sha256_bytes(data_path.read_bytes()),
-            "columns": list(frame.columns), "quality_report_checksum": "0" * 64,
-        }))
+        _publish_canonical_bars(tmp_path, session, frame)
     _dividend_store(tmp_path / "dividend-store", dt.date(2026, 1, 2))
     report = _run(tmp_path, tmp_path / "dividend-store", start=SESSIONS[0], end=SESSIONS[-1])
     store = BacktestMarketDatasetStore(tmp_path)
@@ -408,29 +481,14 @@ def test_an_instrument_absent_from_a_session_is_recorded_as_suspended(tmp_path: 
     market a holding it has no price for -- refusing the whole run at the last
     stage.  Recording absence explicitly is the conservative direction.
     """
-    import hashlib
-
-    from uq.contracts.canonical_v2 import file_sha256_bytes
-
     def _publish(session: dt.date, instruments: list[str]) -> None:
-        directory = tmp_path / "canonical" / "bars_daily" / "v2" / f"date={session.isoformat()}"
-        directory.mkdir(parents=True, exist_ok=True)
         frame = pd.DataFrame(
             [{"instrument": name, "session_date": session, "open": 10.0,
               "high": 10.5, "low": 9.5, "close": 10.0, "volume": 1000.0,
               "amount": 10000.0, "status": "trading"}
              for name in instruments]
         )
-        data_path = directory / "data.parquet"
-        frame.to_parquet(data_path, index=False)
-        (directory / "manifest.json").write_text(json.dumps({
-            "manifest_version": 1, "dataset": "bars_daily", "schema_version": "v2",
-            "partition_date": session.isoformat(),
-            "generation_id": hashlib.sha256(session.isoformat().encode()).hexdigest(),
-            "row_count": len(frame),
-            "data_checksum_sha256": file_sha256_bytes(data_path.read_bytes()),
-            "columns": list(frame.columns), "quality_report_checksum": "0" * 64,
-        }))
+        _publish_canonical_bars(tmp_path, session, frame)
 
     # 000001.XSHE trades on the first session and is absent from the second.
     _publish(SESSIONS[0], ["600000.XSHG", "000001.XSHE"])
@@ -505,6 +563,570 @@ def test_v4_publishes_complete_implemented_dividend_and_rights_coverage_panel(tm
     review.write_text(json.dumps(incomplete), encoding="utf-8")
     with pytest.raises(ContractError, match="complete dividend and rights coverage"):
         module._corporate_action_events_frame(event_root, SESSIONS[0], SESSIONS[2], SESSIONS, review)
+
+
+def test_v4_special_review_excludes_unmodeled_distribution_and_binds_source_bytes(tmp_path: Path) -> None:
+    from uq.contracts.dividend_events import DividendEventStore
+
+    _canonical_bars(tmp_path, SESSIONS)
+    for session in SESSIONS:
+        path = tmp_path / "canonical/bars_daily/v2" / f"date={session}" / "data.parquet"
+        frame = pd.read_parquet(path)
+        frame["adj_factor"] = 1.0
+        frame.to_parquet(path, index=False)
+        _reseal_canonical_bars(tmp_path, session)
+    dividend_root = tmp_path / "dividends"
+    DividendEventStore(dividend_root).publish(
+        ann_date=dt.date(2026, 1, 2), source="test:dividend",
+        source_fetched_at=dt.datetime(2026, 1, 2, 9, tzinfo=dt.timezone(dt.timedelta(hours=8))),
+        frame=pd.DataFrame([{
+            "ts_code": "600000.SH", "end_date": "2025-12-31", "div_proc": "实施",
+            "ann_date": "2026-01-02", "imp_ann_date": "2026-01-02",
+            "record_date": SESSIONS[0].isoformat(), "ex_date": SESSIONS[1].isoformat(),
+            "pay_date": None, "div_listdate": SESSIONS[2].isoformat(),
+            "cash_div": None, "cash_div_tax": None, "stk_div": 1.34278,
+            "stk_bo_rate": None, "stk_co_rate": 1.34278,
+        }]),
+    )
+    source_path = tmp_path / "sources" / "restructuring.pdf"
+    source_path.parent.mkdir()
+    source_path.write_bytes(b"synthetic issuer restructuring notice")
+    digest = file_sha256_bytes(source_path.read_bytes())
+    later_source_path = tmp_path / "sources" / "later-restructuring.pdf"
+    later_source_path.write_bytes(b"second synthetic issuer restructuring notice")
+    later_digest = file_sha256_bytes(later_source_path.read_bytes())
+    review = tmp_path / "corporate-action-review-v2.json"
+    review.write_text(json.dumps({
+        "review_version": 2,
+        "window_start": SESSIONS[0].isoformat(), "window_end": SESSIONS[-1].isoformat(),
+        "coverage_complete": True, "source_approval_ref": "rights-review",
+        "dividend_coverage_complete": True, "dividend_source_approval_ref": "dividend-review",
+        "special_action_coverage_complete": True,
+        "special_source_approval_ref": "special-review",
+        "exclusions": [],
+        "special_exclusions": [{
+            "instrument": "600000.XSHG", "ex_date": SESSIONS[1].isoformat(),
+            "source_announcement_date": "2026-01-02", "reason": "bankruptcy_restructuring",
+            "source_document_path": "sources/restructuring.pdf",
+            "source_document_sha256": digest,
+        }, {
+            "instrument": "600000.XSHG", "ex_date": SESSIONS[2].isoformat(),
+            "source_announcement_date": "2026-01-02", "reason": "followup_restructuring",
+            "source_document_path": "sources/later-restructuring.pdf",
+            "source_document_sha256": later_digest,
+        }],
+    }), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--data-root", str(tmp_path),
+         "--dividend-root", str(dividend_root), "--contract-version", "4",
+         "--corporate-action-review-json", str(review),
+         "--start", SESSIONS[0].isoformat(), "--end", SESSIONS[-1].isoformat()],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    binding = json.loads(result.stdout)["bindings"]["corporate_action_binding"]
+    store = BacktestMarketDatasetStore(tmp_path)
+    manifest = store.read_manifest_by(binding["dataset_generation_id"],
+                                      dataset_type="corporate_action_events")
+    assert manifest["dataset_version"] == "3.0.0"
+    panel = store.read_frame(binding["dataset_generation_id"],
+                             binding["data_checksum_sha256"],
+                             dataset_type="corporate_action_events")
+    assert set(panel.event_type) == {
+        "dividend_coverage", "rights_issue_coverage",
+        "special_action_coverage", "special_action_exclusion",
+    }
+    assert set(panel.loc[panel.event_type.eq("special_action_exclusion"),
+                         "source_record_id"]) == {digest, later_digest}
+    source_path.write_bytes(b"changed issuer notice")
+    spec = importlib.util.spec_from_file_location("publish_backtest_market_data", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    with pytest.raises(ContractError, match="source document checksum mismatch"):
+        module._corporate_action_events_frame(
+            dividend_root, SESSIONS[0], SESSIONS[-1], SESSIONS, review,
+        )
+    source_path.write_bytes(b"synthetic issuer restructuring notice")
+    late = json.loads(review.read_text(encoding="utf-8"))
+    late["special_exclusions"][0]["source_announcement_date"] = "2026-01-20"
+    review.write_text(json.dumps(late), encoding="utf-8")
+    with pytest.raises(ContractError, match="special-action exclusion date"):
+        module._corporate_action_events_frame(
+            dividend_root, SESSIONS[0], SESSIONS[-1], SESSIONS, review,
+        )
+
+
+@pytest.mark.parametrize(
+    ("amounts", "kind", "expected"),
+    [((0.3467605, 0.6439837), "sum_distinct", 0.9907442),
+     ((0.15, 0.15), "deduplicate", 0.15)],
+)
+def test_v4_same_day_dividend_requires_reviewed_single_entitlement(
+    tmp_path: Path, amounts: tuple[float, float], kind: str, expected: float,
+) -> None:
+    from uq.backtest.corporate_actions import normalize_action_events
+    from uq.contracts.dividend_events import DividendEventStore
+
+    _canonical_bars(tmp_path, SESSIONS)
+    for session in SESSIONS:
+        path = tmp_path / "canonical/bars_daily/v2" / f"date={session}" / "data.parquet"
+        frame = pd.read_parquet(path)
+        frame["adj_factor"] = 1.0
+        frame.to_parquet(path, index=False)
+        _reseal_canonical_bars(tmp_path, session)
+    dividend_root = tmp_path / "dividends"
+    store = DividendEventStore(dividend_root)
+    store.publish(
+        ann_date=dt.date(2026, 1, 2), source="test:dividend",
+        source_fetched_at=dt.datetime(2026, 1, 2, 9, tzinfo=dt.timezone(dt.timedelta(hours=8))),
+        frame=pd.DataFrame([{
+            "ts_code": "600000.SH", "end_date": end_date, "div_proc": "实施",
+            "ann_date": "2026-01-02", "imp_ann_date": "2026-01-02",
+            "record_date": SESSIONS[0].isoformat(), "ex_date": SESSIONS[1].isoformat(),
+            "pay_date": SESSIONS[1].isoformat(), "div_listdate": None,
+            "cash_div": cash, "cash_div_tax": cash, "stk_div": 0.0,
+            "stk_bo_rate": None, "stk_co_rate": None,
+        } for end_date, cash in zip(("2025-09-30", "2025-12-31"), amounts)]),
+    )
+    source_ids = sorted(store.read_events(dt.date(2026, 1, 2))["record_id"].tolist())
+    evidence_path = tmp_path / "sources" / "issuer-notice.pdf"
+    evidence_path.parent.mkdir()
+    evidence_path.write_bytes(b"synthetic reviewed combined dividend notice")
+    review = {
+        "review_version": 3,
+        "window_start": SESSIONS[0].isoformat(), "window_end": SESSIONS[-1].isoformat(),
+        "coverage_complete": True, "source_approval_ref": "rights-review",
+        "dividend_coverage_complete": True, "dividend_source_approval_ref": "dividend-review",
+        "special_action_coverage_complete": True, "special_source_approval_ref": "special-review",
+        "exclusions": [], "special_exclusions": [],
+        "same_day_resolutions": [{
+            "instrument": "600000.XSHG", "ex_date": SESSIONS[1].isoformat(),
+            "resolution_kind": kind, "source_record_ids": source_ids,
+            "selected_record_id": (source_ids[0] if kind == "deduplicate" else None),
+            "expected_cash_div_after_tax_per_share": expected,
+            "expected_stock_div_per_share": 0.0,
+            "source_document_path": "sources/issuer-notice.pdf",
+            "source_document_sha256": file_sha256_bytes(evidence_path.read_bytes()),
+        }],
+    }
+    review_path = tmp_path / "corporate-action-review-v3.json"
+    review_path.write_text(json.dumps(review), encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("publish_backtest_market_data", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    legacy = dict(review)
+    legacy["review_version"] = 2
+    legacy.pop("same_day_resolutions")
+    review_path.write_text(json.dumps(legacy), encoding="utf-8")
+    with pytest.raises(ContractError, match="ambiguous latest implemented dividend"):
+        module._corporate_action_events_frame(
+            dividend_root, SESSIONS[0], SESSIONS[-1], SESSIONS, review_path,
+        )
+    wrong_ids = json.loads(json.dumps(review))
+    wrong_ids["same_day_resolutions"][0]["source_record_ids"][0] = "0" * 64
+    wrong_ids["same_day_resolutions"][0]["source_record_ids"].sort()
+    if kind == "deduplicate":
+        wrong_ids["same_day_resolutions"][0]["selected_record_id"] = "0" * 64
+    review_path.write_text(json.dumps(wrong_ids), encoding="utf-8")
+    with pytest.raises(ContractError, match="source ids differ"):
+        module._corporate_action_events_frame(
+            dividend_root, SESSIONS[0], SESSIONS[-1], SESSIONS, review_path,
+        )
+    wrong_total = json.loads(json.dumps(review))
+    wrong_total["same_day_resolutions"][0]["expected_cash_div_after_tax_per_share"] += 0.01
+    review_path.write_text(json.dumps(wrong_total), encoding="utf-8")
+    with pytest.raises(ContractError, match="total differs"):
+        module._corporate_action_events_frame(
+            dividend_root, SESSIONS[0], SESSIONS[-1], SESSIONS, review_path,
+        )
+    if kind == "sum_distinct":
+        wrong_kind = json.loads(json.dumps(review))
+        decision = wrong_kind["same_day_resolutions"][0]
+        decision["resolution_kind"] = "deduplicate"
+        decision["selected_record_id"] = source_ids[0]
+        decision["expected_cash_div_after_tax_per_share"] = amounts[0]
+        review_path.write_text(json.dumps(wrong_kind), encoding="utf-8")
+        with pytest.raises(ContractError, match="discard distinct amounts"):
+            module._corporate_action_events_frame(
+                dividend_root, SESSIONS[0], SESSIONS[-1], SESSIONS, review_path,
+            )
+    review_path.write_text(json.dumps(review), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--data-root", str(tmp_path),
+         "--dividend-root", str(dividend_root), "--contract-version", "4",
+         "--corporate-action-review-json", str(review_path),
+         "--start", SESSIONS[0].isoformat(), "--end", SESSIONS[-1].isoformat()],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    binding = json.loads(result.stdout)["bindings"]["corporate_action_binding"]
+    market = BacktestMarketDatasetStore(tmp_path)
+    manifest = market.read_manifest_by(binding["dataset_generation_id"],
+                                       dataset_type="corporate_action_events")
+    assert manifest["dataset_version"] == "4.0.0"
+    panel = market.read_frame(binding["dataset_generation_id"],
+                              binding["data_checksum_sha256"],
+                              dataset_type="corporate_action_events")
+    schedule = normalize_action_events(
+        panel, start_date=SESSIONS[0].isoformat(), end_date=SESSIONS[-1].isoformat(),
+        trading_dates=[session.isoformat() for session in SESSIONS],
+    )
+    assert len(schedule["dividend_events"]) == 1
+    assert schedule["dividend_events"][0]["cash_div_after_tax"] == expected
+    assert schedule["dividend_resolution_coverage"] is not None
+    evidence_path.write_bytes(b"changed reviewed notice")
+    with pytest.raises(ContractError, match="same-day dividend source document checksum mismatch"):
+        module._corporate_action_events_frame(
+            dividend_root, SESSIONS[0], SESSIONS[-1], SESSIONS, review_path,
+        )
+
+
+def test_v5_pure_share_null_cash_requires_exact_issuer_review(tmp_path: Path) -> None:
+    from uq.backtest.corporate_actions import normalize_action_events
+    from uq.contracts.dividend_events import DividendEventStore
+
+    _canonical_bars(tmp_path, SESSIONS)
+    for session in SESSIONS:
+        path = tmp_path / "canonical/bars_daily/v2" / f"date={session}" / "data.parquet"
+        frame = pd.read_parquet(path)
+        frame["adj_factor"] = 1.0
+        frame.to_parquet(path, index=False)
+        _reseal_canonical_bars(tmp_path, session)
+    dividend_root = tmp_path / "dividends"
+    source = DividendEventStore(dividend_root)
+    source.publish(
+        ann_date=dt.date(2026, 1, 2), source="test:dividend",
+        source_fetched_at=dt.datetime(2026, 1, 2, 9, tzinfo=dt.timezone(dt.timedelta(hours=8))),
+        frame=pd.DataFrame([{
+            "ts_code": "600000.SH", "end_date": "2025-12-31", "div_proc": "实施",
+            "ann_date": "2026-01-02", "imp_ann_date": "2026-01-02",
+            "record_date": SESSIONS[0].isoformat(), "ex_date": SESSIONS[1].isoformat(),
+            "pay_date": None, "div_listdate": SESSIONS[2].isoformat(),
+            "cash_div": None, "cash_div_tax": None, "stk_div": 0.4,
+            "stk_bo_rate": None, "stk_co_rate": 0.4,
+        }]),
+    )
+    source_id = source.read_events(dt.date(2026, 1, 2)).iloc[0]["record_id"]
+    notice = tmp_path / "sources/issuer-notice.pdf"
+    notice.parent.mkdir()
+    notice.write_bytes(b"issuer implementation: registered holders receive 4 shares per 10; no cash")
+    decision = {
+        "instrument": "600000.XSHG", "ex_date": SESSIONS[1].isoformat(),
+        "source_record_id": source_id,
+        "expected_cash_div_after_tax_per_share": 0,
+        "expected_stock_div_per_share": 0.4,
+        "issuer_notice_date": "2026-01-02",
+        "source_document_path": "sources/issuer-notice.pdf",
+        "source_document_sha256": file_sha256_bytes(notice.read_bytes()),
+    }
+    review = {
+        "review_version": 4,
+        "window_start": SESSIONS[0].isoformat(), "window_end": SESSIONS[-1].isoformat(),
+        "coverage_complete": True, "source_approval_ref": "rights-review",
+        "dividend_coverage_complete": True, "dividend_source_approval_ref": "dividend-review",
+        "special_action_coverage_complete": True, "special_source_approval_ref": "special-review",
+        "exclusions": [], "special_exclusions": [], "same_day_resolutions": [],
+        "pure_share_zero_cash_resolutions": [decision],
+    }
+    review_path = tmp_path / "corporate-action-review-v4.json"
+    spec = importlib.util.spec_from_file_location("publish_backtest_market_data", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    legacy = json.loads(json.dumps(review))
+    legacy["review_version"] = 3
+    legacy.pop("pure_share_zero_cash_resolutions")
+    review_path.write_text(json.dumps(legacy), encoding="utf-8")
+    with pytest.raises(ContractError, match="reviewed zero-cash evidence"):
+        module._corporate_action_events_frame(
+            dividend_root, SESSIONS[0], SESSIONS[-1], SESSIONS, review_path,
+        )
+    for field, wrong in [("source_record_id", "0" * 64),
+                         ("expected_stock_div_per_share", 0.45),
+                         ("issuer_notice_date", "2026-01-01")]:
+        changed = json.loads(json.dumps(review))
+        changed["pure_share_zero_cash_resolutions"][0][field] = wrong
+        review_path.write_text(json.dumps(changed), encoding="utf-8")
+        with pytest.raises(ContractError, match="reviewed zero-cash evidence"):
+            module._corporate_action_events_frame(
+                dividend_root, SESSIONS[0], SESSIONS[-1], SESSIONS, review_path,
+            )
+    changed = json.loads(json.dumps(review))
+    changed["pure_share_zero_cash_resolutions"][0]["expected_cash_div_after_tax_per_share"] = 0.01
+    review_path.write_text(json.dumps(changed), encoding="utf-8")
+    with pytest.raises(ContractError):
+        module._corporate_action_events_frame(
+            dividend_root, SESSIONS[0], SESSIONS[-1], SESSIONS, review_path,
+        )
+    review_path.write_text(json.dumps(review), encoding="utf-8")
+    notice.write_bytes(b"changed notice")
+    with pytest.raises(ContractError, match="pure-share zero-cash source document checksum mismatch"):
+        module._corporate_action_events_frame(
+            dividend_root, SESSIONS[0], SESSIONS[-1], SESSIONS, review_path,
+        )
+    notice.write_bytes(b"issuer implementation: registered holders receive 4 shares per 10; no cash")
+    changed = json.loads(json.dumps(review))
+    unused = dict(decision, instrument="000001.XSHE")
+    changed["pure_share_zero_cash_resolutions"].append(unused)
+    review_path.write_text(json.dumps(changed), encoding="utf-8")
+    with pytest.raises(ContractError, match="unused decisions"):
+        module._corporate_action_events_frame(
+            dividend_root, SESSIONS[0], SESSIONS[-1], SESSIONS, review_path,
+        )
+    review_path.write_text(json.dumps(review), encoding="utf-8")
+
+    def run() -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "--data-root", str(tmp_path),
+             "--dividend-root", str(dividend_root), "--contract-version", "4",
+             "--corporate-action-review-json", str(review_path),
+             "--start", SESSIONS[0].isoformat(), "--end", SESSIONS[-1].isoformat()],
+            capture_output=True, text=True,
+        )
+
+    first = run()
+    assert first.returncode == 0, first.stderr
+    second = run()
+    assert second.returncode == 0, second.stderr
+    assert json.loads(first.stdout)["bindings"] == json.loads(second.stdout)["bindings"]
+    binding = json.loads(first.stdout)["bindings"]["corporate_action_binding"]
+    market = BacktestMarketDatasetStore(tmp_path)
+    manifest = market.read_manifest_by(binding["dataset_generation_id"],
+                                       dataset_type="corporate_action_events")
+    assert manifest["dataset_version"] == "5.0.0"
+    panel = market.read_frame(binding["dataset_generation_id"],
+                              binding["data_checksum_sha256"],
+                              dataset_type="corporate_action_events")
+    assert panel.event_type.eq("pure_share_cash_coverage").sum() == 1
+    event = panel.loc[panel.event_type.eq("dividend")].iloc[0]
+    assert event["cash_div_after_tax"] == 0
+    assert event["stock_div_per_share"] == 0.4
+    assert event["reason"] == "reviewed_pure_share_zero_cash"
+    assert event["event_id"] != source_id
+    schedule = normalize_action_events(
+        panel, start_date=SESSIONS[0].isoformat(), end_date=SESSIONS[-1].isoformat(),
+        trading_dates=[session.isoformat() for session in SESSIONS],
+    )
+    assert schedule["pure_share_cash_coverage"] is not None
+    assert len(schedule["dividend_events"]) == 1
+
+
+@pytest.mark.parametrize("cash", [None, 0.0])
+def test_v5_pure_share_review_cannot_waive_bonus_share_tax(
+    tmp_path: Path, cash: float | None,
+) -> None:
+    """A cash amount or issuer review cannot declare a later bonus tax zero."""
+    from uq.contracts.dividend_events import DividendEventStore
+
+    dividend_root = tmp_path / "dividends"
+    store = DividendEventStore(dividend_root)
+    store.publish(
+        ann_date=dt.date(2026, 1, 2), source="test:dividend",
+        source_fetched_at=dt.datetime(2026, 1, 2, 9, tzinfo=dt.timezone(dt.timedelta(hours=8))),
+        frame=pd.DataFrame([{
+            "ts_code": "688466.SH", "end_date": "2025-12-31", "div_proc": "实施",
+            "ann_date": "2026-01-02", "imp_ann_date": "2026-01-02",
+            "record_date": SESSIONS[0].isoformat(), "ex_date": SESSIONS[1].isoformat(),
+            "pay_date": None, "div_listdate": SESSIONS[2].isoformat(),
+            "cash_div": cash, "cash_div_tax": cash, "stk_div": 0.2,
+            "stk_bo_rate": 0.2, "stk_co_rate": None,
+        }]),
+    )
+    source_id = store.read_events(dt.date(2026, 1, 2)).iloc[0]["record_id"]
+    notice = tmp_path / "sources/bonus-notice.pdf"
+    notice.parent.mkdir()
+    notice.write_bytes(b"issuer: bonus shares, zero cash, holder-dependent tax on sale")
+    review = {
+        "review_version": 4,
+        "window_start": SESSIONS[0].isoformat(), "window_end": SESSIONS[-1].isoformat(),
+        "coverage_complete": True, "source_approval_ref": "rights-review",
+        "dividend_coverage_complete": True, "dividend_source_approval_ref": "dividend-review",
+        "special_action_coverage_complete": True, "special_source_approval_ref": "special-review",
+        "exclusions": [], "special_exclusions": [], "same_day_resolutions": [],
+        "pure_share_zero_cash_resolutions": [] if cash is not None else [{
+            "instrument": "688466.XSHG", "ex_date": SESSIONS[1].isoformat(),
+            "source_record_id": source_id,
+            "expected_cash_div_after_tax_per_share": 0,
+            "expected_stock_div_per_share": 0.2,
+            "issuer_notice_date": "2026-01-02",
+            "source_document_path": "sources/bonus-notice.pdf",
+            "source_document_sha256": file_sha256_bytes(notice.read_bytes()),
+        }],
+    }
+    review_path = tmp_path / "corporate-action-review-v4.json"
+    review_path.write_text(json.dumps(review), encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("publish_backtest_market_data", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    with pytest.raises(ContractError, match="bonus-share tax"):
+        module._corporate_action_events_frame(
+            dividend_root, SESSIONS[0], SESSIONS[-1], SESSIONS, review_path,
+        )
+
+
+def test_v4_rejects_unexplained_adjustment_factor_change_before_publication(tmp_path: Path) -> None:
+    """A missing vendor dividend cannot be certified by a coverage boolean alone."""
+    _canonical_bars(tmp_path, SESSIONS)
+    directory = tmp_path / "canonical" / "bars_daily" / "v2"
+    for index, session in enumerate(SESSIONS):
+        path = directory / f"date={session.isoformat()}" / "data.parquet"
+        frame = pd.read_parquet(path)
+        frame["adj_factor"] = 1.0
+        if index == 1:
+            frame.loc[frame["instrument"] == "600000.XSHG", "adj_factor"] = 1.03
+        if index == 2:
+            frame.loc[frame["instrument"] == "600000.XSHG", "adj_factor"] = 1.03
+        frame.to_parquet(path, index=False)
+        _reseal_canonical_bars(tmp_path, session)
+    spec = importlib.util.spec_from_file_location("publish_backtest_market_data", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    panel = pd.DataFrame([
+        {"event_type": "dividend_coverage", "instrument": "__DIVIDEND_COVERAGE__",
+         "ex_date": None},
+        {"event_type": "rights_issue_coverage", "instrument": "__RIGHTS_COVERAGE__",
+         "ex_date": None},
+    ])
+    with pytest.raises(ContractError, match="unexplained adjustment-factor change.*600000.XSHG"):
+        module._validate_adjustment_event_coverage(tmp_path, SESSIONS, panel)
+
+    panel.loc[len(panel)] = {"event_type": "dividend", "instrument": "600000.XSHG",
+                             "ex_date": SESSIONS[1].isoformat()}
+    module._validate_adjustment_event_coverage(tmp_path, SESSIONS, panel)
+
+    # An ex-date during a suspension may only be visible in a later bar.
+    panel.loc[2, "ex_date"] = SESSIONS[1].isoformat()
+    first = directory / f"date={SESSIONS[1].isoformat()}" / "data.parquet"
+    frame = pd.read_parquet(first)
+    frame = frame.loc[frame["instrument"] != "600000.XSHG"]
+    frame.to_parquet(first, index=False)
+    _reseal_canonical_bars(tmp_path, SESSIONS[1])
+    module._validate_adjustment_event_coverage(tmp_path, SESSIONS, panel)
+
+
+def test_v4_main_blocks_missing_action_before_any_dataset_publish(tmp_path: Path) -> None:
+    _canonical_bars(tmp_path, SESSIONS)
+    for session in SESSIONS:
+        path = tmp_path / "canonical" / "bars_daily" / "v2" / f"date={session}" / "data.parquet"
+        frame = pd.read_parquet(path)
+        frame["adj_factor"] = 1.0
+        if session > SESSIONS[0]:
+            frame.loc[frame["instrument"] == "600000.XSHG", "adj_factor"] = 1.03
+        frame.to_parquet(path, index=False)
+        _reseal_canonical_bars(tmp_path, session)
+    review = tmp_path / "corporate-action-review.json"
+    review.write_text(json.dumps({
+        "window_start": SESSIONS[0].isoformat(), "window_end": SESSIONS[-1].isoformat(),
+        "coverage_complete": True, "source_approval_ref": "rights-review",
+        "dividend_coverage_complete": True, "dividend_source_approval_ref": "dividend-review",
+        "exclusions": [],
+    }), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--data-root", str(tmp_path),
+         "--dividend-root", str(tmp_path / "dividend-store"),
+         "--contract-version", "4", "--rights-issue-exclusions-json", str(review),
+         "--start", SESSIONS[0].isoformat(), "--end", SESSIONS[-1].isoformat()],
+        capture_output=True, text=True,
+    )
+    assert result.returncode != 0
+    assert "unexplained adjustment-factor change for 600000.XSHG" in result.stderr
+    assert not (tmp_path / "backtest_market_data").exists()
+
+
+def test_v4_factor_check_accepts_source_event_with_pre_window_record_date(tmp_path: Path) -> None:
+    from uq.contracts.dividend_events import DividendEventStore
+
+    _canonical_bars(tmp_path, SESSIONS)
+    for session in SESSIONS:
+        path = tmp_path / "canonical" / "bars_daily" / "v2" / f"date={session}" / "data.parquet"
+        frame = pd.read_parquet(path)
+        frame["adj_factor"] = 1.0
+        if session > SESSIONS[0]:
+            frame.loc[frame.instrument.eq("600000.XSHG"), "adj_factor"] = 1.03
+        frame.to_parquet(path, index=False)
+        _reseal_canonical_bars(tmp_path, session)
+    dividend_root = tmp_path / "dividend-store"
+    DividendEventStore(dividend_root).publish(
+        ann_date=dt.date(2026, 1, 2), source="test:dividend",
+        source_fetched_at=dt.datetime(2026, 1, 2, 9, tzinfo=dt.timezone(dt.timedelta(hours=8))),
+        frame=pd.DataFrame([{
+            "ts_code": "600000.SH", "end_date": "2025-12-31", "div_proc": "实施",
+            "ann_date": "2026-01-02", "imp_ann_date": "2026-01-02",
+            "record_date": "2026-01-02", "ex_date": SESSIONS[1].isoformat(),
+            "pay_date": SESSIONS[2].isoformat(), "div_listdate": None,
+            "cash_div": 0.1, "cash_div_tax": 0.1, "stk_div": 0.0,
+            "stk_bo_rate": 0.0, "stk_co_rate": 0.0,
+        }]),
+    )
+    review = tmp_path / "corporate-action-review.json"
+    review.write_text(json.dumps({
+        "window_start": SESSIONS[0].isoformat(), "window_end": SESSIONS[-1].isoformat(),
+        "coverage_complete": True, "source_approval_ref": "rights-review",
+        "dividend_coverage_complete": True, "dividend_source_approval_ref": "dividend-review",
+        "exclusions": [],
+    }), encoding="utf-8")
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--data-root", str(tmp_path),
+         "--dividend-root", str(dividend_root),
+         "--contract-version", "4", "--rights-issue-exclusions-json", str(review),
+         "--start", SESSIONS[0].isoformat(), "--end", SESSIONS[-1].isoformat()],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    manifest = json.loads(result.stdout)
+    assert manifest["row_counts"]["corporate_action_events"] == 2
+
+
+@pytest.mark.parametrize(
+    ("stock_total", "bonus_rate", "capitalization_rate", "expected_error"),
+    [(0.0, None, None, None), (0.0, 0.1, None, "incomplete or inconsistent"),
+     (0.4, 0.4, None, "bonus-share tax"),
+     (0.4, 0.2, 0.1, "incomplete or inconsistent"),
+     (0.4, None, None, "incomplete or inconsistent"),
+     (0.4, None, 0.2, "incomplete or inconsistent"),
+     (0.4, None, 0.4, None)],
+)
+def test_v4_reconciles_explicit_stock_total_with_optional_components(
+    tmp_path: Path, stock_total: float, bonus_rate: float | None,
+    capitalization_rate: float | None, expected_error: str | None,
+) -> None:
+    from uq.contracts.dividend_events import DividendEventStore
+
+    announcement = dt.date(2026, 1, 2)
+    root = tmp_path / "dividends"
+    DividendEventStore(root).publish(
+        ann_date=announcement, source="test:dividend",
+        source_fetched_at=dt.datetime(2026, 1, 2, 9, tzinfo=dt.timezone(dt.timedelta(hours=8))),
+        frame=pd.DataFrame([{
+            "ts_code": "600000.SH", "end_date": "2025-12-31", "div_proc": "实施",
+            "ann_date": announcement.isoformat(), "imp_ann_date": announcement.isoformat(),
+            "record_date": SESSIONS[0].isoformat(), "ex_date": SESSIONS[1].isoformat(),
+            "pay_date": SESSIONS[2].isoformat(),
+            "div_listdate": SESSIONS[2].isoformat(),
+            "cash_div": 0.1, "cash_div_tax": 0.1, "stk_div": stock_total,
+            "stk_bo_rate": bonus_rate, "stk_co_rate": capitalization_rate,
+        }]),
+    )
+    review = tmp_path / "review.json"
+    review.write_text(json.dumps({
+        "window_start": SESSIONS[0].isoformat(), "window_end": SESSIONS[-1].isoformat(),
+        "coverage_complete": True, "source_approval_ref": "rights-test",
+        "dividend_coverage_complete": True, "dividend_source_approval_ref": "dividend-test",
+        "exclusions": [],
+    }), encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("publish_backtest_market_data", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    if expected_error is not None:
+        with pytest.raises(ContractError, match=expected_error):
+            module._corporate_action_events_frame(root, SESSIONS[0], SESSIONS[-1], SESSIONS, review)
+        return
+    panel = module._corporate_action_events_frame(root, SESSIONS[0], SESSIONS[-1], SESSIONS, review)
+    dividends = panel.loc[panel.event_type.eq("dividend")]
+    assert len(dividends) == 1
+    assert dividends.iloc[0]["stock_div_per_share"] == stock_total
+    assert dividends.iloc[0]["cash_div_after_tax"] == 0.1
 
 
 @pytest.mark.parametrize("missing_ex_date", [None, float("nan")])

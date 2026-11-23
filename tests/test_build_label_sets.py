@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -19,6 +20,8 @@ import pytest
 
 from uq.contracts.artifacts import QualityReportStore
 from uq.contracts.canonical_v2 import CanonicalV2Store, file_sha256_bytes
+from uq.contracts.index_membership import IndexMembershipStore
+from uq.contracts.model_layer import sha256_json
 from uq.contracts.schema import load_schema
 from uq.contracts.tushare_dependency import TushareDependencyStore
 from uq.errors import ContractError
@@ -42,6 +45,7 @@ def _publish_bars(
     listing_dates=None,
     open_offset=0.1,
     skip_pairs=(),
+    null_adjustment_instruments=(),
 ):
     schema = load_schema("config/schemas/bars_daily.v2.yaml")
     rows = []
@@ -55,7 +59,7 @@ def _publish_bars(
                 "open": close - open_offset, "high": close + 0.2, "low": close - 0.2,
                 "close": close, "volume": 10000.0, "amount": 100000.0,
                 "status": "trading", "limit_up": close * 1.1, "limit_down": close * 0.9,
-                "adj_factor": 1.0,
+                "adj_factor": float("nan") if instrument in null_adjustment_instruments else 1.0,
             })
     frame = pd.DataFrame(rows)
     store = CanonicalV2Store(root)
@@ -121,9 +125,12 @@ def _calendar_cli_args(tmp_path):
 
 
 def _run(tmp_path, monkeypatch, *, start="2026-01-05", end="2026-01-20", instrument=None,
-         listing_dates=None, combined=False, delisting_dates=None):
+         listing_dates=None, combined=False, delisting_dates=None, mutate_bars=None,
+         null_adjustment_instruments=(), extra_args=()):
     bars_root = tmp_path / "bars"
-    _publish_bars(bars_root)
+    _publish_bars(bars_root, null_adjustment_instruments=null_adjustment_instruments)
+    if mutate_bars is not None:
+        mutate_bars(bars_root)
     _patch_listing_dates(monkeypatch, listing_dates)
     out = tmp_path / "report.json"
     argv = [
@@ -136,9 +143,60 @@ def _run(tmp_path, monkeypatch, *, start="2026-01-05", end="2026-01-20", instrum
         argv += ["--instrument", instrument]
     if combined:
         argv += ["--combined"]
+    argv += list(extra_args)
     code = module.main(argv)
     report = json.loads(out.read_text()) if out.is_file() else None
     return code, report
+
+
+def test_v2_label_publication_refuses_a_missing_bound_quality_report(tmp_path, monkeypatch):
+    def remove_report(root: Path) -> None:
+        first = root / "canonical/bars_daily/v2/date=2026-01-05/manifest.json"
+        manifest = json.loads(first.read_text(encoding="utf-8"))
+        shutil.rmtree(root / "reports/canonical_v2" / manifest["generation_id"])
+
+    with pytest.raises(ContractError, match="missing quality report"):
+        _run(tmp_path, monkeypatch, mutate_bars=remove_report)
+
+
+def test_audited_membership_selects_only_bound_names_before_labeling(tmp_path, monkeypatch):
+    membership_root = tmp_path / "membership"
+    store = IndexMembershipStore(membership_root)
+    store.publish(
+        universe_id="csi-all", index_code="000985.CSI", source="test-index-weight",
+        source_fetched_at=datetime(2026, 1, 2, tzinfo=timezone.utc),
+        snapshot_date=date(2026, 1, 2), publish_lag_days=0,
+        trading_days=[day.date() for day in DATES],
+        members=pd.DataFrame({"instrument": ["600000.XSHG"]}),
+    )
+    manifest = store.read_manifest("csi-all", date(2026, 1, 2))
+    audit = {
+        "kind": "tushare_factor_source_coverage_audit", "record_version": 6,
+        "year": 2026,
+        "daily_coverage": [{"session_date": day.date().isoformat()} for day in DATES],
+        "membership_coverage": {
+            "membership_root": str(membership_root), "universe_id": "csi-all",
+            "snapshots": {"2026-01-02": {
+                "generation_id": manifest["generation_id"],
+                "members_checksum_sha256": manifest["members_artifact"]["checksum_sha256"],
+                "visible_from": manifest["visible_from"],
+            }},
+        },
+    }
+    audit["generation_id"] = sha256_json(audit)
+    audit_path = tmp_path / "membership-audit.json"
+    audit_path.write_text(json.dumps(audit), encoding="utf-8")
+    code, report = _run(
+        tmp_path, monkeypatch, combined=True,
+        null_adjustment_instruments={"000001.XSHE"},
+        extra_args=(
+            "--membership-root", str(membership_root), "--universe-id", "csi-all",
+            "--membership-audit-report", str(audit_path),
+        ),
+    )
+    assert code == 0 and report["published"] == 1 and report["refused"] == 0
+    assert report["instruments_considered"] == 1
+    assert report["membership_selection"]["membership_audit_generations"]["2026"] == audit["generation_id"]
 
 
 def test_publishes_one_label_set_per_instrument(tmp_path, monkeypatch):

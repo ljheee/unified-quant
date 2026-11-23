@@ -98,6 +98,10 @@ def screen_factor_panel(
     if label_frame.duplicated(["instrument", "decision_date"]).any():
         raise ContractError("factor labels contain duplicate instrument/date keys")
     label_frame = label_frame.loc[label_frame["decision_date"].isin(dates)].reset_index(drop=True)
+    # A full-panel equality mask inside each feature/day and pair/day loop scans
+    # every row thousands of times on an annual universe. Partition once and
+    # reuse each day's cross-section for both turnover and collinearity.
+    work_by_day = {day: group for day, group in work.groupby("decision_date", sort=False)}
 
     daily_rows: list[dict[str, Any]] = []
     summaries: list[dict[str, Any]] = []
@@ -111,11 +115,13 @@ def screen_factor_panel(
             horizon_sessions=horizon_sessions,
             hac_lags=lags,
         )
+        eligible_by_day = {day: group for day, group in eligible.groupby("decision_date", sort=False)}
+        empty_eligible = eligible.iloc[0:0]
         feature_daily: list[dict[str, Any]] = []
         previous_selection: set[str] | None = None
         previous_date_index: int | None = None
         for date_index, day in enumerate(dates):
-            cross_section = eligible.loc[eligible["decision_date"] == day]
+            cross_section = eligible_by_day.get(day, empty_eligible)
             ordered = cross_section.sort_values(
                 ["score", "instrument"], ascending=[False, True], kind="mergesort"
             )
@@ -188,7 +194,10 @@ def screen_factor_panel(
     for left, right in combinations(feature_names, 2):
         correlations: list[float] = []
         for day in dates:
-            cross_section = work.loc[work["decision_date"] == day, [left, right]].dropna()
+            day_frame = work_by_day.get(day)
+            if day_frame is None:
+                continue
+            cross_section = day_frame[[left, right]].dropna()
             if len(cross_section) < 3 or cross_section[left].nunique() < 2 or cross_section[right].nunique() < 2:
                 continue
             ranks = cross_section.rank(method="average")

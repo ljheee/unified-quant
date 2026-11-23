@@ -5,7 +5,12 @@ import pytest
 
 from uq.backtest.engine import BacktestEngine, BacktestResultStore
 from uq.backtest.execution_facts import ExecutionFactsStore, facts_binding
-from uq.backtest.corporate_actions import ACTION_EVENT_COLUMNS, dividend_coverage_row, rights_issue_coverage_row
+from uq.backtest.corporate_actions import (
+    ACTION_EVENT_COLUMNS, dividend_coverage_row, rights_issue_coverage_row,
+    special_action_coverage_row, special_action_exclusion_row,
+    dividend_resolution_coverage_row,
+    pure_share_cash_coverage_row,
+)
 from uq.contracts.model_layer import ModelContractLoader
 from uq.errors import ContractError
 from uq.evaluation.exposures import calculate_position_exposures
@@ -116,13 +121,14 @@ def _inputs(root):
     return config, prices, facts, events
 
 
-def _config_with_events(root, config, events):
+def _config_with_events(root, config, events, *, dataset_version="2.0.0"):
     from uq.contracts.model_layer import model_manifest_identities
 
     published = BacktestMarketDatasetStore(root).publish(
         events, dataset_type="corporate_action_events",
         window_start=pd.Timestamp(DAYS[0]).date(), window_end=pd.Timestamp(DAYS[-1]).date(),
         sources={"fixture": "synthetic-company-action-fixture"}, producer="test",
+        dataset_version=dataset_version,
     )
     changed = dict(config)
     changed["corporate_action_binding"] = {
@@ -260,6 +266,148 @@ def test_v4_refuses_targets_in_reviewed_rights_exclusion_panel(tmp_path):
             weight_partitions={DAYS[0]: pd.DataFrame({"instrument": [NAME], "weight": [.1]})},
             price_panel=prices, execution_facts=facts, corporate_action_events=events,
         )
+
+
+def test_v4_special_action_panel_is_versioned_and_excludes_reviewed_targets(tmp_path):
+    config, prices, facts, events = _inputs(tmp_path)
+    events = events.loc[events.event_type.ne("dividend")].copy()
+    special = [
+        special_action_coverage_row(
+            start_date=DAYS[0], end_date=DAYS[-1], source_approval_ref="special-review",
+        ),
+        special_action_exclusion_row(
+            instrument=NAME, ex_date=DAYS[2], source_announcement_date=DAYS[1],
+            source_record_id="f" * 64, source_approval_ref="special-review",
+            reason="bankruptcy_restructuring", start_date=DAYS[0], end_date=DAYS[-1],
+        ),
+    ]
+    events = pd.concat([events, pd.DataFrame(special, columns=ACTION_EVENT_COLUMNS)],
+                       ignore_index=True)[ACTION_EVENT_COLUMNS]
+    with pytest.raises(ContractError, match="legacy action panel"):
+        BacktestMarketDatasetStore(tmp_path).publish(
+            events, dataset_type="corporate_action_events",
+            window_start=pd.Timestamp(DAYS[0]).date(), window_end=pd.Timestamp(DAYS[-1]).date(),
+            sources={"fixture": "special"}, producer="test",
+        )
+    config = _config_with_events(tmp_path, config, events, dataset_version="3.0.0")
+    binding = config["corporate_action_binding"]
+    readback = BacktestMarketDatasetStore(tmp_path).read_frame(
+        binding["dataset_generation_id"], binding["data_checksum_sha256"],
+        dataset_type="corporate_action_events",
+    )
+    pd.testing.assert_frame_equal(readback, events.sort_values(
+        ["event_type", "event_id", "instrument"], kind="mergesort"
+    ).reset_index(drop=True), check_dtype=False)
+    with pytest.raises(ContractError, match="excluded for the window"):
+        BacktestEngine(tmp_path).run(
+            config=config, portfolio_definition={"generation_id": "b" * 64},
+            weight_partitions={DAYS[0]: pd.DataFrame({"instrument": [NAME], "weight": [.1]})},
+            price_panel=prices, execution_facts=facts, corporate_action_events=events,
+        )
+
+
+def test_v4_special_action_panel_preserves_ordinary_dividend_accounting(tmp_path):
+    config, prices, facts, events = _inputs(tmp_path)
+    events = pd.concat([events, pd.DataFrame([
+        special_action_coverage_row(
+            start_date=DAYS[0], end_date=DAYS[-1], source_approval_ref="special-review",
+        ),
+        special_action_exclusion_row(
+            instrument="000002.XSHE", ex_date=DAYS[2],
+            source_announcement_date=DAYS[1], source_record_id="f" * 64,
+            source_approval_ref="special-review", reason="bankruptcy_restructuring",
+            start_date=DAYS[0], end_date=DAYS[-1],
+        ),
+        dividend_resolution_coverage_row(
+            start_date=DAYS[0], end_date=DAYS[-1],
+            source_approval_ref="dividend-review-2025-01", review_digest="e" * 64,
+        ),
+    ], columns=ACTION_EVENT_COLUMNS)], ignore_index=True)[ACTION_EVENT_COLUMNS]
+    with pytest.raises(ContractError, match="resolution marker mismatches"):
+        _config_with_events(tmp_path, config, events, dataset_version="3.0.0")
+    config = _config_with_events(tmp_path, config, events, dataset_version="4.0.0")
+    reviewed_config = BacktestConfigStore(tmp_path).publish(
+        {
+            **config,
+            "generation_id": "0" * 64,
+            "manifest_digest_sha256": "0" * 64,
+            "quality_report_checksum_sha256": "0" * 64,
+        },
+        quality_decision=_config_decision(),
+    )
+    assert BacktestConfigStore(tmp_path).read_manifest(
+        reviewed_config["generation_id"]
+    )["corporate_action_binding"] == config["corporate_action_binding"]
+    manifest, frames = BacktestEngine(tmp_path).run(
+        config=reviewed_config, portfolio_definition={"generation_id": "b" * 64},
+        weight_partitions={DAYS[0]: pd.DataFrame({"instrument": [NAME], "weight": [.1]})},
+        price_panel=prices, execution_facts=facts, corporate_action_events=events,
+    )
+    assert manifest["summary_metrics"]["corporate_action_event_count"] == 1
+    assert "special_action_exclusion_coverage" in set(frames["corporate_actions"]["event"])
+    assert "same_day_dividend_resolution_coverage" in set(frames["corporate_actions"]["event"])
+
+
+def test_v4_reviewed_same_day_cash_is_rounded_once_after_combining(tmp_path):
+    config, prices, facts, events = _inputs(tmp_path)
+    events.loc[events.event_type.eq("dividend"), "event_id"] = "c" * 64
+    events.loc[events.event_type.eq("dividend"), "source_record_id"] = "c" * 64
+    events.loc[events.event_type.eq("dividend"), "cash_div_after_tax"] = .9907442
+    events.loc[events.event_type.eq("dividend"), "stock_div_per_share"] = 0.
+    events.loc[events.event_type.eq("dividend"), "div_listdate"] = None
+    events = pd.concat([events, pd.DataFrame([
+        special_action_coverage_row(
+            start_date=DAYS[0], end_date=DAYS[-1], source_approval_ref="special-review",
+        ),
+        dividend_resolution_coverage_row(
+            start_date=DAYS[0], end_date=DAYS[-1],
+            source_approval_ref="dividend-review-2025-01", review_digest="e" * 64,
+        ),
+    ], columns=ACTION_EVENT_COLUMNS)], ignore_index=True)[ACTION_EVENT_COLUMNS]
+    config = _config_with_events(tmp_path, config, events, dataset_version="4.0.0")
+    _, frames = BacktestEngine(tmp_path).run(
+        config=config, portfolio_definition={"generation_id": "b" * 64},
+        weight_partitions={DAYS[0]: pd.DataFrame({"instrument": [NAME], "weight": [.1]})},
+        price_panel=prices, execution_facts=facts, corporate_action_events=events,
+    )
+    ex_date = frames["corporate_actions"].query("event == 'ex_date_receivable'")
+    assert len(ex_date) == 1
+    assert ex_date.iloc[0]["eligible_record_shares"] == 100
+    assert ex_date.iloc[0]["cash_receivable_cny"] == 99.07
+
+
+def test_v5_reviewed_pure_share_zero_cash_keeps_stock_entitlement(tmp_path):
+    config, prices, facts, events = _inputs(tmp_path)
+    events.loc[events.event_type.eq("dividend"), "cash_div_after_tax"] = 0.
+    events.loc[events.event_type.eq("dividend"), "pay_date"] = None
+    events.loc[events.event_type.eq("dividend"), "reason"] = "reviewed_pure_share_zero_cash"
+    events = pd.concat([events, pd.DataFrame([
+        special_action_coverage_row(
+            start_date=DAYS[0], end_date=DAYS[-1], source_approval_ref="special-review",
+        ),
+        dividend_resolution_coverage_row(
+            start_date=DAYS[0], end_date=DAYS[-1],
+            source_approval_ref="dividend-review-2025-01", review_digest="e" * 64,
+        ),
+        pure_share_cash_coverage_row(
+            start_date=DAYS[0], end_date=DAYS[-1],
+            source_approval_ref="dividend-review-2025-01", review_digest="f" * 64,
+        ),
+    ], columns=ACTION_EVENT_COLUMNS)], ignore_index=True)[ACTION_EVENT_COLUMNS]
+    with pytest.raises(ContractError, match="pure-share cash marker mismatches"):
+        _config_with_events(tmp_path, config, events, dataset_version="4.0.0")
+    config = _config_with_events(tmp_path, config, events, dataset_version="5.0.0")
+    _, frames = BacktestEngine(tmp_path).run(
+        config=config, portfolio_definition={"generation_id": "b" * 64},
+        weight_partitions={DAYS[0]: pd.DataFrame({"instrument": [NAME], "weight": [.1]})},
+        price_panel=prices, execution_facts=facts, corporate_action_events=events,
+    )
+    ex_date = frames["corporate_actions"].query("event == 'ex_date_receivable'")
+    assert len(ex_date) == 1
+    assert ex_date.iloc[0]["eligible_record_shares"] == 100
+    assert ex_date.iloc[0]["cash_receivable_cny"] == 0
+    assert ex_date.iloc[0]["stock_receivable_shares"] == 50
+    assert "pure_share_zero_cash_coverage" in set(frames["corporate_actions"]["event"])
 
 
 def test_v4_rejects_event_panel_different_from_bound_owning_artifact(tmp_path):

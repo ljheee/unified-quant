@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import stat
 import tempfile
 from pathlib import Path
 
@@ -9,31 +8,23 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 
-def _ensure_test_reviewer_key() -> Path:
-    path = Path(tempfile.gettempdir()) / "uq-test-reviewer-ed25519-private.pem"
-    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("00" * 32))
-    path.write_bytes(key.private_bytes(
+_KEY_DIRECTORY = tempfile.TemporaryDirectory(prefix="uq-test-reviewer-")
+
+
+def _write_test_reviewer_key(filename: str, seed: bytes) -> Path:
+    path = Path(_KEY_DIRECTORY.name) / filename
+    key = Ed25519PrivateKey.from_private_bytes(seed)
+    payload = key.private_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PrivateFormat.PKCS8,
         encryption_algorithm=serialization.NoEncryption(),
-    ))
-    os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+    )
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "wb") as target:
+        target.write(payload)
+    os.chmod(path, 0o600)
     return path
 
 
-REVIEWER_PRIVATE_KEY = _ensure_test_reviewer_key()
-
-
-def _ensure_v3_test_reviewer_key() -> Path:
-    path = Path(tempfile.gettempdir()) / "uq-test-reviewer-ed25519-v3-private.pem"
-    key = Ed25519PrivateKey.from_private_bytes(bytes.fromhex("01" * 32))
-    path.write_bytes(key.private_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PrivateFormat.PKCS8,
-        encryption_algorithm=serialization.NoEncryption(),
-    ))
-    os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
-    return path
-
-
-REVIEWER_V3_PRIVATE_KEY = _ensure_v3_test_reviewer_key()
+REVIEWER_PRIVATE_KEY = _write_test_reviewer_key("ed25519-private.pem", bytes(32))
+REVIEWER_V3_PRIVATE_KEY = _write_test_reviewer_key("ed25519-v3-private.pem", bytes([1] * 32))

@@ -1,6 +1,6 @@
 # Portfolio, Backtest, Risk Control Plane, and Paper Execution
 
-> Current behavior reference. Last checked: `2026-11-07` against the uncommitted worktree based on HEAD `e6d9e8b4c21d156edac47d3c12d153bd9320d003`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-23` against the uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
 
 ## Responsibilities and Boundaries
 
@@ -29,8 +29,10 @@ The Risk Control Plane is deliberately **not** a pipeline stage: it has no indep
 | Paper order planning | `src/uq/execution/planner.py:13` `PaperOrderPlanner.plan` |
 | Paper matching | `src/uq/execution/engine.py:18` `PaperExecutionEngine.execute` |
 | Paper portfolio state evolution | `src/uq/execution/state.py:20` `PaperPortfolioStateBuilder.build` |
+| V4 paper plan, settlement and session construction | `src/uq/execution/v4_session.py` `build_v4_order_plan`, `build_v4_paper_session` |
 | Governed market/calendar source for paper | `src/uq/execution/market_dataset_publisher.py:29` `MarketDatasetPublisher`, `src/uq/execution/market_source.py:23` `PublishedPaperMarketData` |
 | Research-chain stage adapter for paper | `src/uq/execution/stage_adapter.py:61` `PaperExecutionStageAdapter` |
+| V4 paper stage adapter using v2 stores | `src/uq/execution/v4_stage_adapter.py` `PaperV4StageAdapter.run` |
 
 ## Primary Runtime Paths
 
@@ -45,9 +47,41 @@ Portfolio v3 also implements `industry_neutral`: after score-based top-N selecti
 **Backtest v4 company actions.** v4 is additive; v1/v2/v3 manifests and their
 exclusion semantics remain unchanged. A v4 config binds a complete reviewed
 `corporate_action_events` panel for its exact date window. The panel must attest
-both dividend-source coverage and a complete rights-issue exclusion scan. A
-rights-issue instrument listed in that panel is excluded from the entire
-backtest window. Implemented dividends bind source record identity, approval
+both dividend-source coverage and a complete rights-issue exclusion scan.
+The legacy v1/v2 panel has only those claims. Dataset v3 adds a separate
+complete-window special-action scan and event rows with an ex-date, source
+announcement date, source-document SHA-256 and review reference. Any rights or
+special-action instrument listed in the panel is excluded from the entire
+backtest window. Multiple distinct special events may name the same instrument.
+Dataset v4 binds a review-v3 document and adds a complete-window same-day
+dividend-resolution marker containing that document's byte digest. A reviewed
+`sum_distinct` decision adds the listed source records; `deduplicate` keeps one
+only when the listed records have identical amounts and settlement dates. Both
+decisions require the exact latest source-record IDs, an issuer-document byte
+checksum, and a checked expected total. The publisher emits one economic
+dividend per instrument and ex-date, so the cash entitlement is rounded once
+at account level. A missing, stale or conflicting decision refuses publication;
+review v1/v2 and dataset v1/v2/v3 keep their old ambiguity refusal and identity
+rules. The review and source checks are retrospective evidence, not historical
+vendor-vintage or independent quality authorization.
+
+Review v4 adds `pure_share_zero_cash_resolutions`: each decision binds one latest
+implemented source-record ID, ex-date, issuer implementation date, exact stock
+rate, explicit zero cash and a local issuer-document SHA-256. The publisher
+checks the document bytes and rejects a missing, stale or unused decision. Only
+when both Tushare cash fields are absent and the source reports positive stock
+shares does it use that reviewed economic zero. It derives a new event identity
+from the source record and review bytes and emits a `pure_share_cash_coverage`
+marker. Dataset v5 uses a separate identity profile and requires both that
+marker and the prior same-day resolution marker. Review v1–v3 and dataset
+v1–v4 retain their previous null-cash refusal. This supports the ordinary
+holder-entitlement interpretation of reviewed pure-share issuer notices;
+company repurchase accounts, where stated, do not receive that entitlement.
+The v4 config and result keep their existing schema because their immutable
+panel generation/checksum binding selects the event-panel semantics; old panels
+remain readable under their original versions.
+
+Implemented dividends bind source record identity, approval
 reference, announcement/implementation visibility, record/ex/pay/list dates,
 and after-tax cash plus stock shares. Entitlement uses end-of-session record-date
 shares. Cash and stock receivables enter NAV on the ex-date but cannot fund
@@ -55,10 +89,15 @@ orders; cash becomes spendable on the first governed session on/after pay date.
 Stock is valued on ex-date, transfers to holdings on the first governed session
 on/after listing date, and remains unsellable that session under day-start T+1.
 Fractional stock entitlements, missing dates, incomplete coverage, or invalid
-event bindings fail closed. The result publishes a separate company-action
+event bindings fail closed. A v3 panel lacking the special coverage marker, a
+legacy panel carrying special rows, an out-of-window special ex-date, a late
+announcement or an invalid event identity is rejected. The result publishes a separate company-action
 ledger and terminal receivable summary. This models reviewed dividend cash/stock
 events; it does not model rights subscriptions, taxes beyond the supplied
-after-tax amount, or live corporate-action corrections. See
+after-tax amount, or live corporate-action corrections. The 2023-07-17
+`688466.XSHG` bonus-share notice specifically makes tax depend on investor
+type and, for domestic individuals and funds, holding period at sale; an
+economic-zero cash review alone cannot account for that later liability. See
 `src/uq/backtest/corporate_actions.py`, `src/uq/backtest/engine_v3.py` (`run_v4`),
 and `tests/test_backtest_v4_corporate_action_engine.py`.
 The public v4 engine entry point re-reads the config-bound immutable event
@@ -67,8 +106,42 @@ The v4 accounting function independently checks that the supplied in-memory
 panel has the same logical generation as the binding before computing NAV.
 The offline market-data publisher rejects an implemented dividend with no
 `ex_date` before accepting a complete-coverage attestation; it cannot silently
-drop that source row. The v4 engine rejects target weights naming a reviewed
-rights-exclusion instrument.
+drop that source row. Every canonical bars partition consumed by this publisher
+now passes manifest-version dispatch, partition and schema identity, schema-file
+checksum, Parquet byte checksum, and schema/row validation. Manifest v2 also
+requires its bound passed quality report; directory, manifest, data and v2 report
+paths reject symlinks. Failure occurs before any window dataset is published.
+This verifies stored bytes and local review bindings, not historical vendor
+availability or independent approval of a test-key report. Before publishing
+any v4 window dataset, the publisher also scans
+canonical `adj_factor` across each security's consecutive available bars and
+requires a verified implemented source ex-date in that interval or an explicit
+rights/special exclusion whenever the factor changes. A source event whose record date
+precedes the backtest window can explain a later factor change without creating
+a new entitlement for the backtest account. This catches a dividend absent from the
+disclosure store even if a review document says coverage is complete, and fails
+before partial calendar/suspension publication. The first observed bar in a
+window has no prior factor in this check; a complete independent source review
+remains necessary. When a source explicitly reports zero stock distribution,
+the publisher allows blank bonus/capitalization component fields. For a
+positive stock total, the reported components must be nonnegative and sum to
+that total; an unknown component could conceal taxable bonus shares. Cash
+remains mandatory unless review v4 explicitly
+resolves both blank cash fields for a positive-share event; partial cash data
+and unmatched decisions fail closed. A positive bonus-share component is
+rejected before publication even if cash is explicitly zero or review v4
+proposes a zero-cash decision: the v4 account has no investor-specific tax
+policy for a liability that may arise on sale. Capitalization shares with
+reviewed zero cash retain the existing path. Multiple
+different implemented records on the same instrument/ex-date also remain
+ambiguous until their economic relationship is established. The v4 engine rejects target weights naming any reviewed
+rights/special-exclusion instrument. `scripts/publish_backtest_market_data.py`
+accepts `--corporate-action-review-json` for strict review-v2/v3/v4 documents;
+each special source path must be relative to the review file, have no symlink
+under that directory and match the declared SHA-256 before any dataset is
+published. The publisher omits all ordinary dividend rows for a reviewed
+special-exclusion instrument. The review marker is an attestation, not
+independent proof that every special event or historical vendor version was found.
 
 **Backtest v3 risk controls.** The reviewed config may set `risk_constraints.max_drawdown_stop` and/or `risk_constraints.volatility_target`. Drawdown is measured from the highest close-marked NAV since the run began; crossing the configured threshold latches a stop, replaces desired weights with cash, and retries liquidation on each later session. Volatility targeting estimates sample standard deviation from completed daily portfolio returns over the configured lookback, annualizes by `sqrt(252)`, and scales target weights by `min(1, target / estimate)` only after the minimum history is available. It never increases exposure. Both controls are visible in daily metrics and summary fields. The stop cannot promise immediate liquidation when price bands, suspensions, participation or turnover prevent a fill. These are reviewed backtest/replay controls and do not replace the separate Risk Control Plane's policy/state/action governance or prove live risk.
 
@@ -76,18 +149,161 @@ rights-exclusion instrument.
 `BacktestEngine.run(..., terminal_liquidation=True)` after requiring two sessions after
 the final OOS decision: one to execute its target at the next open, and a later one
 to attempt selling all remaining day-start shares at the final open. The attempt uses
-the same v3 price bands, T+1, suspension, participation, risk and fee rules; it is not
+the reviewed v3/v4 price bands, T+1, suspension, participation, risk and fee rules; it is not
 a bypass or guaranteed fill. The `walk_forward_continuous_backtest` receipt version 2
 binds the decision/execution dates, remaining close-marked holdings value and any
 unfilled statuses, and sets `terminal_liquidation` only when the final holdings value
-is zero. Version 1 receipts remain readable and retain their prior no-liquidation
-semantics. This is a post-OOS diagnostic session and is not counted as an OOS decision.
+is zero. Version 3 binds the v4 event panel and its accounting policy, carries
+cash/stock receivables across folds, and reports both terminal claim values;
+`terminal_liquidation` requires holdings and both claims to be zero. Version 1
+receipts remain readable and retain their prior no-liquidation semantics. This
+is a post-OOS diagnostic session and is not counted as an OOS decision.
 
 **Valuing a held name across a suspension.** A per-session vendor panel carries only the rows the vendor returned, so a genuinely suspended name can have *no row at all*. The engine keeps a `last_close` map for ordinary suspended-day valuation, distinct from the execution facts' `limit_reference_price` used for the next limit test. On a v4 ex-date with a reviewed dividend event, a suspended holding or stock receivable uses that published limit reference for valuation, even when the price panel has no row; the reference becomes the following suspended sessions' last close. Exposure reconstruction applies the same rule and checks the published NAV. A held name with an unusable close and no valid suspension/reference basis fails closed.
 
 **Risk.** `PortfolioPublicationRiskGate.gate` writes policy, optional state, decision and event evidence **before** deciding, then refuses publication unless the action is executable. Two action sets exist and are deliberately allowlist-shaped: `EXECUTABLE_ACTIONS = {allow, warn}` for portfolio publication and `ORDER_GATE_EXECUTABLE_ACTIONS = {allow, warn, resize}` for orders. A `resize` order is executed only as an allowed-shares constraint. Listing the executable set rather than the blocked set means `de_risk`, `flatten`, `halt_strategy`, `escalate_review`, or any action added to the enum later blocks the order instead of executing unexamined.
 
 **Paper execution.** `PaperOrderPlanner` requires `sell_before_buy`, `enforce_t1` and no partial fills to be configured, refuses a config that contradicts them, produces an all-or-none plan, and `PaperExecutionEngine.execute` fills it against governed market data with an explicit reject taxonomy (`risk_blocked`, `suspended`, `limit_up`, `limit_down`, `insufficient_cash`, `t1_not_sellable`, `no_market_data`, `lot_size`, …). `PaperPortfolioStateBuilder` then produces the next state, reconciling buys, sellable quantities, average cost and cash.
+
+`execution/corporate_action_book.py` now provides the v4 entitlement transition
+component. `from_bound_panels` reads the calendar and company-action panel
+through `BacktestMarketDatasetStore`, verifies their generation/checksum, then
+normalizes the event schedule. Independent review of the panel remains the
+publishing chain's responsibility. Its closed-session snapshot binds the
+event panel and can be restored across folds; restoration checks the snapshot
+checksum, recorded shares and pending claims against the schedule. Record-date
+shares are locked after fills; ex-date cash and share claims remain nonspendable;
+cash is released on the first governed pay-date session, while listed shares
+are returned as a T+1-locked inventory delta. Sessions must advance in the
+governed calendar, and fractional shares fail before state mutation. This
+component shares v4 backtest cent rounding and event timing.
+`open_portfolio_session` applies those deltas to spendable cash and day-open
+holdings: prior-session buy locks expire, newly listed bonus shares have zero
+incremental acquisition cost, and their shares are locked for the listing
+session. A surviving holding's average cost is diluted across its new total
+shares; shares delivered after the record-date holding was sold start with
+zero cost. Invalid opening cash/holdings do not advance the book; a failed
+derived settlement restores its closed state. The caller still has to persist
+the close-session snapshot after order fills. The v2 state store can persist
+and restore that snapshot against the owning event panel. A separate v4 stage
+adapter publishes a synthetic continuous v2 chain. Research requests v9/v10 select
+that adapter; earlier executable requests retain the v1 adapter.
+`tests/test_paper_corporate_action_book.py` covers the transition and source
+binding; `tests/test_paper_execution_v2_stores.py` covers signed v2 publication
+and readback with synthetic panels. CLI request routing and paper/backtest
+reconciliation remain outstanding.
+
+`execution/v4_session.py::build_v4_paper_session` constructs one v2 result and
+next state from a published v2 config/plan, target weights, decision/execution
+bars, reviewed action book and execution facts. It seeds the first record date
+or restores the preceding closed book, settles cash and listed shares before
+fills, checks day-open sellable shares, applies fees to average cost, closes the
+action book and values both holdings and unpaid stock claims. The result draft
+is published and read through `ExecutionResultV2Store` before its state manifest
+can name that immutable result; `PaperPortfolioStateV2Store` then independently
+replays the transition. Synthetic owning-store tests cover ordinary fills and
+cash payment plus bonus-share listing on the execution session, and a two-day
+continuation that restores the prior published snapshot before payment and
+listing. `build_v4_order_plan` settles a separate bound book before planning,
+so cash released on pay date and listing-day T+1 locks affect order sizing.
+`PaperOrderPlanner.plan` refuses a v2 call without settled holdings. The
+two-session `PaperV4StageAdapter.run` test publishes and reads all four v2
+families per session, restores the previous action book, and retries the same
+immutable chain. It rejects a gap in decision sessions before publication.
+Research requests v9/v10 and paper template v3 route this adapter through the CLI.
+The paper window is declared separately from the training/validation window;
+its governed market, event, action-calendar and execution-facts inputs must
+agree on the paper sessions. A full research execute with real published inputs
+and paper/backtest reconciliation is still outstanding.
+
+`execution/market_source.py::PublishedPaperV4MarketData` now reads a whole-window
+`corporate_action_events` panel and a separate owning `calendar` dataset through
+their owning store, and reads the complete execution-facts dataset through
+`ExecutionFactsStore`. It requires the owning calendar and execution-facts dates
+to match every governed paper session and all dataset windows to match the
+paper window. It exposes the panel-listed rights and special-action
+exclusion instruments to the order planner, and constructs the entitlement
+book. Its event-panel binding has the v4 backtest shape. Calling the v1
+`corporate_action_binding` path raises a contract error, so the existing v1
+paper stage cannot silently run with v4 semantics. Requests v9/v10 wire this source
+into the v2 stage; independent quality review remains required.
+
+`MarketDatasetPublisher.read_manifest` validates each paper market family against
+its schema, recomputes the manifest digest and content generation, and checks
+the requested partition date. `read_partition_frame` rejects in-store symlinks,
+checks the Parquet byte digest and row/column metadata, and compares a calendar
+payload's exact session list with its manifest. This protects the bindings
+returned to the paper source from an altered market manifest or calendar frame;
+the paper source reads the calendar frame before serving its session list.
+The v2 config store now also reads the bound decision and execution bars,
+governed paper calendar, and execution-day suspension snapshot before it
+accepts a config; downstream v2 reads traverse that config. It requires the
+paper calendar to equal the action calendar session for session, and each bar
+partition's declared window to match that calendar. Both bars bindings must
+name all eight paper execution fields, and the partition payload must also
+contain `instrument`. The v2 result store also replays each fill from the
+bound execution-day bars, suspension snapshot, reviewed rights exclusion set,
+published order plan and opening cash independently settled from the initial
+or preceding state; a rehashed, signed result with a self-consistent but
+different execution price or inflated opening cash fails publication and
+readback. The same settlement function is used by result and state validation;
+the continuation test covers a dividend becoming spendable on its pay session.
+This replay uses the bar price bands; execution-facts price limits are not yet
+cross-checked against those bands. The unimplemented v2 stage must still use
+the bound bytes when producing fills and NAV.
+
+The four paper `.v2.json` schemas (`execution_config`, `order_plan`,
+`execution_result`, `paper_portfolio_state`) define a separate lineage with the
+v4 event-panel, owning-calendar and execution-facts binding shapes, separate
+decision-session and execution-session bars bindings, and the six fixed company-action timing rules
+already used by the v4 backtest.
+Continuation bindings name `paper_portfolio_state_v2`, and a new state binds
+`execution_result_v2`. The state carries the closed action-book snapshot,
+session action ledger, spendable cash, both pending claims, holdings value and
+NAV. The v2 state also carries sorted per-instrument `valuation_prices` for
+every held name or outstanding stock claim, so a later suspended session can
+recover the prior marked price without trying to infer individual prices from
+one aggregate claim value. The v2 state reader checks held market values and
+stock-claim value against those prices, then reads bound execution-session bars,
+execution facts and the prior state price list to reproduce the v4 suspended
+ex-date and carry-forward valuation rule (`execution/v4_valuation.py`). A
+forged price list therefore fails even when its internal sums reconcile.
+`ModelContractLoader.validate` dispatches each paper family by
+`contract_version`, checks the action-book checksum and panel/date binding,
+reconciles recorded shares with same-date ledger rows, and checks claim totals
+and `NAV = cash + cash claim + stock claim value + holdings value`. These are
+manifest-level checks; market-price and event-schedule verification still need
+the owning v2 reader. V1 fixtures retain their original schema and identity.
+The legacy stores still publish and read only v1 under their v1 review
+policies. They reject v2 publication before risk or quality side effects and
+reject manually inserted v2 manifests on read. The separate
+`ExecutionConfigV2Store`, `OrderPlanV2Store`, `ExecutionResultV2Store` and
+`PaperPortfolioStateV2Store` publish into versioned directories under active,
+passed-only v2 review policies. Their read paths verify the signed report,
+upstream versioned partition, action panel, owning calendar, execution facts,
+and bound paper market/calendar/suspension partitions; result reads
+recompute frame aggregates and closing cash, and state reads replay the closed
+action-book snapshot, require the complete session action ledger, and reconcile
+cash, NAV and holdings value with the result, holdings payload and bound market
+valuation. The v2 state publisher and reader also reconstruct the one-session
+transition from the config's initial holdings or the verified predecessor state:
+they settle due cash and listed shares, expire prior T+1 locks, check filled
+sells against day-open sellable inventory, apply fills and fees to cost basis,
+then compare each closing holding, record-date entitlement and action ledger.
+An initial state must start on the first session of its bound action calendar;
+continuation must use a predecessor closed on the decision session, followed by
+the next governed execution session. A later initial start cannot reconstruct
+earlier entitlements from the v2 initial-state contract and is rejected.
+`tests/test_paper_execution_v2_stores.py` demonstrates that a self-consistent
+but incorrect average cost, buy lock or rehashed record-date entitlement is
+rejected before publication or transition acceptance. A test-mode
+review key supports engineering verification only; production mode rejects it.
+Research request v9 now routes the directly tested v4 stage adapter, and the
+evaluation subsystem can compare a published v2 paper chain with a published
+v4 backtest across fills and account balances. The full research execute path
+and raw market/facts/cost parity remain to be verified before a strategy
+comparison. The bound execution-session bars have an owning read; v1 paper
+contracts and readers keep their original accounting.
 
 ## Multiple Implementations / Entry Points
 
@@ -229,12 +445,18 @@ A `ConfigPublicationBinding` is single-use: once it has authorized a config publ
 - Publishing a risk decision or config requires an approved, in-effect policy whose digest chain resolves; a test-mode Ed25519 key is rejected in `UQ_RUNTIME_MODE=production` (`src/uq/runtime.py:34`).
 
 ## Verification Evidence
+
+- On the 2026-11-21 uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`, `tests/test_publish_backtest_market_data.py` covers review-v4 source ID, notice date, rate, zero cash, unused decisions, source-byte tampering, immutable dataset-v5 publication/readback and retry. `tests/test_backtest_v4_corporate_action_engine.py` drives the v5 binding through v4 accounting and verifies zero cash plus stock receivable. The adjacent publisher, backtest, paper, benchmark and research-entry suites passed 95 cases; `.venv/bin/python -m pytest` passed **1868 cases, 42 skipped, 329 warnings** (204.49 s). Issuer notice facts and local PDF hashes for all 36 TDX-agreed pure-share keys are recorded in `docs/trading-grade-m1-execution-fact-audit.md`; no real complete-window event panel or historical-vintage certification has been published.
+- On the 2026-11-20 uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`, `tests/test_publish_backtest_market_data.py` now uses real canonical v1 manifest fixtures and covers rejection of tampered Parquet before any window publish, a self-consistent wrong schema pin, and rejection of a modified v2 bound quality report. A read-only local pass verified 267 OOS partitions and 1,363,278 rows in each of the v1 and test-key v2 roots. `.venv/bin/python -m pytest` passed `1859` tests with `42` skips and `329` warnings; Qlib and the release matrix were not run for this input-read change.
+- The 2026-11-20 source-null refinement in `tests/test_publish_backtest_market_data.py` first reproduced the old rejection for explicit zero stock distribution with blank component fields, then passed with four positive/negative variants. The ordinary full suite on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` plus the uncommitted worktree passed `1856` tests with `42` skips. Real OOS panel construction remains blocked by pure-stock cash blanks and special reorganization events; no release or historical PIT certification was run.
+- V4 market publisher adjustment coverage: `tests/test_publish_backtest_market_data.py` covers missing events, suspended-bar gaps, pre-window record dates and rejection before partial dataset publication. A read-only local 2025-06-06/09 probe using published dividend partitions and canonical price frames rejected the known missing `001323.XSHE` event. The final ordinary full suite on the 2026-11-20 uncommitted worktree passed `1852` tests with `42` skips; Qlib full suite and release certification were not run.
 - Portfolio/backtest: `tests/test_portfolio_layer.py` (including score-weighted v2), `tests/test_portfolio_backtest_contracts.py`, `tests/test_backtest_layer.py`; v7 model routing and v8 risk-parity routing: `tests/test_research_v7_lightgbm.py`, `tests/test_research_v8_risk_parity.py`, `tests/test_portfolio_risk_model.py`.
 - Risk: `tests/test_risk_control_plane_phase0.py`–`phase4.py`.
 - Paper execution: `tests/test_paper_execution_contracts.py`, `tests/test_paper_execution_phase1.py`–`phase5.py`, `tests/test_paper_execution_market_source.py`, `tests/test_publish_market_datasets.py`.
 - Portfolio v2 score weighting: `tests/test_portfolio_layer.py`; portfolio v3 risk-parity solver and data-store routing: `tests/test_portfolio_risk_model.py` and `tests/test_research_v8_risk_parity.py`.
 - Historical verification at HEAD `2d713260eef73d595bf75bb1bd06899a8929dad1`: 1500 passed / 33 skipped and 1532 passed / 1 skipped. After v4 company-action work and review fixes, sequential full suites at HEAD `cd1befb4b5fcbe954e16aea148cc2332dbc1dc21` passed with `.venv/bin/python -m pytest` → 1563 passed / 33 skipped and `.venv-qlib/bin/python -m pytest` → 1595 passed / 1 skipped. Qlib and pandas emit existing dependency/deprecation warnings; no real corporate-action event, risk-return or industry-history panel was available, so those paths were verified with governed synthetic fixtures only.
-- Current reviewed worktree based on HEAD `22d2121c2eeab5c6b4b792dcfce7dc388b50b56b`: `.venv/bin/python -m pytest` → `1651 passed, 34 skipped`; `.venv-qlib/bin/python -m pytest` → `1684 passed, 1 skipped`. These are local full-suite results, not release-matrix certification.
+- An earlier reviewed worktree based on HEAD `22d2121c2eeab5c6b4b792dcfce7dc388b50b56b`: `.venv/bin/python -m pytest` → `1651 passed, 34 skipped`; `.venv-qlib/bin/python -m pytest` → `1684 passed, 1 skipped`. These are local full-suite results, not release-matrix certification.
+- The 2026-11-07 uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` ran the continuous/benchmark suites with `39 passed` and `.venv/bin/python -m pytest` with `1703 passed, 38 skipped`. V4 cross-fold receivables and terminal claims use synthetic reviewed inputs; no live event panel, Qlib full suite or release matrix was verified in this change.
 - Research-chain paper integration: `tests/test_paper_execution_research_integration_phase0.py`–`phase3.py`, `tests/test_paper_execution_research_stage_runner.py`, `tests/test_paper_execution_research_integration_evidence.py`, `tests/test_paper_execution_research_integration_release.py`.
 - Golden identity vectors: `evidence/paper-execution/phase-0/identity-golden-vectors.json`, consumed by `tests/test_paper_execution_contracts.py`.
 

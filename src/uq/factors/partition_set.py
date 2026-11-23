@@ -105,6 +105,13 @@ def verify_factor_partition_set(
     expected_days = [day.isoformat() for day in trading_days if window_start <= day <= window_end]
     if dates != expected_days:
         raise ContractError("factor partition set does not cover every trading day in the window")
+    generation_ids = [entry["generation_id"] for entry in document["partitions"]]
+    batch_reader = getattr(store, "read_manifests", None)
+    manifests = (
+        batch_reader(generation_ids)
+        if callable(batch_reader)
+        else {generation_id: store.read_manifest(generation_id) for generation_id in generation_ids}
+    )
     for entry in document["partitions"]:
-        manifest = store.read_manifest(entry["generation_id"])
+        manifest = manifests[entry["generation_id"]]
         _check_entry(manifest, entry)

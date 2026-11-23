@@ -27,6 +27,7 @@
     "binding_type": {
       "enum": [
         "label_set_v1",
+        "lightgbm_selection_v1",
         "model_dataset_v1",
         "model_definition_v1",
         "model_run_v1",
@@ -48,7 +49,11 @@
         "execution_config_v1",
         "order_plan_v1",
         "execution_result_v1",
-        "paper_portfolio_state_v1"
+        "paper_portfolio_state_v1",
+        "execution_config_v2",
+        "order_plan_v2",
+        "execution_result_v2",
+        "paper_portfolio_state_v2"
       ]
     },
     "bound_generation_id": {

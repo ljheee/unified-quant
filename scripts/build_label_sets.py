@@ -33,12 +33,15 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import re
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
 from uq.adapters.tushare_2k import Tushare2kAdapter
+from uq.contracts.canonical_v2 import read_canonical_partition
+from uq.contracts.index_membership import IndexMembershipStore
 from uq.contracts.model_layer import sha256_json
 from uq.contracts.schema import load_schema
 from uq.contracts.tushare_dependency import TushareDependencyStore
@@ -47,7 +50,6 @@ from uq.models.label_store_writer import LabelSetWriter
 from uq.models.labels import LabelBuilder, adjusted_price_input_checksum
 from uq.models.listing_snapshot import ListingDateSnapshotStore
 from uq.research_chain.owning_contracts import BacktestMarketDatasetStore
-from uq.store.reader import ManifestFirstReader
 
 _HORIZON = 5
 
@@ -162,6 +164,65 @@ def _delisting_dates(root: Path, generation_id: str) -> tuple[dict[str, dt.date]
     return dates, manifest
 
 
+def _membership_audit_instruments(
+    *, root: Path, universe_id: str, audit_paths: list[Path], sessions: list[dt.date],
+) -> tuple[set[str], dict[str, Any]]:
+    """Select the union of owned monthly members over an audited annual window."""
+    expected_by_year: dict[int, list[str]] = {}
+    for session in sessions:
+        expected_by_year.setdefault(session.year, []).append(session.isoformat())
+    if len(audit_paths) != len(expected_by_year):
+        raise ContractError("one membership audit is required for every bars-window year")
+    store = IndexMembershipStore(root)
+    selected: set[str] = set()
+    audit_generations: dict[str, str] = {}
+    snapshot_generations: dict[str, str] = {}
+    for path in audit_paths:
+        try:
+            audit = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ContractError("membership audit is unreadable") from exc
+        year = audit.get("year")
+        coverage = audit.get("membership_coverage")
+        if (audit.get("kind") != "tushare_factor_source_coverage_audit"
+                or audit.get("record_version", 0) < 2
+                or year not in expected_by_year
+                or str(year) in audit_generations
+                or not isinstance(coverage, dict)
+                or Path(coverage.get("membership_root", "")).resolve() != root.resolve()
+                or coverage.get("universe_id") != universe_id
+                or audit.get("generation_id") != sha256_json({
+                    key: value for key, value in audit.items() if key != "generation_id"
+                })
+                or [row["session_date"] for row in audit["daily_coverage"]]
+                != expected_by_year[year]):
+            raise ContractError("membership audit identity or session scope mismatches label window")
+        audit_generations[str(year)] = audit["generation_id"]
+        for snapshot_day, binding in sorted(coverage["snapshots"].items()):
+            snapshot_date = dt.date.fromisoformat(snapshot_day)
+            manifest = store.read_manifest(universe_id, snapshot_date)
+            if (manifest["generation_id"] != binding["generation_id"]
+                    or manifest["members_artifact"]["checksum_sha256"]
+                    != binding["members_checksum_sha256"]
+                    or manifest["visible_from"] != binding["visible_from"]
+                    or manifest["pit_precision"] != "monthly_approximation"):
+                raise ContractError("membership audit snapshot binding has changed")
+            members = store.read_members(universe_id, snapshot_date)
+            for code in members["instrument"].astype(str):
+                if not re.fullmatch(r"[0-9]{6}\.(XSHG|XSHE|XBSE)", code):
+                    raise ContractError("membership audit contains a non-A-share code")
+                selected.add(code)
+            snapshot_generations[snapshot_day] = manifest["generation_id"]
+    if not selected:
+        raise ContractError("membership audits select no instruments")
+    return selected, {
+        "universe_id": universe_id,
+        "pit_precision": "monthly_approximation",
+        "membership_audit_generations": audit_generations,
+        "membership_snapshot_generations": snapshot_generations,
+    }
+
+
 def _governed_calendar(
     root: Path,
     generation_id: str,
@@ -264,6 +325,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--calendar-checksum", help="governed calendar data checksum")
     parser.add_argument("--instrument", action="append", default=None,
                         help="restrict the DEFAULT per-instrument publication to these names")
+    parser.add_argument("--membership-root", type=Path,
+                        help="owning index-membership store for audited universe selection")
+    parser.add_argument("--universe-id", help="universe id in the membership store")
+    parser.add_argument("--membership-audit-report", type=Path, action="append", default=[],
+                        help="one annual source audit per bars-window year")
     parser.add_argument(
         "--combined",
         action="store_true",
@@ -284,10 +350,32 @@ def main(argv: list[str] | None = None) -> int:
     sessions = _window_sessions(args.bars_root, args.start, args.end)
     if not sessions:
         raise SystemExit(f"no bars partitions in {args.start}..{args.end}")
-    reader = ManifestFirstReader(args.bars_root)
-    bars = pd.concat([reader.read(schema, session) for session in sessions], ignore_index=True)
+    membership_args = (args.membership_root is not None, args.universe_id is not None,
+                       bool(args.membership_audit_report))
+    if any(membership_args) and not all(membership_args):
+        raise ContractError("membership root, universe id and annual audits are required together")
+    if args.instrument is not None and all(membership_args):
+        raise ContractError("--instrument cannot be combined with audited membership selection")
+    membership_selected: set[str] | None = None
+    membership_provenance: dict[str, Any] = {}
+    if all(membership_args):
+        membership_selected, membership_provenance = _membership_audit_instruments(
+            root=args.membership_root, universe_id=args.universe_id,
+            audit_paths=args.membership_audit_report, sessions=sessions,
+        )
+    frames: list[pd.DataFrame] = []
+    for session in sessions:
+        frame = read_canonical_partition(args.bars_root, schema, session)
+        if membership_selected is not None:
+            frame = frame[frame["instrument"].isin(membership_selected)]
+        frames.append(frame)
+    bars = pd.concat(frames, ignore_index=True)
 
     instruments = sorted(set(bars["instrument"]))
+    if membership_selected is not None:
+        missing = sorted(membership_selected - set(instruments))
+        if missing:
+            raise ContractError(f"audited membership instruments absent from bars window: {missing[:10]}")
     if args.instrument is not None:
         wanted = set(args.instrument)
         instruments = [name for name in instruments if name in wanted]
@@ -345,6 +433,7 @@ def main(argv: list[str] | None = None) -> int:
             "listing_date_snapshot_generation_id": snapshot["generation_id"],
             "delisting_snapshot_generation_id": delisting_manifest["generation_id"],
             "delisting_snapshot_data_checksum_sha256": delisting_manifest["data_artifact"]["checksum_sha256"],
+            **membership_provenance,
         },
         calendar_dates=calendar_dates,
         calendar_binding={
@@ -436,6 +525,7 @@ def main(argv: list[str] | None = None) -> int:
             "note": "store roots are gitignored; the generation ids below are the reviewable identity",
         },
         "instruments_considered": len(instruments),
+        "membership_selection": membership_provenance or None,
         "mode": "combined" if args.combined else "per_instrument",
         "eligibility": {
             "listing_date_source": snapshot["source"],

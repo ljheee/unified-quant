@@ -41,7 +41,7 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 
 from uq.contracts.artifacts import QualityReportStore
-from uq.contracts.canonical_v2 import file_sha256_bytes
+from uq.contracts.canonical_v2 import file_sha256_bytes, read_canonical_partition
 from uq.contracts.factor_governance import FactorRegistry
 from uq.contracts.schema import load_schema
 from uq.errors import ContractError
@@ -50,7 +50,6 @@ from uq.factors.inputs import factor_input_frame
 from uq.factors.partition_set import build_factor_partition_set
 from uq.factors.qlib_adapter import QlibFactorAdapter
 from uq.factors.store import FactorStore, factor_generation
-from uq.store.reader import ManifestFirstReader
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DECISION_ZONE = ZoneInfo("Asia/Shanghai")
@@ -145,11 +144,10 @@ def main(argv: list[str] | None = None) -> int:
     target_days = sorted(target_days)
 
     schema = load_schema(PROJECT_ROOT / "config" / "schemas" / f"bars_daily.{schema_version}.yaml")
-    reader = ManifestFirstReader(args.bars_root)
     frames: list[pd.DataFrame] = []
     manifests: dict[dt.date, dict[str, Any]] = {}
     for day in target_days:
-        frame = reader.read(schema, day)
+        frame = read_canonical_partition(args.bars_root, schema, day)
         partition = (
             args.bars_root / "canonical" / "bars_daily" / schema_version
             / f"date={day.isoformat()}"
@@ -176,6 +174,7 @@ def main(argv: list[str] | None = None) -> int:
         return _refuse("canonical bars window contains no instrument rows")
     expected_pairs = len(instruments) * len(target_days)
     missing_input_pairs = expected_pairs - len(panel)
+    panel_rows = len(panel)
 
     adapter = QlibFactorAdapter(
         PROJECT_ROOT / "config" / "factor-sets"
@@ -190,6 +189,11 @@ def main(argv: list[str] | None = None) -> int:
         )
     except ContractError as exc:
         return _refuse(f"qlib factor computation refused: {exc}")
+    # The adapter has materialized its result. Keeping both daily projections
+    # and their concatenated panel alive while publishing hundreds of factor
+    # partitions needlessly raises peak memory by another full input panel.
+    del frames, panel
+    computed_rows_by_day = computed.groupby("datetime", sort=False).indices
 
     store = FactorStore(args.factor_root, registry)
     engine = FactorEngine(
@@ -224,10 +228,19 @@ def main(argv: list[str] | None = None) -> int:
         })
 
     for day in target_days[warmup:]:
-        frame = computed[computed["datetime"] == pd.Timestamp(day)].reset_index(drop=True)
+        row_indices = computed_rows_by_day.get(pd.Timestamp(day))
+        frame = (
+            computed.iloc[row_indices].reset_index(drop=True)
+            if row_indices is not None else computed.iloc[0:0].copy()
+        )
         if frame.empty:
             skipped.append({"session": day.isoformat(), "reason": "no_factor_rows"})
             continue
+        # FactorStore serializes in key order and reconciles the restored
+        # logical fingerprint against the frame supplied by this caller.
+        # The adapter accepts a valid unsorted result grid, so normalize each
+        # gathered day before calculating its generation and publishing it.
+        frame = frame.sort_values(["instrument", "datetime"], kind="mergesort").reset_index(drop=True)
         complete = frame[adapter.factor_names].notna().all(axis=1)
         excluded = frame.loc[~complete, "instrument"].astype(str).tolist()
         if excluded:
@@ -367,7 +380,7 @@ def main(argv: list[str] | None = None) -> int:
         "window": {"start": target_days[0].isoformat(), "end": target_days[-1].isoformat()},
         "sessions": len(target_days),
         "panel": {
-            "rows": int(len(panel)),
+            "rows": int(panel_rows),
             "instruments": len(instruments),
             "missing_instrument_session_pairs": missing_input_pairs,
         },

@@ -29,6 +29,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="immutable local candidate store root")
     parser.add_argument("--start", type=dt.date.fromisoformat)
     parser.add_argument("--end", type=dt.date.fromisoformat)
+    parser.add_argument("--include-top-list", action="store_true",
+                        help="require complete prior-session top_list snapshots and add Dragon Tiger listing")
     parser.add_argument("--out", type=Path, required=True,
                         help="write the publication receipt to a new path")
     args = parser.parse_args(argv)
@@ -40,6 +42,7 @@ def main(argv: list[str] | None = None) -> int:
             bars_root=args.bars_root,
             start_date=args.start,
             end_date=args.end,
+            include_top_list=args.include_top_list,
         )
         manifest = TushareFactorCandidateStore(args.output_root).publish(bundle)
     except (ContractError, OSError, ValueError) as exc:

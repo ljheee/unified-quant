@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime
 from datetime import date
 from typing import Any
@@ -17,8 +18,12 @@ _INSTRUMENT_SUFFIXES = {value: key for key, value in _EXCHANGE_SUFFIXES.items()}
 # capability: raw provider records must pass through an owning dataset contract
 # before a factor or execution path can consume them.
 TUSHARE_RESEARCH_ENDPOINTS = frozenset({
+    "daily",
+    "adj_factor",
     "stock_basic",
     "suspend_d",
+    "stk_limit",
+    "namechange",
     "daily_basic",
     "index_classify",
     "index_member_all",
@@ -35,8 +40,12 @@ TUSHARE_RESEARCH_ENDPOINTS = frozenset({
 })
 
 _RESEARCH_QUERY_FILTERS: dict[str, frozenset[str]] = {
+    "daily": frozenset({"trade_date", "ts_code", "start_date"}),
+    "adj_factor": frozenset({"trade_date", "ts_code"}),
     "stock_basic": frozenset({"exchange", "list_status"}),
     "suspend_d": frozenset({"trade_date", "ts_code"}),
+    "stk_limit": frozenset({"trade_date", "ts_code"}),
+    "namechange": frozenset({"ts_code", "start_date"}),
     "daily_basic": frozenset({"trade_date", "ts_code"}),
     "index_classify": frozenset({"level", "index_code", "parent_code"}),
     "index_member_all": frozenset({"ts_code", "l1_code", "l2_code", "l3_code"}),
@@ -233,8 +242,63 @@ class TushareAdapter:
             raise ContractError(f"{endpoint} query requires a non-empty scope filter")
         if endpoint == "top_list" and "trade_date" not in scoped:
             raise ContractError("top_list query requires trade_date")
+        if endpoint == "adj_factor" and "trade_date" not in scoped:
+            raise ContractError("adj_factor research query requires trade_date")
         if endpoint == "suspend_d" and "trade_date" not in scoped:
             raise ContractError("suspend_d query requires trade_date")
+        if endpoint == "stk_limit":
+            if "trade_date" not in scoped:
+                raise ContractError("stk_limit query requires trade_date")
+            required_fields = {"ts_code", "trade_date", "pre_close", "up_limit", "down_limit"}
+            fields = params.get("fields")
+            requested = {value.strip() for value in fields.split(",")} if isinstance(fields, str) else set()
+            if not required_fields <= requested:
+                raise ContractError("stk_limit query must request ts_code, trade_date, pre_close, up_limit, down_limit")
+        if endpoint == "daily":
+            fields = params.get("fields")
+            requested = {value.strip() for value in fields.split(",")} if isinstance(fields, str) else set()
+            if not {"ts_code", "trade_date", "close", "pre_close"} <= requested:
+                raise ContractError("daily query must request ts_code, trade_date, close, pre_close")
+            if "ts_code" in scoped and not re.fullmatch(r"[0-9]{6}\.(SH|SZ|BJ)", str(params["ts_code"])):
+                raise ContractError("daily ts_code must identify one supported security")
+            if "trade_date" in scoped:
+                if "start_date" in params or "end_date" in params:
+                    raise ContractError("daily trade_date query cannot also request a date interval")
+                if not re.fullmatch(r"[0-9]{8}", str(params["trade_date"])):
+                    raise ContractError("daily trade_date must be YYYYMMDD")
+                try:
+                    date.fromisoformat(str(params["trade_date"]))
+                except ValueError as exc:
+                    raise ContractError("daily trade_date is not a calendar date") from exc
+            else:
+                if "ts_code" not in scoped or "start_date" not in params or "end_date" not in params:
+                    raise ContractError("daily security query requires start_date and end_date")
+                if (not re.fullmatch(r"[0-9]{8}", str(params["start_date"]))
+                        or not re.fullmatch(r"[0-9]{8}", str(params["end_date"]))):
+                    raise ContractError("daily date interval must use YYYYMMDD dates")
+                try:
+                    start = date.fromisoformat(str(params["start_date"]))
+                    end = date.fromisoformat(str(params["end_date"]))
+                except ValueError as exc:
+                    raise ContractError("daily date interval has an invalid calendar date") from exc
+                if end < start or (end - start).days > 365:
+                    raise ContractError("daily security query must span at most 366 calendar days")
+        if endpoint == "namechange":
+            required_fields = {"ts_code", "name", "start_date", "end_date", "ann_date", "change_reason"}
+            fields = params.get("fields")
+            requested = {value.strip() for value in fields.split(",")} if isinstance(fields, str) else set()
+            if not required_fields <= requested:
+                raise ContractError("namechange query must request the six history and announcement fields")
+            if "ts_code" not in scoped:
+                if "start_date" not in scoped or not params.get("end_date"):
+                    raise ContractError("namechange market query requires an announcement date interval")
+                try:
+                    start = date.fromisoformat(str(params["start_date"]))
+                    end = date.fromisoformat(str(params["end_date"]))
+                except ValueError as exc:
+                    raise ContractError("namechange announcement dates must be valid ISO dates") from exc
+                if end < start or (end - start).days > 365:
+                    raise ContractError("namechange market query must span at most 366 calendar days")
         if endpoint == "report_rc" and "start_date" in scoped and not params.get("end_date"):
             raise ContractError("report_rc start_date query also requires end_date")
         if "end_date" in params and "start_date" not in params:

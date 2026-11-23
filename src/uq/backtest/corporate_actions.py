@@ -1,9 +1,12 @@
 """Validation and settlement scheduling for v4 dividend receivables.
 
 The backtest consumes a reviewed event panel rather than deriving economic
-events from adjusted prices. Rights issues remain unsupported and their
-instruments must be explicitly excluded by a complete, reviewed exclusion
-list bound into the same panel.
+events from adjusted prices. Rights issues and reviewed special distributions
+remain unsupported; their instruments are excluded for the full window by
+coverage records bound into the same panel. Reviewed same-day dividends enter
+as one entitlement so cash is rounded once after the approved aggregation.
+Reviewed pure-share events with missing vendor cash fields enter only through
+a document-bound zero-cash decision in a version-5 market panel.
 """
 from __future__ import annotations
 
@@ -14,6 +17,7 @@ from collections import defaultdict
 from typing import Any
 
 import pandas as pd
+import numpy as np
 
 from ..contracts.gate_contracts import sha256_json
 from ..errors import ContractError
@@ -81,8 +85,7 @@ def normalize_action_events(
     if (coverage_row["instrument"] != "__RIGHTS_COVERAGE__"
             or coverage_row["window_start"] != start_date
             or coverage_row["window_end"] != end_date
-            or (not isinstance(coverage_complete, bool)
-                and type(coverage_complete).__name__ != "bool_")
+            or not isinstance(coverage_complete, (bool, np.bool_))
             or not bool(coverage_complete)
             or not isinstance(coverage_row["source_approval_ref"], str)
             or not coverage_row["source_approval_ref"].strip()):
@@ -106,8 +109,7 @@ def normalize_action_events(
     if (dividend_coverage_row["instrument"] != "__DIVIDEND_COVERAGE__"
             or dividend_coverage_row["window_start"] != start_date
             or dividend_coverage_row["window_end"] != end_date
-            or (not isinstance(dividend_complete, bool)
-                and type(dividend_complete).__name__ != "bool_")
+            or not isinstance(dividend_complete, (bool, np.bool_))
             or not bool(dividend_complete)
             or not isinstance(approval_ref, str) or not approval_ref.strip()
             or not isinstance(dividend_coverage_row["event_id"], str)
@@ -118,13 +120,87 @@ def normalize_action_events(
             })):
         raise ContractError("dividend-source coverage is incomplete or misbound")
 
-    known_types = {"dividend", "rights_issue_exclusion", "rights_issue_coverage", "dividend_coverage"}
+    special_coverage = frame.loc[frame["event_type"] == "special_action_coverage"]
+    special_rows = frame.loc[frame["event_type"] == "special_action_exclusion"]
+    if len(special_coverage) > 1 or (not special_rows.empty and len(special_coverage) != 1):
+        raise ContractError("special-action exclusions require exactly one coverage record")
+    special_coverage_row = None
+    if len(special_coverage) == 1:
+        special_coverage_row = special_coverage.iloc[0]
+        special_ref = special_coverage_row["source_approval_ref"]
+        complete = special_coverage_row["coverage_complete"]
+        if (special_coverage_row["instrument"] != "__SPECIAL_COVERAGE__"
+                or special_coverage_row["window_start"] != start_date
+                or special_coverage_row["window_end"] != end_date
+                or not isinstance(complete, (bool, np.bool_)) or not bool(complete)
+                or not isinstance(special_ref, str) or not special_ref.strip()
+                or special_coverage_row["event_id"] != sha256_json({
+                    "event_type": "special_action_coverage", "window_start": start_date,
+                    "window_end": end_date, "source_approval_ref": special_ref,
+                })):
+            raise ContractError("special-action exclusion coverage is incomplete or misbound")
+    resolution_coverage = frame.loc[frame["event_type"] == "dividend_resolution_coverage"]
+    if len(resolution_coverage) > 1:
+        raise ContractError("v4 has duplicate same-day dividend resolution coverage")
+    resolution_coverage_row = None
+    if len(resolution_coverage) == 1:
+        resolution_coverage_row = resolution_coverage.iloc[0]
+        resolution_ref = resolution_coverage_row["source_approval_ref"]
+        review_digest = resolution_coverage_row["source_record_id"]
+        complete = resolution_coverage_row["coverage_complete"]
+        if (resolution_coverage_row["instrument"] != "__DIVIDEND_RESOLUTION_COVERAGE__"
+                or resolution_coverage_row["window_start"] != start_date
+                or resolution_coverage_row["window_end"] != end_date
+                or not isinstance(complete, (bool, np.bool_)) or not bool(complete)
+                or not isinstance(resolution_ref, str) or not resolution_ref.strip()
+                or not isinstance(review_digest, str) or not _SHA256.fullmatch(review_digest)
+                or resolution_coverage_row["event_id"] != sha256_json({
+                    "event_type": "dividend_resolution_coverage",
+                    "window_start": start_date, "window_end": end_date,
+                    "source_approval_ref": resolution_ref,
+                    "source_record_id": review_digest,
+                })):
+            raise ContractError("same-day dividend resolution coverage is incomplete or misbound")
+    pure_share_coverage = frame.loc[frame["event_type"] == "pure_share_cash_coverage"]
+    if len(pure_share_coverage) > 1:
+        raise ContractError("v4 has duplicate pure-share cash coverage")
+    pure_share_coverage_row = None
+    if len(pure_share_coverage) == 1:
+        pure_share_coverage_row = pure_share_coverage.iloc[0]
+        pure_ref = pure_share_coverage_row["source_approval_ref"]
+        review_digest = pure_share_coverage_row["source_record_id"]
+        complete = pure_share_coverage_row["coverage_complete"]
+        if (pure_share_coverage_row["instrument"] != "__PURE_SHARE_CASH_COVERAGE__"
+                or pure_share_coverage_row["window_start"] != start_date
+                or pure_share_coverage_row["window_end"] != end_date
+                or not isinstance(complete, (bool, np.bool_)) or not bool(complete)
+                or not isinstance(pure_ref, str) or not pure_ref.strip()
+                or not isinstance(review_digest, str) or not _SHA256.fullmatch(review_digest)
+                or pure_share_coverage_row["event_id"] != sha256_json({
+                    "event_type": "pure_share_cash_coverage",
+                    "window_start": start_date, "window_end": end_date,
+                    "source_approval_ref": pure_ref,
+                    "source_record_id": review_digest,
+                })):
+            raise ContractError("pure-share cash coverage is incomplete or misbound")
+    known_types = {"dividend", "rights_issue_exclusion", "rights_issue_coverage", "dividend_coverage",
+                   "special_action_coverage", "special_action_exclusion",
+                   "dividend_resolution_coverage", "pure_share_cash_coverage"}
     if not set(frame["event_type"]).issubset(known_types):
         raise ContractError("v4 corporate-action panel contains an unsupported event type")
     dividend_rows = frame.loc[frame["event_type"] == "dividend"]
+    if ((resolution_coverage_row is not None or pure_share_coverage_row is not None)
+            and dividend_rows.duplicated(subset=["instrument", "ex_date"]).any()):
+        raise ContractError("reviewed same-day dividend panel must contain one economic event per ex-date")
+    if (dividend_rows["reason"].eq("reviewed_pure_share_zero_cash").any()
+            and pure_share_coverage_row is None):
+        raise ContractError("reviewed pure-share entitlement requires cash coverage")
     rights_rows = frame.loc[frame["event_type"] == "rights_issue_exclusion"]
     if rights_rows["instrument"].duplicated().any():
         raise ContractError("duplicate instrument in rights-issue exclusion list")
+    # Multiple distinct special events may affect one instrument in a window.
+    # The event-id check above rejects duplicate evidence, while the union below
+    # conservatively excludes that instrument for the whole reviewed window.
 
     record_events: dict[str, list[dict[str, Any]]] = defaultdict(list)
     ex_events: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -207,6 +283,35 @@ def normalize_action_events(
             raise ContractError("rights-issue exclusion does not match its coverage attestation")
         rights_instruments.add(instrument)
 
+    special_instruments = set()
+    if special_coverage_row is not None:
+        approval_ref = special_coverage_row["source_approval_ref"]
+        for row in special_rows.to_dict(orient="records"):
+            instrument = row["instrument"]
+            if (not isinstance(instrument, str) or not instrument or instrument.startswith("__")
+                    or instrument in rights_instruments or row["source_approval_ref"] != approval_ref
+                    or not isinstance(row["reason"], str) or not row["reason"].strip()):
+                raise ContractError("special-action exclusion has invalid identity or review binding")
+            source_id = row["source_record_id"]
+            if not isinstance(source_id, str) or not _SHA256.fullmatch(source_id):
+                raise ContractError("special-action exclusion lacks a source document checksum")
+            ex_date = _date(row["ex_date"], "special ex_date")
+            announced = _date(row["source_announcement_date"], "special source_announcement_date")
+            if (ex_date not in date_set or announced > ex_date
+                    or row["window_start"] != start_date or row["window_end"] != end_date):
+                raise ContractError("special-action exclusion date or window is invalid")
+            expected_id = sha256_json({
+                "event_type": "special_action_exclusion", "instrument": instrument,
+                "ex_date": ex_date, "source_record_id": source_id,
+                "source_announcement_date": announced, "source_approval_ref": approval_ref,
+                "reason": row["reason"], "window_start": start_date, "window_end": end_date,
+            })
+            if row["event_id"] != expected_id:
+                raise ContractError("special-action exclusion identity is invalid")
+            special_instruments.add(instrument)
+    if any(event["instrument"] in special_instruments for event in normalized_dividends):
+        raise ContractError("excluded special-action instrument cannot carry ordinary dividend entitlements")
+
     return {
         "record_events": dict(record_events),
         "ex_events": dict(ex_events),
@@ -216,6 +321,14 @@ def normalize_action_events(
         "rights_issue_coverage": coverage_row.to_dict(),
         "dividend_coverage": dividend_coverage_row.to_dict(),
         "rights_issue_instruments": rights_instruments,
+        "special_action_coverage": (special_coverage_row.to_dict()
+                                    if special_coverage_row is not None else None),
+        "dividend_resolution_coverage": (resolution_coverage_row.to_dict()
+                                         if resolution_coverage_row is not None else None),
+        "pure_share_cash_coverage": (pure_share_coverage_row.to_dict()
+                                     if pure_share_coverage_row is not None else None),
+        "special_action_instruments": special_instruments,
+        "excluded_instruments": rights_instruments | special_instruments,
     }
 
 
@@ -237,6 +350,108 @@ def rights_issue_coverage_row(
         "implementation_announcement_date": None, "source_record_id": None,
         "source_approval_ref": source_approval_ref, "reason": "coverage_attestation",
         "window_start": start_date, "window_end": end_date, "coverage_complete": True,
+    }
+
+
+def special_action_coverage_row(
+    *, start_date: str, end_date: str, source_approval_ref: str,
+) -> dict[str, Any]:
+    """Create the versioned complete-window unsupported-action scan marker."""
+    if not isinstance(source_approval_ref, str) or not source_approval_ref.strip():
+        raise ContractError("special-action exclusion requires a source approval reference")
+    identity = sha256_json({
+        "event_type": "special_action_coverage", "window_start": start_date,
+        "window_end": end_date, "source_approval_ref": source_approval_ref,
+    })
+    return {
+        "event_type": "special_action_coverage", "event_id": identity,
+        "instrument": "__SPECIAL_COVERAGE__", "record_date": None, "ex_date": None,
+        "pay_date": None, "div_listdate": None, "cash_div_after_tax": 0.0,
+        "stock_div_per_share": 0.0, "source_announcement_date": None,
+        "implementation_announcement_date": None, "source_record_id": None,
+        "source_approval_ref": source_approval_ref, "reason": "coverage_attestation",
+        "window_start": start_date, "window_end": end_date, "coverage_complete": True,
+    }
+
+
+def dividend_resolution_coverage_row(
+    *, start_date: str, end_date: str, source_approval_ref: str,
+    review_digest: str,
+) -> dict[str, Any]:
+    """Bind the exact reviewed resolution document into a v4 event panel."""
+    if (not isinstance(source_approval_ref, str) or not source_approval_ref.strip()
+            or not isinstance(review_digest, str) or not _SHA256.fullmatch(review_digest)):
+        raise ContractError("same-day dividend resolution requires a review identity")
+    identity = sha256_json({
+        "event_type": "dividend_resolution_coverage",
+        "window_start": start_date, "window_end": end_date,
+        "source_approval_ref": source_approval_ref,
+        "source_record_id": review_digest,
+    })
+    return {
+        "event_type": "dividend_resolution_coverage", "event_id": identity,
+        "instrument": "__DIVIDEND_RESOLUTION_COVERAGE__",
+        "record_date": None, "ex_date": None, "pay_date": None,
+        "div_listdate": None, "cash_div_after_tax": 0.0,
+        "stock_div_per_share": 0.0, "source_announcement_date": None,
+        "implementation_announcement_date": None, "source_record_id": review_digest,
+        "source_approval_ref": source_approval_ref,
+        "reason": "complete_same_day_resolution_review",
+        "window_start": start_date, "window_end": end_date,
+        "coverage_complete": True,
+    }
+
+
+def pure_share_cash_coverage_row(
+    *, start_date: str, end_date: str, source_approval_ref: str,
+    review_digest: str,
+) -> dict[str, Any]:
+    """Bind reviewed zero-cash decisions into a version-5 event panel."""
+    if (not isinstance(source_approval_ref, str) or not source_approval_ref.strip()
+            or not isinstance(review_digest, str) or not _SHA256.fullmatch(review_digest)):
+        raise ContractError("pure-share cash coverage requires a review identity")
+    identity = sha256_json({
+        "event_type": "pure_share_cash_coverage",
+        "window_start": start_date, "window_end": end_date,
+        "source_approval_ref": source_approval_ref,
+        "source_record_id": review_digest,
+    })
+    return {
+        "event_type": "pure_share_cash_coverage", "event_id": identity,
+        "instrument": "__PURE_SHARE_CASH_COVERAGE__",
+        "record_date": None, "ex_date": None, "pay_date": None,
+        "div_listdate": None, "cash_div_after_tax": 0.0,
+        "stock_div_per_share": 0.0, "source_announcement_date": None,
+        "implementation_announcement_date": None, "source_record_id": review_digest,
+        "source_approval_ref": source_approval_ref,
+        "reason": "complete_pure_share_zero_cash_review",
+        "window_start": start_date, "window_end": end_date,
+        "coverage_complete": True,
+    }
+
+
+def special_action_exclusion_row(
+    *, instrument: str, ex_date: str, source_announcement_date: str,
+    source_record_id: str, source_approval_ref: str, reason: str,
+    start_date: str, end_date: str,
+) -> dict[str, Any]:
+    """Bind one unsupported event to its reviewed full-window exclusion."""
+    identity = sha256_json({
+        "event_type": "special_action_exclusion", "instrument": instrument,
+        "ex_date": ex_date, "source_record_id": source_record_id,
+        "source_announcement_date": source_announcement_date,
+        "source_approval_ref": source_approval_ref, "reason": reason,
+        "window_start": start_date, "window_end": end_date,
+    })
+    return {
+        "event_type": "special_action_exclusion", "event_id": identity,
+        "instrument": instrument, "record_date": None, "ex_date": ex_date,
+        "pay_date": None, "div_listdate": None, "cash_div_after_tax": 0.0,
+        "stock_div_per_share": 0.0, "source_announcement_date": source_announcement_date,
+        "implementation_announcement_date": source_announcement_date,
+        "source_record_id": source_record_id,
+        "source_approval_ref": source_approval_ref, "reason": reason,
+        "window_start": start_date, "window_end": end_date, "coverage_complete": None,
     }
 
 

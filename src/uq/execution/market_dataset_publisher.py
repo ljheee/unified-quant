@@ -282,11 +282,9 @@ class MarketDatasetPublisher:
     ) -> tuple[dict[str, Any], pd.DataFrame]:
         """Read one published partition, verifying its bytes against the manifest."""
         directory = self._directory(family, partition_date)
-        manifest_path = directory / "manifest.json"
-        if not manifest_path.is_file():
-            raise ContractError(f"no published {family} manifest for {partition_date}")
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        manifest = self.read_manifest(family, partition_date)
         data_path = directory / "data.parquet"
+        reject_symlinks_within(self.root, data_path, label="market dataset store path")
         if not data_path.is_file():
             raise ContractError(f"incomplete {family} partition: {partition_date}")
         if hashlib.sha256(data_path.read_bytes()).hexdigest() != manifest["data_checksum_sha256"]:
@@ -294,6 +292,11 @@ class MarketDatasetPublisher:
         frame = pd.read_parquet(data_path)
         if len(frame) != manifest["row_count"]:
             raise ContractError(f"{family} partition row count mismatch: {partition_date}")
+        if family == "trading_calendar_snapshot_v1":
+            if list(frame.columns) != ["session_date"] or frame["session_date"].astype(str).tolist() != manifest["session_dates"]:
+                raise ContractError(f"{family} session dates mismatch: {partition_date}")
+        elif "columns" in manifest and list(frame.columns) != manifest["columns"]:
+            raise ContractError(f"{family} partition columns mismatch: {partition_date}")
         if required_columns is not None and not required_columns.issubset(frame.columns):
             raise ContractError(f"{family} partition is missing required columns: {partition_date}")
         return manifest, frame
@@ -310,9 +313,50 @@ class MarketDatasetPublisher:
 
     def read_manifest(self, family: str, partition_date: date) -> dict[str, Any]:
         path = self._directory(family, partition_date) / "manifest.json"
+        reject_symlinks_within(self.root, path, label="market dataset store path")
         if not path.is_file():
             raise ContractError(f"no published {family} manifest for {partition_date}")
-        return json.loads(path.read_text(encoding="utf-8"))
+        try:
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ContractError(f"invalid {family} manifest for {partition_date}") from exc
+        schemas = {
+            "trading_calendar_snapshot_v1": "trading_calendar_snapshot_v1.json",
+            "suspension_snapshot_v1": "suspension_snapshot_v1.json",
+            "bars_daily_v2": "bars_daily_v2_partition.json",
+            "dividend_event_v1": "dividend_event_v1_partition.json",
+        }
+        if family not in schemas or not isinstance(manifest, dict):
+            raise ContractError(f"unsupported or invalid market dataset family: {family}")
+        validate_contract(schemas[family], manifest)
+        if manifest["family"] != family:
+            raise ContractError(f"{family} manifest family mismatch: {partition_date}")
+        if "partition_date" in manifest and manifest["partition_date"] != partition_date.isoformat():
+            raise ContractError(f"{family} manifest partition date mismatch: {partition_date}")
+        unsigned = {key: value for key, value in manifest.items() if key != "manifest_digest_sha256"}
+        if sha256_json(unsigned) != manifest["manifest_digest_sha256"]:
+            raise ContractError(f"{family} manifest digest mismatch: {partition_date}")
+        generation = {
+            "family": family,
+            "partition_date": partition_date.isoformat(),
+            "window_start": manifest["window_start"],
+            "window_end": manifest["window_end"],
+        }
+        if family == "trading_calendar_snapshot_v1":
+            generation["session_dates"] = manifest["session_dates"]
+        else:
+            generation.update({
+                "row_count": manifest["row_count"],
+                "data_checksum_sha256": manifest["data_checksum_sha256"],
+            })
+            if family == "bars_daily_v2":
+                generation["source_generation_id"] = manifest["source_generation_id"]
+                generation["columns"] = manifest["columns"]
+            elif family == "dividend_event_v1":
+                generation["source_generation_ids"] = manifest["source_generation_ids"]
+        if sha256_json(generation) != manifest["generation_id"]:
+            raise ContractError(f"{family} generation mismatch: {partition_date}")
+        return manifest
 
     def read_partition_triples(self, family: str, window_start: date, window_end: date) -> list[dict[str, str]]:
         triples: list[dict[str, str]] = []

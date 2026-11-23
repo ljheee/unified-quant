@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay a passed walk-forward attempt with one shared v3 account."""
+"""Replay a passed walk-forward attempt with one shared v3/v4 account."""
 from __future__ import annotations
 
 import argparse

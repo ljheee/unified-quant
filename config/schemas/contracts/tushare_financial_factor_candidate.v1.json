@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unified-quant.local/schemas/contracts/tushare_financial_factor_candidate.v1.json",
+  "title": "Tushare financial factor candidate bundle v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_version", "kind", "availability_policy", "strict_pit_eligible",
+    "historical_vintage_verified", "source_coverage_verified", "builder_code_sha256", "dependency_lock_sha256",
+    "factor_definitions", "calendar_sessions", "source_snapshots", "factor_rows_sha256", "factor_artifact",
+    "generation_id"
+  ],
+  "properties": {
+    "contract_version": {"const": 1},
+    "kind": {"const": "tushare_financial_factor_candidate"},
+    "availability_policy": {"const": "announced_before_decision_session_backfill_v1"},
+    "strict_pit_eligible": {"const": false},
+    "historical_vintage_verified": {"const": false},
+    "source_coverage_verified": {"const": false},
+    "builder_code_sha256": {"$ref": "#/$defs/sha256"},
+    "dependency_lock_sha256": {"$ref": "#/$defs/sha256"},
+    "factor_definitions": {
+      "type": "array", "minItems": 3, "maxItems": 3,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["name", "version", "sources", "formula"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1},
+          "version": {"type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$"},
+          "sources": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}},
+          "formula": {"type": "string", "minLength": 1}
+        }
+      }
+    },
+    "calendar_sessions": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["session_date", "manifest_generation_id", "data_checksum_sha256"],
+        "properties": {
+          "session_date": {"$ref": "#/$defs/date"},
+          "manifest_generation_id": {"$ref": "#/$defs/sha256"},
+          "data_checksum_sha256": {"$ref": "#/$defs/sha256"}
+        }
+      }
+    },
+    "source_snapshots": {
+      "type": "array", "minItems": 3,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["dataset", "generation_id", "data_checksum_sha256", "source_fetched_at", "row_count"],
+        "properties": {
+          "dataset": {"enum": ["income", "cashflow", "balancesheet"]},
+          "generation_id": {"$ref": "#/$defs/sha256"},
+          "data_checksum_sha256": {"$ref": "#/$defs/sha256"},
+          "source_fetched_at": {"type": "string", "format": "date-time"},
+          "row_count": {"type": "integer", "minimum": 0}
+        }
+      }
+    },
+    "factor_rows_sha256": {"$ref": "#/$defs/sha256"},
+    "factor_artifact": {
+      "type": "object", "additionalProperties": false,
+      "required": ["filename", "checksum_sha256", "row_count", "columns"],
+      "properties": {
+        "filename": {"const": "factors.parquet"},
+        "checksum_sha256": {"$ref": "#/$defs/sha256"},
+        "row_count": {"type": "integer", "minimum": 1},
+        "columns": {"type": "array", "minItems": 8, "maxItems": 8,
+          "items": {"type": "string", "minLength": 1}, "uniqueItems": true}
+      }
+    },
+    "generation_id": {"$ref": "#/$defs/sha256"}
+  },
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "date": {"type": "string", "format": "date"}
+  }
+}

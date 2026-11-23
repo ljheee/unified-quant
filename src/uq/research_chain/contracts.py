@@ -20,6 +20,8 @@ _QUALITY_BINDING_TYPES = {
     "research_run_request_v1", "research_run_state_v1", "research_run_result_v1",
     "execution_config_v1", "order_plan_v1", "execution_result_v1",
     "paper_portfolio_state_v1",
+    "execution_config_v2", "order_plan_v2", "execution_result_v2",
+    "paper_portfolio_state_v2",
 }
 
 
@@ -317,4 +319,8 @@ def research_request_schema_name(request: Mapping[str, Any]) -> str:
         return "research_run_request_v7"
     if version == 8:
         return "research_run_request_v8"
+    if version == 9:
+        return "research_run_request_v9"
+    if version == 10:
+        return "research_run_request_v10"
     raise ContractError(f"unsupported research request contract version: {version}")

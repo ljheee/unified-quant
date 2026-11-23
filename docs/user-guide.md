@@ -110,7 +110,7 @@ mkdir -p "$DATA_ROOT"
 | TDX / 通达信（`easy_tdx` MAC + `mootdx` 标准协议） | 日线 `bars`（MAC）、**除权除息事件**（标准协议 `xdxr`） | 原生 TCP，端口 7709 | `easy_tdx` 1.1.0 固定到 commit `4820b4a`。2026-11-02 用 MAC 客户端对 `121.37.207.165`、`121.36.248.138`、`123.60.47.136` 各取 `600000` 日线 800 根，均成功；默认探测须拿到真实 K 线才接受节点。MAC `vol` 单位是股，直接映射 `volume`。`xdxr` 仍走 mootdx 标准协议；2026-11-01 两台主机各返回 88 行。标准协议 mootdx 在 2026-11-01 对 38 台可返回证券数量的主机取 `bars` 均为空；该观察有日期和协议范围，不代表 TDX 全部不可用。 |
 | EastMoney | 独立交易日历（指数日线推会话表） | HTTP | 实测可用，但**抖动明显**（约 1/6 概率掉连接），入库与就绪门都带重试。 |
 
-除已有日线、日历和参考端点外，`Tushare2kAdapter.research_data()` 现在可按受限端点清单采集每日指标、申万行业分类/历史成分、三张财报、财务指标、业绩预告/快报、卖方盈利预测、资金流、沪深股通持股和龙虎榜。原始响应进入只追加、带校验和的 `TushareDependencyStore`，默认根为 `data/trading-grade-history/source/`；该落地区不是 canonical 数据，不能直接作为 PIT 因子或回测输入。
+除已有日线、日历和参考端点外，`Tushare2kAdapter.research_data()` 现在可按受限端点清单采集逐日复权因子、历史名称/ST 候选记录、每日指标、申万行业分类/历史成分、三张财报、财务指标、业绩预告/快报、卖方盈利预测、资金流、沪深股通持股和龙虎榜。原始响应进入只追加、带校验和的 `TushareDependencyStore`，默认根为 `data/trading-grade-history/source/`；该落地区不是 canonical 数据，不能直接作为 PIT 因子或回测输入。
 
 使用时将 token 放入进程环境（不会把 token 放到命令参数或报告中）：
 
@@ -126,10 +126,45 @@ set +a
 
 ```bash
 .venv/bin/python scripts/fetch_tushare_dependency.py \
+  --endpoint daily --range-start 2023-12-28 --range-end 2023-12-29 \
+  --max-requests 3
+.venv/bin/python scripts/fetch_tushare_dependency.py \
+  --endpoint adj_factor --range-start 2023-12-28 --range-end 2023-12-29 \
+  --max-requests 3
+.venv/bin/python scripts/fetch_tushare_dependency.py \
   --endpoint moneyflow --range-start 2025-01-01 --range-end 2025-12-31 \
   --max-requests 366
+.venv/bin/python scripts/fetch_tushare_dependency.py \
+  --endpoint stk_limit --range-start 2025-08-07 --range-end 2026-09-14 \
+  --max-requests 404 --summary-out data/trading-grade-history/reports/stk-limit-range.json
+.venv/bin/python scripts/fetch_tushare_dependency.py \
+  --endpoint namechange --announcement-start 1990-01-01 \
+  --announcement-end 2026-09-14 --max-requests 37 \
+  --summary-out data/trading-grade-history/reports/namechange-history.json
 .venv/bin/python scripts/fetch_tushare_industry_history.py --max-requests 700
 ```
+
+`daily` 范围入口逐日请求 `ts_code,trade_date,open,high,low,close,pre_close,vol,amount`，并拒绝空响应或错日期；它只存原始快照，不生成 canonical 日线。`stk_limit` 范围入口逐日强制请求 `ts_code,trade_date,pre_close,up_limit,down_limit`；单日查询也须用 `--filter fields=ts_code,trade_date,pre_close,up_limit,down_limit` 明确给出字段。原始快照可用 `scripts/audit_execution_reference.py --facts-root <诊断根> --facts-generation <代次> --snapshot-root <源根> --fetch-report <范围报告> --out <审计报告>` 与执行事实逐日对账。这个审计会保留每个来源代次和差异；加 `--canonical-source-root data/trading-grade-history/bars-csiall` 可逐日核对清单绑定的原始日线 `pre_close`，并把清单代次和原始文件摘要写入版本 2 诊断报告。回溯抓取本身不证明交易日 09:00 已见。
+
+`daily_basic` 和 `moneyflow` 的逐日范围入口也会在新抓取和已有快照复用时拒绝空日或错日期；`top_list` 拒绝错日期，保留空日并在候选审计中标为不可用。已取得全年范围摘要后，可用 `scripts/audit_tushare_factor_source_coverage.py --help` 查看四份范围摘要、独立日历验证报告、源根和不可变输出文件的参数。该入口逐日核对 owning snapshots 与原始 `daily` 的证券集合并记录相对缺口；它只产生回溯诊断，不能证明历史供应商版本或 PIT 资格。2022–2023 年的实际覆盖数字见[交易级进度](trading-grade-progress.md#3-数据现状与可信边界)。
+
+需要把早期 CSI-All 月度成员与这些原始日线逐日比较时，再传 `--membership-root <成员根> --universe-id csi-all`；审计会升级为版本 2，逐日列出经 owning reader 校验的成员中没有同日日线的代码。后续依次传 `--suspend-d-report`、`--delistings-report`、`--stk-limit-report`、`--adj-factor-report` 可分别纳入同日停牌、有效退市、执行参考和复权因子的原始源对账，报告版本递增且仍是诊断结果。`scripts/fetch_index_membership.py` 可采集月度成员，`scripts/publish_universe_snapshots.py` 将其变成研究链可读的 universe 制品。该成员源只有月度 `trade_date`，项目采用 5 个交易日可见性滞后并保留 `monthly_approximation` 声明，不能借回溯抓取把它当成严格日度 PIT。`suspend_d` 的空日可以是真实无停牌响应，非空响应必须与请求日一致；`stk_limit` 的空日或错日期会被拒绝。`adj_factor` 单日原始响应也拒绝空日或错日期；按[Tushare 官方说明](https://tushare.pro/document/2?doc_id=28)，当日因子约 9:15–9:20 入库，因此不能由其回溯值推断 09:00 决策时可见。
+
+年度 v6 原始源审计完成后，可把其绑定的四类逐日快照发布为隔离诊断 canonical-v2。入口先核验全年所有会话，才逐日发布和 owning-read；既有同源分区可验证后复用。以 2022 年为例：
+
+```bash
+.venv/bin/python scripts/publish_historical_canonical_diagnostic.py \
+  --source-root data/trading-grade-history/source \
+  --source-audit-report data/trading-grade-history/reports/history-full-source-2022-audit-20261121.json \
+  --output-root data/trading-grade-history/test-key-smoke/canonical-v2-2022-2023-diagnostic \
+  --summary-output data/trading-grade-history/reports/history-canonical-v2-2022-publish-20261121.json
+```
+
+先检查而不发布时加 `--preflight-only`。输出保留缺失因子与价带为空值，机械质量报告明确标记历史版本、严格 PIT 和独立质量均未验证；不要把它作为已批准年度 OOS 行情。
+
+在年度成员审计已覆盖目标窗口时，`scripts/build_label_sets.py` 可同时传 `--membership-root`、`--universe-id` 和每年度一份 `--membership-audit-report`，从已审计月度成员快照的并集中选取证券，再以 `--combined` 发布单份标签。标签发布和 `scripts/audit_label_design.py` 均使用 canonical 清单版本对应的 owning reader；v2 的质量报告缺失或变更会拒绝读取。2022–2023 年的隔离诊断标签和腿审计结果见[进度页](trading-grade-progress.md#3-数据现状与可信边界)。月度成员近似和历史版本未获正式 PIT 证明。
+
+`namechange` 范围入口按公告年份切分，请求六个名称、生效区间与公告日期字段；未分段的全市场实测恰好返回 10,000 行，可能已截断，因此存储层在达到该行数时拒绝发布。`scripts/audit_namechange_st.py` 可把按年快照与执行事实逐日交叉，分开记录公告早于执行日、公告恰在执行日、缺名称记录和区间重叠。该报告只给出 ST 候选及缺口，不把回溯名称历史自动认定为当时已可见的事实。
 
 `daily_basic`、`moneyflow`、`hk_hold` 和 `top_list` 的日数据在收盘后发布或更新，需按端点发布时间滞后一交易日使用；`index_member_all` 提供有效期字段，但没有历史发布版本时间，单靠它不能证明无修订的 transaction-time PIT。`report_rc` 在 2000 积分档官方仅列为每天 10 次的试用权限，不能据此承诺完整历史卖方预期数据。财报与预告必须以公告/报告发布时间截断；归档原始字段不会自动完成这类时点治理。
 
@@ -284,6 +319,8 @@ execute 的命令形状如下，仅作结构说明：
   --scores-json /path/to/scores.json
 ```
 
+如果评审由外部命令按制品主体动态签发，可用 `--decision-provider-json /path/to/provider.json` 代替 `--quality-decisions-json`；不需要再提供空的质量决定文件。两种方式都要求评审决定可被对应 owning store 验证。
+
 `scores.json` 的最小结构类似：
 
 ```json
@@ -321,7 +358,7 @@ v5–v8 请求额外要求的两类绑定**有**随仓库提供的生产者:
 
 - `index_membership_binding`:`scripts/fetch_index_membership.py`。
 - `paper_execution_template` 的市场数据四族:`scripts/publish_market_datasets.py`。
-- `backtest_config` 绑定的 calendar / suspension / corporate_action 三族(整窗口单一制品,**不是**上面那四族的布局):`scripts/publish_backtest_market_data.py`。v2/v3 发布粗粒度公司行为排除集；v4 发布完整 `corporate_action_events` 面板，并须提供 dividend-source 完整性与权利发行全窗口排除声明。v4 对权益按登记日持仓计量，在除息日把应收计入 NAV，并分别按现金支付日/送股上市日结算。来源见 `docs/subsystems/portfolio-backtest-risk-execution.md`。
+- `backtest_config` 绑定的 calendar / suspension / corporate_action 三族(整窗口单一制品,**不是**上面那四族的布局):`scripts/publish_backtest_market_data.py`。v2/v3 发布粗粒度公司行为排除集；v4 发布完整 `corporate_action_events` 面板。旧评审文档通过 `--rights-issue-exclusions-json` 声明 dividend-source 完整性与配股全窗口排除；评审文档 v2 通过 `--corporate-action-review-json` 另声明特殊事件全窗口覆盖，并逐事件绑定公告日期、相对路径及来源文件 SHA-256，生成版本 3.0.0 事件面板。评审文档 v3 的 `same_day_resolutions` 对同一标的同一除息日多条最新实施记录逐键选择求和或等额去重，绑定精确记录 ID、预期总额及公告文件摘要，生成版本 4.0.0 事件面板；缺失或冲突的决定会拒绝发布。配股和特殊事件标的在整窗口排除。v4 对普通权益按登记日持仓计量，在除息日把应收计入 NAV，并分别按现金支付日/送股上市日结算；同日归并只计提一次现金应收。来源见 `docs/subsystems/portfolio-backtest-risk-execution.md`。
 - `backtest_config_binding` 本身:`scripts/publish_backtest_config.py`。四个绑定全部从已发布制品显式读取,市场三族还会**逐个回读校验**,不会把报告里不一致的 checksum 烙进 config。
 - 标签和评估所用的回测日历:`scripts/publish_backtest_calendar.py`。它只有在 Tushare `trade_cal` 与独立 Sina 指数日历逐 session 完全一致后才发布；标签输入绑定该日历的 generation、manifest digest 和 data checksum。
 - v3 `backtest_config` 可通过 `scripts/publish_backtest_config.py` 显式配置 `--max-drawdown-stop 0.20`，或用 `--volatility-target-annualized 0.20 --volatility-lookback-sessions 20 --volatility-min-history-sessions 20` 开启目标波动率；这些参数进入受外部评审绑定的回测配置。回撤停止会在后续 session 持续尝试退出；波动率目标只降仓不加杠杆，历史不足时不缩放。它们是确定性回放控制，不代表真实成交或风险预算必然满足。
@@ -332,9 +369,9 @@ v5–v8 请求额外要求的两类绑定**有**随仓库提供的生产者:
 - §6 的 dry-run 只校验请求本身并写 request/state manifest,**不会**去解析上面这些 store;绑定是到 execute 阶段才逐个读取校验的,所以 dry-run 通过不代表可以 execute。
 - 因此"一条命令从零跑到回测"按现有代码还做不到:上面这些类要先产出并落到同一个 `--data-root`。已有生产入口的是:因子(`scripts/publish_factor_partitions.py`)、universe snapshot(`scripts/publish_universe_snapshots.py`)、label set(`scripts/build_label_sets.py`)、sample construction(`scripts/publish_sample_construction.py`,v6/v7)、feature preprocessing(`scripts/publish_feature_preprocessing.py`)、回测市场输入三族(`scripts/publish_backtest_market_data.py`)与 backtest_config 本身(`scripts/publish_backtest_config.py`,评审以 `--quality-decisions-json` 传入,脚本从不自己签);`adjusted_price` 的写侧虽已在 `src/uq/research_chain/owning_contracts.py` 提供,但回测需要的是**覆盖整个窗口**的复权帧,不是按日分区。
 
-### 论文执行(v5–v8 请求)的两个额外参数
+### 论文执行(v5–v10 请求)的治理输入
 
-`contract_version: 5`、`6`、`7` 或 `8` 的请求(带 `paper_execution_template`)额外要求两个治理输入,必须成对提供。v7 固定选择 Qlib LightGBM 的 model-definition template v2，以及 portfolio-definition template v2；后者可配置 `top_n_equal_weight` 或温度 softmax `score_weighted`。v8 延续 v7 模型路由，并使用 portfolio-definition template v3，可选择风险平价或行业均衡/上限路由。现有 `feature_preprocessing_binding` 也可以绑定 `feature_preprocessing.v2`，其 passed-only review family 已激活并锚定；生产运行仍需经 `UQ_RUNTIME_MODE=production` 接受的 reviewer key，且当前没有真实 PIT 暴露源:
+`contract_version: 5` 至 `10` 的请求(带 `paper_execution_template`)要求成员集和纸面市场根两个治理输入,必须成对提供，并要求 `--paper-risk-documents-json`。v7 固定选择 Qlib LightGBM 的 model-definition template v2，以及 portfolio-definition template v2；后者可配置 `top_n_equal_weight` 或温度 softmax `score_weighted`。v8 延续 v7 模型路由，并使用 portfolio-definition template v3，可选择风险平价或行业均衡/上限路由。v9 以测试 split 为纸面决策窗口，并将连续状态发布到 v2 纸面 stores。v10 延续 v9 纸面路径，要求请求包含 `selection_credential_binding`，执行时另提供 `--selection-store`，并在训练和结果发布前核验签名选择结果与数据集、模型定义及实际模型运行清单一致。现有 `feature_preprocessing_binding` 也可以绑定 `feature_preprocessing.v2`，其 passed-only review family 已激活并锚定；生产运行仍需经 `UQ_RUNTIME_MODE=production` 接受的 reviewer key，且当前没有真实 PIT 暴露源:
 
 ```bash
 .venv/bin/uq-research-run \
@@ -345,10 +382,13 @@ v5–v8 请求额外要求的两类绑定**有**随仓库提供的生产者:
   --quality-decisions-json /path/to/quality-decisions.json \
   --qlib-kernels 4 \
   --membership-root "$DATA_ROOT/a500-store" \
-  --market-dataset-root "$DATA_ROOT/market-datasets"
+  --market-dataset-root "$DATA_ROOT/market-datasets" \
+  --paper-risk-documents-json /path/to/paper-risk-documents.json
 ```
 
 `--qlib-kernels` 设置 Qlib 训练时并行读取标的文件的 worker 数，默认 `4`，必须为正整数。降低它可以减少并行进程的内存占用；提高它不保证继续提速，建议在目标机器上先测量。
+
+v10 执行把上例的请求改为已绑定 `selection_credential_binding` 的 v10 JSON，并增加 `--selection-store /path/to/signed-selection-store`。该 store 必须已有同一数据集代次的预算、通过结果及外部签名凭证；`dry-run` 不读该 store，`execute` 会在发布阶段前读回。
 
 - `--membership-root`:已发布的指数成分快照 store(数据集阶段按"当日可见成员"过滤因子,缺它直接报错,不会静默退回原始因子分区)。
 - `--market-dataset-root`:Phase 0.5 的 `MarketDatasetPublisher` store。研究窗口的交易日历由此处的 `trading_calendar_snapshot_v1` 家族导出;窗口没有覆盖到的日历快照会 fail-closed。
@@ -358,6 +398,27 @@ v5–v8 请求额外要求的两类绑定**有**随仓库提供的生产者:
 日历快照的跨源核对口径:`--skip-independent-calendar` 会把 `independent_source` 记为 `not_checked`、`cross_check_result` 记为 `skipped`(而不是伪报 `agreement`);两家供应商会话列表不一致时直接 fail-closed。
 
 ### 线性基线与 LightGBM 对照
+
+若要把 LightGBM 验证集候选限制为同一数据集代次的一次诊断预算，先运行：
+
+```bash
+.venv/bin/python scripts/run_lightgbm_selection_budget.py \
+  --dataset-store "$DATA_ROOT" \
+  --dataset-name <dataset-name> --dataset-version <dataset-version> \
+  --generation-id <dataset-generation> \
+  --selection-store "$DATA_ROOT"
+```
+
+默认冻结三个候选；可用 `--candidates-json` 指定一至三个候选。命令在训练前写入 reservation，中断后再次使用同一数据集代次会拒绝；成功和候选训练失败均写入可校验的诊断结果。独立审核者针对 passed 结果生成已签名的 `lightgbm_selection_v1` 决定后，可发布凭证：
+
+```bash
+.venv/bin/python scripts/publish_lightgbm_selection_credential.py \
+  --selection-store "$DATA_ROOT" \
+  --dataset-generation <dataset-generation> \
+  --external-decision-json <reviewer-signed-decision.json>
+```
+
+发布入口只验证外部签名，不生成或持有审核者密钥。v10 研究请求已在解析、训练前和结果发布前核对所选参数、数据集及实际模型制品；测试密钥的合成整链已通过。真实历史输入的独立批准尚未取得，测试凭证不构成正式模型资格。
 
 已有两份通过的研究结果后，可在相同训练数据、test split、组合模板和已评审 v3 回测成本下生成成对诊断：
 
@@ -376,6 +437,16 @@ v5–v8 请求额外要求的两类绑定**有**随仓库提供的生产者:
 split、模型类型不符、回测成本/约束不一致时会拒绝发布。报告中的策略侧是 LightGBM，基准侧是线性模型，
 所以超额收益和 IR 表示 LightGBM 减线性基线。短期结果仍只是诊断，`one_year_oos_met` 为 false 时不能作为年度
 模型验收；没有经治理的市场状态标签时，也不会推断上涨、下跌或震荡状态。
+
+对一份已评审的 v3/v4 回测可发布独立的 NAV 归因诊断报告：
+
+```bash
+.venv/bin/python scripts/publish_nav_attribution.py \
+  --backtest-root "$DATA_ROOT" --backtest-generation <result-generation> \
+  --report-root "$DATA_ROOT/attribution-reports" --project-root .
+```
+
+发布时按 owning stores 重建证券、来源声明行业、费用及 v4 应收归因，并逐日与 NAV 对账；归档读者再次从已评审源计算时须完全一致。报告标明历史行业和市值/风格输入未验证，不能由诊断发布推断正式质量通过。
 
 ## 8. 结果在哪里看
 

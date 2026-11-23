@@ -36,6 +36,7 @@ class PaperOrderPlanner:
         *,
         opening_cash: float,
         carry_forward_prices: Mapping[str, float] | None = None,
+        settled_holdings: list[Mapping[str, Any]] | None = None,
     ) -> tuple[pd.DataFrame, list[int]]:
         ModelContractLoader.validate("execution_config", config)
         required = {"instrument", "weight"}
@@ -55,7 +56,17 @@ class PaperOrderPlanner:
             raise ContractError("paper planner does not support partial fills")
         if board_lot <= 0 or int(quantity_policy["minimum_order_quantity"]) != board_lot or int(config["lot_size"]) != board_lot:
             raise ContractError("paper board lot settings must reconcile")
-        if config["state_mode"] == "initial":
+        if config["contract_version"] == 2 and settled_holdings is None:
+            raise ContractError("v2 paper planner requires action-settled holdings")
+        if settled_holdings is not None:
+            if config["contract_version"] != 2:
+                raise ContractError("settled paper holdings require the v2 contract")
+            if config["state_mode"] == "initial" and input_holdings is not None:
+                raise ContractError("initial v2 paper plan cannot name prior holdings")
+            if config["state_mode"] == "continuation" and input_holdings is None:
+                raise ContractError("continuation v2 paper plan requires prior holdings")
+            holdings = [dict(row) for row in settled_holdings]
+        elif config["state_mode"] == "initial":
             if input_holdings is not None:
                 raise ContractError("initial execution config must use initial state holdings")
             state = config["initial_state"]
@@ -74,7 +85,7 @@ class PaperOrderPlanner:
             buy_locked = int(holding["buy_locked_quantity"])
             if quantity < 0 or buy_locked < 0 or buy_locked > quantity:
                 raise ContractError("initial holdings contain invalid quantities")
-            if config["state_mode"] == "continuation":
+            if config["state_mode"] == "continuation" and settled_holdings is None:
                 as_of_date = str(config["input_state_binding"]["as_of_date"])
                 if as_of_date >= config["execution_date"]:
                     holding["sellable_quantity"] = quantity - buy_locked

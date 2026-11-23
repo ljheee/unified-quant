@@ -1,0 +1,117 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unified-quant.local/schemas/contracts/tdx_first_observation_audit.v1.json",
+  "title": "Retrospective TDX first-observation prior-close audit v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["record_version", "kind", "scope", "historical_vendor_vintage_verified", "source_bindings", "tdx_fetch", "artifacts", "rows", "summary", "environment_binding", "generation_id"],
+  "properties": {
+    "record_version": {"const": 1},
+    "kind": {"const": "tdx_first_observation_prior_close_audit"},
+    "scope": {"const": "retrospective_diagnostic_not_open_time_proof"},
+    "historical_vendor_vintage_verified": {"const": false},
+    "source_bindings": {
+      "type": "object", "additionalProperties": false,
+      "required": ["execution_facts", "stk_limit_fetch_report_sha256", "stk_limit_snapshots"],
+      "properties": {
+        "execution_facts": {
+          "type": "object", "additionalProperties": false,
+          "required": ["generation_id", "manifest_digest_sha256", "data_checksum_sha256", "logical_checksum_sha256"],
+          "properties": {
+            "generation_id": {"$ref": "#/$defs/sha256"},
+            "manifest_digest_sha256": {"$ref": "#/$defs/sha256"},
+            "data_checksum_sha256": {"$ref": "#/$defs/sha256"},
+            "logical_checksum_sha256": {"$ref": "#/$defs/sha256"}
+          }
+        },
+        "stk_limit_fetch_report_sha256": {"$ref": "#/$defs/sha256"},
+        "stk_limit_snapshots": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "additionalProperties": false,
+            "required": ["date", "generation_id", "data_checksum_sha256"],
+            "properties": {
+              "date": {"$ref": "#/$defs/date"},
+              "generation_id": {"$ref": "#/$defs/sha256"},
+              "data_checksum_sha256": {"$ref": "#/$defs/sha256"}
+            }
+          }
+        }
+      }
+    },
+    "tdx_fetch": {
+      "type": "object", "additionalProperties": false,
+      "required": ["server", "status", "requested_start", "requested_end", "fetched_at_utc", "requested_symbols", "returned_symbols", "errors", "warnings"],
+      "properties": {
+        "server": {"type": "array", "prefixItems": [{"type": "string"}, {"type": "integer"}], "minItems": 2, "maxItems": 2},
+        "status": {"enum": ["success", "partial_rows", "empty"]},
+        "requested_start": {"$ref": "#/$defs/date"},
+        "requested_end": {"$ref": "#/$defs/date"},
+        "fetched_at_utc": {"type": "string", "format": "date-time"},
+        "requested_symbols": {"type": "integer", "minimum": 1},
+        "returned_symbols": {"type": "integer", "minimum": 0},
+        "errors": {"type": "array", "items": {"type": "string"}},
+        "warnings": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "artifacts": {
+      "type": "object", "additionalProperties": false,
+      "required": ["raw", "normalized"],
+      "properties": {
+        "raw": {"$ref": "#/$defs/artifact"},
+        "normalized": {"$ref": "#/$defs/artifact"}
+      }
+    },
+    "rows": {
+      "type": "array", "minItems": 1,
+      "items": {
+        "type": "object", "additionalProperties": false,
+        "required": ["date", "instrument", "fact_raw_previous_close_cny", "tdx_prior_session", "tdx_prior_close_cny", "tushare_stk_limit_pre_close_cny", "tdx_matches_tushare_reference"],
+        "properties": {
+          "date": {"$ref": "#/$defs/date"},
+          "instrument": {"type": "string", "pattern": "^[0-9]{6}\\.(XSHG|XSHE|XBSE)$"},
+          "fact_raw_previous_close_cny": {"type": "number", "exclusiveMinimum": 0},
+          "tdx_prior_session": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/date"}]},
+          "tdx_prior_close_cny": {"type": ["number", "null"], "exclusiveMinimum": 0},
+          "tushare_stk_limit_pre_close_cny": {"type": ["number", "null"], "exclusiveMinimum": 0},
+          "tdx_matches_tushare_reference": {"type": ["boolean", "null"]}
+        }
+      }
+    },
+    "summary": {
+      "type": "object", "additionalProperties": false,
+      "required": ["target_count", "tdx_prior_found", "tdx_prior_missing", "tdx_tushare_reference_matches", "tdx_tushare_reference_differs", "tushare_reference_missing"],
+      "properties": {
+        "target_count": {"type": "integer", "minimum": 1},
+        "tdx_prior_found": {"type": "integer", "minimum": 0},
+        "tdx_prior_missing": {"type": "integer", "minimum": 0},
+        "tdx_tushare_reference_matches": {"type": "integer", "minimum": 0},
+        "tdx_tushare_reference_differs": {"type": "integer", "minimum": 0},
+        "tushare_reference_missing": {"type": "integer", "minimum": 0}
+      }
+    },
+    "environment_binding": {
+      "type": "object", "additionalProperties": false,
+      "required": ["git_head", "code_fingerprint", "environment_lock_digest_sha256"],
+      "properties": {
+        "git_head": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "code_fingerprint": {"$ref": "#/$defs/sha256"},
+        "environment_lock_digest_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "generation_id": {"$ref": "#/$defs/sha256"}
+  },
+  "$defs": {
+    "date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "artifact": {
+      "type": "object", "additionalProperties": false,
+      "required": ["file", "checksum_sha256", "byte_count"],
+      "properties": {
+        "file": {"type": "string", "enum": ["raw.csv", "normalized.parquet"]},
+        "checksum_sha256": {"$ref": "#/$defs/sha256"},
+        "byte_count": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}

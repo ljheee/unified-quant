@@ -18,6 +18,7 @@ from ..contracts.artifacts import UniverseSnapshotStore
 from ..factors.store import FactorStore
 from ..errors import ContractError
 from ..models.dataset_writer import DatasetWriter
+from ..models.lightgbm_selection_store import LightGBMSelectionStore
 from ..models.predictions import PredictionBuilder
 from ..models.trainer import ArtifactStore
 from ..portfolio.builder import PortfolioBuilder, TargetWeightStore
@@ -45,14 +46,19 @@ from .adapters import (
 )
 from ..contracts.index_membership import IndexMembershipStore
 from ..execution.market_dataset_publisher import MarketDatasetPublisher
-from ..execution.market_source import PublishedPaperMarketData
+from ..execution.market_source import PublishedPaperMarketData, PublishedPaperV4MarketData
 from ..execution.risk_source import RiskPolicyOrderSubmissionSource
 from ..execution.stage_adapter import PaperExecutionStageAdapter
+from ..execution.v4_stage_adapter import PaperV4StageAdapter
 from ..execution.stores import (
     ExecutionConfigStore,
+    ExecutionConfigV2Store,
     ExecutionResultStore,
+    ExecutionResultV2Store,
     OrderPlanStore,
+    OrderPlanV2Store,
     PaperPortfolioStateStore,
+    PaperPortfolioStateV2Store,
 )
 from ..risk.stores import RiskDecisionStore
 from .contracts import research_request_schema_name
@@ -119,6 +125,12 @@ def uq_research_run(argv: list[str] | None = None) -> int:
         default=None,
         help="MarketDatasetPublisher root; supplies the governed trading calendar and paper inputs",
     )
+    parser.add_argument(
+        "--selection-store",
+        type=Path,
+        default=None,
+        help="signed LightGBM selection store root required by request v10 execute",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -127,10 +139,14 @@ def uq_research_run(argv: list[str] | None = None) -> int:
         if args.mode == "dry-run":
             result = _dry_run(request, data_root=args.data_root)
         else:
-            decisions_document = None
-            if args.quality_decisions_json is None:
-                raise ContractError("execute mode requires --quality-decisions-json")
-            decisions_document = json.loads(args.quality_decisions_json.read_text(encoding="utf-8"))
+            if args.quality_decisions_json is None and args.decision_provider_json is None:
+                raise ContractError(
+                    "execute mode requires --quality-decisions-json or --decision-provider-json"
+                )
+            decisions_document = (
+                json.loads(args.quality_decisions_json.read_text(encoding="utf-8"))
+                if args.quality_decisions_json is not None else {}
+            )
             # `--scores-json` is optional: without it the prediction stage scores
             # the decision dates by loading the model artifact this same run
             # trains. Requiring the file made real training circular -- the
@@ -152,6 +168,7 @@ def uq_research_run(argv: list[str] | None = None) -> int:
                 data_root=args.data_root,
                 membership_root=args.membership_root,
                 market_dataset_root=args.market_dataset_root,
+                selection_store_root=args.selection_store,
                 paper_risk_documents_path=args.paper_risk_documents_json,
                 qlib_kernels=args.qlib_kernels,
             )
@@ -166,7 +183,7 @@ def uq_research_run(argv: list[str] | None = None) -> int:
 
 
 def _dry_run(request: dict[str, Any], *, data_root: Path) -> dict[str, Any]:
-    # Route by contract version: a v2..v8 request has its own schema name, and
+    # Route by contract version: a v2..v10 request has its own schema name, and
     # hardcoding the v1 schema rejected every later version at the CLI boundary
     # even though the runner's dry-run path is version-aware.
     ModelContractLoader.validate(research_request_schema_name(request), request)
@@ -510,7 +527,7 @@ def _published_quality_checksum(
     return None
 
 
-def _envelope_decision_for_family(provider: Any, output_family: str):
+def _envelope_decision_for_family(provider: Any, output_family: str, *, binding_type: str | None = None):
     """The resolver-facing per-family decision callable.
 
     `ResearchChainRequestResolver` validates each binding against the
@@ -518,7 +535,7 @@ def _envelope_decision_for_family(provider: Any, output_family: str):
     reviewer decision does not satisfy it.  This adapter hands the provider the
     binding type so it can build (or recover) the envelope.
     """
-    binding_type = _BINDING_TYPE_BY_FAMILY[output_family]
+    binding_type = binding_type or _BINDING_TYPE_BY_FAMILY[output_family]
 
     def resolve(
         subject_generation_id: str,
@@ -533,8 +550,8 @@ def _envelope_decision_for_family(provider: Any, output_family: str):
     return resolve
 
 
-def _decision_provider_for_family(provider: Any, output_family: str):
-    binding_type = _BINDING_TYPE_BY_FAMILY[output_family]
+def _decision_provider_for_family(provider: Any, output_family: str, *, binding_type: str | None = None):
+    binding_type = binding_type or _BINDING_TYPE_BY_FAMILY[output_family]
 
     # cr.md U14: two-argument so flows whose subject content digest differs
     # from the generation id (qlib export/receipt, target_weights) forward the
@@ -579,6 +596,10 @@ _BINDING_TYPE_BY_FAMILY = {
     "research_run_result": "research_run_result_v1",
 }
 
+_V2_PAPER_FAMILIES = (
+    "execution_config", "order_plan", "execution_result", "paper_portfolio_state",
+)
+
 
 def _load_scores(document: Any) -> dict[str, pd.DataFrame]:
     validate_contract("research_scores.v1.json", document)
@@ -618,6 +639,7 @@ def _build_runner(
     membership_store: IndexMembershipStore | None = None,
     trading_calendar: Sequence[date] | None = None,
     paper_adapter: Any | None = None,
+    selection_store: LightGBMSelectionStore | None = None,
     qlib_kernels: int = 1,
 ):
     factor_store = FactorStore(data_root, FactorRegistry(project_root))
@@ -690,6 +712,7 @@ def _build_runner(
         ),
         run_store=run_store,
         paper_adapter=paper_adapter,
+        selection_store=selection_store,
     )
 
 
@@ -703,6 +726,7 @@ def _execute(
     provider_document: dict[str, Any] | None = None,
     membership_root: Path | None = None,
     market_dataset_root: Path | None = None,
+    selection_store_root: Path | None = None,
     paper_risk_documents_path: Path | None = None,
     qlib_kernels: int = 1,
 ) -> dict[str, Any]:
@@ -721,6 +745,13 @@ def _execute(
         envelope_decisions = decisions_document.get("request_quality_decisions", decisions)
         if not isinstance(envelope_decisions, dict):
             raise ContractError("request_quality_decisions must be an object")
+        if request.get("contract_version") in {9, 10}:
+            decisions = dict(decisions)
+            for family in _V2_PAPER_FAMILIES:
+                binding_type = f"{family}_v2"
+                if binding_type not in decisions:
+                    raise ContractError(f"v9/v10 requires an explicit {binding_type} quality decision")
+                decisions[family] = decisions[binding_type]
     else:
         decisions = {}
     if provider_document is not None:
@@ -750,22 +781,33 @@ def _execute(
         # that.  `_EnvelopeDecisionProvider` performs that recovery for the
         # families that record a review checksum, and passes the raw decision
         # through for the stage-owned families that bind it themselves.
+        binding_types = dict(_BINDING_TYPE_BY_FAMILY)
+        if request.get("contract_version") in {9, 10}:
+            binding_types.update({family: f"{family}_v2" for family in _V2_PAPER_FAMILIES})
         decisions = {
             family: _decision_provider_for_family(
-                _EnvelopeDecisionProvider(command_provider, data_root=data_root), family
+                _EnvelopeDecisionProvider(command_provider, data_root=data_root), family,
+                binding_type=binding_types[family],
             )
-            for family in _BINDING_TYPE_BY_FAMILY
+            for family in binding_types
         }
         envelope_provider = _EnvelopeDecisionProvider(command_provider, data_root=data_root)
         envelope_decisions = {
-            family: _envelope_decision_for_family(envelope_provider, family)
-            for family in _BINDING_TYPE_BY_FAMILY
+            family: _envelope_decision_for_family(
+                envelope_provider, family, binding_type=binding_types[family]
+            )
+            for family in binding_types
         }
     scores = _load_scores(scores_document) if scores_document is not None else None
     run_store = FileResearchRunStore(data_root)
     membership_store = IndexMembershipStore(membership_root) if membership_root is not None else None
     market_publisher = (
         MarketDatasetPublisher(market_dataset_root) if market_dataset_root is not None else None
+    )
+    if request.get("contract_version") == 10 and selection_store_root is None:
+        raise ContractError("research request v10 requires --selection-store")
+    selection_store = (
+        LightGBMSelectionStore(selection_store_root) if selection_store_root is not None else None
     )
     if membership_store is not None and market_publisher is not None:
         trading_calendar = _governed_trading_days(market_publisher, request)
@@ -777,7 +819,7 @@ def _execute(
         trading_calendar = None
     paper_adapter = None
     paper_risk_source = None
-    if request.get("contract_version") in {5, 6, 7, 8}:
+    if request.get("contract_version") in {5, 6, 7, 8, 9, 10}:
         if market_publisher is None:
             raise ContractError(
                 f"research request v{request.get('contract_version')} requires --market-dataset-root"
@@ -787,20 +829,49 @@ def _execute(
                 f"research request v{request.get('contract_version')} requires --paper-risk-documents-json"
             )
         paper_root = data_root / "paper-execution"
-        market = PublishedPaperMarketData(
-            market_publisher,
-            window_start=date.fromisoformat(request["window_start_date"]),
-            window_end=date.fromisoformat(request["window_end_date"]),
-        )
-        paper_adapter = PaperExecutionStageAdapter(
-            request["paper_execution_template"],
-            market=market,
-            config_store=ExecutionConfigStore(paper_root),
-            plan_store=OrderPlanStore(paper_root),
-            result_store=ExecutionResultStore(paper_root),
-            state_store=PaperPortfolioStateStore(paper_root),
-            risk_decision_store=RiskDecisionStore(paper_root / "risk"),
-        )
+        if request["contract_version"] in {9, 10}:
+            template = request["paper_execution_template"]
+            action = template["corporate_action_binding"]
+            calendar = template["action_calendar_binding"]
+            market = PublishedPaperV4MarketData(
+                market_publisher,
+                window_start=date.fromisoformat(template["paper_window_start_date"]),
+                window_end=date.fromisoformat(template["paper_window_end_date"]),
+                action_root=data_root,
+                action_generation_id=action["dataset_generation_id"],
+                action_checksum_sha256=action["data_checksum_sha256"],
+                action_calendar_generation_id=calendar["dataset_generation_id"],
+                action_calendar_checksum_sha256=calendar["data_checksum_sha256"],
+                execution_facts_binding=template["execution_facts_binding"],
+            )
+            stores = {
+                "config_store": ExecutionConfigV2Store(paper_root, action_root=data_root, market_root=market_dataset_root),
+                "plan_store": OrderPlanV2Store(paper_root, action_root=data_root, market_root=market_dataset_root),
+                "result_store": ExecutionResultV2Store(paper_root, action_root=data_root, market_root=market_dataset_root),
+                "state_store": PaperPortfolioStateV2Store(paper_root, action_root=data_root, market_root=market_dataset_root),
+            }
+            paper_adapter = PaperV4StageAdapter(
+                template, market=market,
+                risk_decision_store=RiskDecisionStore(paper_root / "risk"), **stores,
+            )
+            expected_decisions = [day.isoformat() for day in market.sessions()[:-1]]
+            if scores is not None and sorted(scores) != expected_decisions:
+                raise ContractError("v9/v10 scores must cover every governed paper decision session")
+        else:
+            market = PublishedPaperMarketData(
+                market_publisher,
+                window_start=date.fromisoformat(request["window_start_date"]),
+                window_end=date.fromisoformat(request["window_end_date"]),
+            )
+            paper_adapter = PaperExecutionStageAdapter(
+                request["paper_execution_template"],
+                market=market,
+                config_store=ExecutionConfigStore(paper_root),
+                plan_store=OrderPlanStore(paper_root),
+                result_store=ExecutionResultStore(paper_root),
+                state_store=PaperPortfolioStateStore(paper_root),
+                risk_decision_store=RiskDecisionStore(paper_root / "risk"),
+            )
         documents = json.loads(paper_risk_documents_path.read_text(encoding="utf-8"))
         paper_risk_source = RiskPolicyOrderSubmissionSource(
             policy=documents["policy"],
@@ -815,6 +886,7 @@ def _execute(
         membership_store=membership_store,
         trading_calendar=trading_calendar,
         paper_adapter=paper_adapter,
+        selection_store=selection_store,
         qlib_kernels=qlib_kernels,
     )
     resolver = ResearchChainRequestResolver(
@@ -838,6 +910,8 @@ def _execute(
         membership_store=membership_store,
         trading_calendar=trading_calendar,
         market_dataset_store=market_publisher,
+        paper_action_root=data_root if request.get("contract_version") in {9, 10} else None,
+        selection_store=selection_store,
     )
     try:
         plan = resolver.resolve(
@@ -866,7 +940,11 @@ def _execute(
             # Without an external scores file the runner decides which dates to score
             # (it defaults to the window end); with one, the file's dates are
             # authoritative -- that is the option-4 contract from cr.md 8.75.
-            decision_dates=sorted(scores) if scores is not None else None,
+            decision_dates=(
+                [day.isoformat() for day in paper_adapter.market.sessions()[:-1]]
+                if request.get("contract_version") in {9, 10} and scores is None
+                else sorted(scores) if scores is not None else None
+            ),
             paper_risk_decision_source=paper_risk_source,
         )
     return {

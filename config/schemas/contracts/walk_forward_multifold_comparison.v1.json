@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unified-quant.local/schemas/contracts/walk_forward_multifold_comparison.v1.json",
+  "title": "Independent-fold diagnostic comparison; no continuous-account claim",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["record_version", "kind", "publication_scope", "capital_semantics", "source", "economics", "folds", "qualification", "reinvested_metrics", "generation_id"],
+  "properties": {
+    "record_version": {"const": 1},
+    "kind": {"const": "walk_forward_multifold_comparison"},
+    "publication_scope": {"const": "diagnostic_only_no_quality_authorization"},
+    "capital_semantics": {"const": "independent_fold_reset_and_reinvest; no_cross_fold_execution_or_continuous_pnl"},
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["plan_root", "plan_generation_id", "baseline_attempt_path", "candidate_attempt_path", "fold_reports"],
+      "properties": {
+        "plan_root": {"type": "string", "minLength": 1},
+        "plan_generation_id": {"$ref": "#/$defs/hash"},
+        "baseline_attempt_path": {"type": "string", "minLength": 1},
+        "candidate_attempt_path": {"type": "string", "minLength": 1},
+        "fold_reports": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": false, "required": ["root", "generation_id"], "properties": {"root": {"type": "string", "minLength": 1}, "generation_id": {"$ref": "#/$defs/hash"}}}}
+      }
+    },
+    "economics": {"type": "object"},
+    "folds": {"type": "array", "minItems": 1, "items": {"type": "object"}},
+    "qualification": {"type": "object"},
+    "reinvested_metrics": {"type": "object"},
+    "generation_id": {"$ref": "#/$defs/hash"}
+  },
+  "$defs": {"hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
+}

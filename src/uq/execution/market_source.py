@@ -11,6 +11,7 @@ session.
 from __future__ import annotations
 
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any, Mapping
 
 import pandas as pd
@@ -52,7 +53,10 @@ class PublishedPaperMarketData:
         for partition_date in self.publisher.list_partition_dates("trading_calendar_snapshot_v1"):
             if not (self.window_start <= partition_date <= self.window_end):
                 continue
-            manifest = self.publisher.read_manifest("trading_calendar_snapshot_v1", partition_date)
+            manifest, _calendar = self.publisher.read_partition_frame(
+                "trading_calendar_snapshot_v1", partition_date,
+                required_columns={"session_date"},
+            )
             selected.append({
                 "partition_date": partition_date,
                 "window_start": date.fromisoformat(manifest["window_start"]),
@@ -184,4 +188,132 @@ class PublishedPaperMarketData:
                 "suspension_snapshot_v1",
                 "dividend_event_v1",
             )
+        }
+
+
+class PublishedPaperV4MarketData(PublishedPaperMarketData):
+    """Read a complete v4 event panel while retaining governed paper bars.
+
+    This source is deliberately incompatible with the v1 paper adapter: its
+    company-action binding is a whole-window event panel, rather than a daily
+    dividend-exclusion snapshot. The future v2 adapter must use
+    ``v4_action_binding`` and ``new_action_book`` explicitly.
+    """
+
+    def __init__(
+        self, publisher: Any, *, window_start: date, window_end: date,
+        action_root: Path | str, action_generation_id: str,
+        action_checksum_sha256: str, action_calendar_generation_id: str,
+        action_calendar_checksum_sha256: str,
+        execution_facts_binding: Mapping[str, str],
+    ) -> None:
+        super().__init__(publisher, window_start=window_start, window_end=window_end)
+        from ..backtest.corporate_actions import ACTION_EVENT_COLUMNS, normalize_action_events
+        from ..backtest.execution_facts import ExecutionFactsStore, facts_binding
+        from ..research_chain.owning_contracts import BacktestMarketDatasetStore
+
+        self.action_root = Path(action_root)
+        self.action_generation_id = action_generation_id
+        self.action_checksum_sha256 = action_checksum_sha256
+        self.action_calendar_generation_id = action_calendar_generation_id
+        self.action_calendar_checksum_sha256 = action_calendar_checksum_sha256
+        self.execution_facts_binding = dict(execution_facts_binding)
+        sessions = [value.isoformat() for value in self.sessions()]
+        if sessions[0] != window_start.isoformat() or sessions[-1] != window_end.isoformat():
+            raise ContractError('v4 paper event panel window must begin and end on governed sessions')
+        store = BacktestMarketDatasetStore(self.action_root)
+        calendar_manifest = store.read_manifest_by(
+            action_calendar_generation_id, dataset_type='calendar',
+        )
+        if (calendar_manifest['window_start'], calendar_manifest['window_end']) != (sessions[0], sessions[-1]):
+            raise ContractError('v4 paper action calendar window differs from paper calendar')
+        calendar = store.read_frame(
+            action_calendar_generation_id, action_calendar_checksum_sha256,
+            dataset_type='calendar', required_columns={'date'},
+        )
+        if calendar['date'].astype(str).tolist() != sessions:
+            raise ContractError('v4 paper action calendar differs from paper calendar')
+        manifest = store.read_manifest_by(action_generation_id, dataset_type='corporate_action_events')
+        if (manifest['window_start'], manifest['window_end']) != (sessions[0], sessions[-1]):
+            raise ContractError('v4 paper event panel window differs from governed calendar')
+        frame = store.read_frame(
+            action_generation_id, action_checksum_sha256,
+            dataset_type='corporate_action_events', required_columns=set(ACTION_EVENT_COLUMNS),
+        )
+        self.action_schedule = normalize_action_events(
+            frame, start_date=sessions[0], end_date=sessions[-1], trading_dates=sessions,
+        )
+        facts_manifest, facts_frame = ExecutionFactsStore(self.action_root).read(
+            self.execution_facts_binding.get('generation_id', '')
+        )
+        if facts_binding(facts_manifest) != self.execution_facts_binding:
+            raise ContractError('v4 paper execution facts binding mismatch')
+        if (facts_manifest['window_start'], facts_manifest['window_end']) != (sessions[0], sessions[-1]):
+            raise ContractError('v4 paper execution facts window differs from calendar')
+        if sorted(facts_frame['date'].unique().tolist()) != sessions:
+            raise ContractError('v4 paper execution facts omit governed sessions')
+        self.execution_facts = facts_frame.set_index(['date', 'instrument'])
+        self.action_sessions = sessions
+
+    def v4_action_binding(self) -> dict[str, str]:
+        return {
+            'dataset_type': 'corporate_action_events',
+            'dataset_generation_id': self.action_generation_id,
+            'data_checksum_sha256': self.action_checksum_sha256,
+        }
+
+    def v4_action_calendar_binding(self) -> dict[str, str]:
+        return {
+            'dataset_type': 'calendar',
+            'dataset_generation_id': self.action_calendar_generation_id,
+            'data_checksum_sha256': self.action_calendar_checksum_sha256,
+        }
+
+    def v4_execution_facts_binding(self) -> dict[str, str]:
+        return dict(self.execution_facts_binding)
+
+    def execution_fact(self, session: date, instrument: str) -> dict[str, Any]:
+        key = (session.isoformat(), instrument)
+        if key not in self.execution_facts.index:
+            raise ContractError(f'v4 paper execution fact is missing for {key}')
+        return self.execution_facts.loc[key].to_dict()
+
+    def execution_facts_for_session(self, session: date) -> dict[str, dict[str, Any]]:
+        if session.isoformat() not in self.action_sessions:
+            raise ContractError('v4 paper execution-facts query lies outside governed calendar')
+        frame = self.execution_facts.loc[session.isoformat()]
+        return {
+            str(instrument): row.to_dict()
+            for instrument, row in frame.iterrows()
+        }
+
+    def corporate_action_excluded(self, session: date) -> set[str]:
+        if session.isoformat() not in self.action_sessions:
+            raise ContractError('v4 paper exclusion query lies outside governed calendar')
+        return set(self.action_schedule['excluded_instruments'])
+
+    def corporate_action_binding(self, session: date) -> dict[str, str]:
+        raise ContractError('v4 paper event panel requires the v2 paper contract')
+
+    def new_action_book(self, snapshot: Mapping[str, Any] | None = None):
+        from .corporate_action_book import PaperCorporateActionBook
+
+        return PaperCorporateActionBook(
+            self.action_schedule, self.action_sessions,
+            panel_generation_id=self.action_generation_id,
+            panel_checksum_sha256=self.action_checksum_sha256, snapshot=snapshot,
+        )
+
+    def bindings(self) -> Mapping[str, Any]:
+        return {
+            **{
+                family: self.publisher.build_set_binding(
+                    family, window_start=self.window_start, window_end=self.window_end,
+                )
+                for family in ('bars_daily_v2', 'trading_calendar_snapshot_v1',
+                               'suspension_snapshot_v1')
+            },
+            'corporate_action_events': self.v4_action_binding(),
+            'action_calendar': self.v4_action_calendar_binding(),
+            'execution_facts': self.v4_execution_facts_binding(),
         }
