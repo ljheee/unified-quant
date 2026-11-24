@@ -19,6 +19,26 @@ from tests.test_research_chain_phase4 import _config_decision, _result_decision
 ROOT = Path(__file__).resolve().parents[1]
 
 
+@pytest.mark.parametrize('changed_field', [
+    'dividend_tax_review_binding', 'dividend_tax_account_model',
+])
+def test_paired_v5_backtests_require_identical_tax_economics(monkeypatch, tmp_path, changed_field):
+    import uq.evaluation.report as report
+
+    config = {
+        'contract_version': 5,
+        'dividend_tax_review_binding': {'review_sha256': 'a' * 64},
+        'dividend_tax_account_model': {'account_class': 'domestic_individual_a_share'},
+    }
+    changed = {**config, changed_field: {'different': True}}
+    readbacks = iter([({'generation_id': 'a' * 64}, config, {}),
+                      ({'generation_id': 'b' * 64}, changed, {})])
+    monkeypatch.setattr(report, '_verified_result', lambda *_args: next(readbacks))
+    with pytest.raises(ContractError, match=f'benchmark comparability mismatch: {changed_field}'):
+        paired_backtest_inputs(tmp_path, 'a' * 64, tmp_path, 'b' * 64,
+                               start='2025-01-02', end='2025-01-03')
+
+
 def publish_backtest(root, *, weight=.8, config_overrides=None):
     config = _make_config(**(config_overrides or {}))
     config['generation_id'] = config['manifest_digest_sha256'] = '0' * 64

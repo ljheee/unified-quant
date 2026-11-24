@@ -1,4 +1,4 @@
-"""Replay verified walk-forward targets through one continuous v3 account."""
+"""Replay verified walk-forward targets through one continuous v3/v4/v5 account."""
 from __future__ import annotations
 
 import json
@@ -11,6 +11,7 @@ from typing import Any
 import pandas as pd
 
 from ..backtest.corporate_actions import ACTION_EVENT_COLUMNS
+from ..backtest.dividend_tax_review import load_domestic_individual_tax_review
 from ..backtest.engine import BacktestEngine, BacktestResultStore
 from ..backtest.execution_facts import ExecutionFactsStore, RawExecutionPriceStore, facts_binding
 from ..contracts.canonical_v2 import fsync_dir
@@ -33,14 +34,18 @@ _SHARED_ECONOMICS = tuple(key for key in _ECONOMICS if key != 'contract_version'
 
 
 def _verify_fold_economics(config: dict, fold_configs: list[dict], *, receipt: bool) -> None:
-    """Require equal trade economics while allowing v3 targets in a v4 replay."""
+    """Require equal trade economics while allowing older target-producing folds."""
     version = config['contract_version']
     fields = _ECONOMICS if version == 3 else _SHARED_ECONOMICS
     baseline = {key: config.get(key) for key in fields}
-    if (any(fold_config.get('contract_version') not in ({3} if version == 3 else {3, 4})
+    allowed_versions = {3} if version == 3 else {3, 4} if version == 4 else {3, 4, 5}
+    if (any(fold_config.get('contract_version') not in allowed_versions
             or canonical_json({key: fold_config.get(key) for key in fields}) != canonical_json(baseline)
-            or (fold_config.get('contract_version') == 4
+            or (fold_config.get('contract_version') in {4, 5}
                 and fold_config.get('corporate_action_model') != config.get('corporate_action_model'))
+            or (fold_config.get('contract_version') == 5
+                and fold_config.get('dividend_tax_account_model')
+                != config.get('dividend_tax_account_model'))
             for fold_config in fold_configs)):
         scope = (
             'receipt economics differ from fold configs' if receipt
@@ -63,7 +68,7 @@ def _verified_target_weights(root: Path, generation: str, decision_date: str):
 
 
 def _read_continuous_inputs(root: Path, config: dict, expected_dates: list[str]):
-    """Read and bind every v3/v4 market input through its owning store."""
+    """Read and bind every v3/v4/v5 market input through its owning store."""
     calendar = BacktestMarketDatasetStore(root).read_frame(
         config['calendar_binding']['generation_id'], config['calendar_binding']['checksum_sha256'],
         dataset_type='calendar', required_columns={'date'},
@@ -102,7 +107,7 @@ def _read_continuous_inputs(root: Path, config: dict, expected_dates: list[str])
         (str(row.date), str(row.instrument))
         for row in suspension_frame.loc[suspension_frame['suspended'].astype(bool)].itertuples(index=False)
     }
-    if config['contract_version'] == 4:
+    if config['contract_version'] in {4, 5}:
         corporate_frame = market.read_frame(
             config['corporate_action_binding']['dataset_generation_id'],
             config['corporate_action_binding']['data_checksum_sha256'],
@@ -147,8 +152,8 @@ def _fold_targets(plan: dict, attempt: dict) -> tuple[dict[str, pd.DataFrame], l
             raise ContractError('continuous replay attempt/backtest digest mismatch')
 
         backtest, config, _artifacts = _verified_result(root, record['backtest_generation_id'])
-        if backtest['manifest_digest_sha256'] != bound_digest or config['contract_version'] not in {3, 4}:
-            raise ContractError('continuous replay requires a verified v3/v4 fold backtest')
+        if backtest['manifest_digest_sha256'] != bound_digest or config['contract_version'] not in {3, 4, 5}:
+            raise ContractError('continuous replay requires a verified v3/v4/v5 fold backtest')
         fold_configs.append(config)
         bindings = backtest['target_weight_bindings']
         dates = [binding['decision_date'] for binding in bindings]
@@ -222,19 +227,25 @@ class WalkForwardContinuousStore:
             'terminal_liquidation', 'trading_acceptance', 'checksum_sha256',
         }
         version = record.get('record_version')
-        if version in {2, 3}:
+        if version in {2, 3, 4}:
             required |= {
                 'terminal_liquidation_attempted', 'terminal_liquidation_decision_date',
                 'terminal_liquidation_execution_date', 'terminal_remaining_holdings_value',
                 'terminal_liquidation_unfilled_statuses',
             }
-        if version == 3:
+        if version in {3, 4}:
             required |= {
                 'backtest_contract_version', 'source_fold_contract_versions',
                 'corporate_action_binding', 'corporate_action_model',
                 'terminal_cash_receivable_cny', 'terminal_share_receivable_value_cny',
             }
-        if (set(record) != required or type(version) is not int or version not in {1, 2, 3}
+        if version == 4:
+            required |= {
+                'tax_review_path', 'dividend_tax_review_binding', 'dividend_tax_semantics',
+                'total_dividend_tax_cny', 'terminal_dividend_tax_payable_cny',
+                'terminal_tax_book_state_sha256',
+            }
+        if (set(record) != required or type(version) is not int or version not in {1, 2, 3, 4}
                 or record.get('kind') != 'walk_forward_continuous_backtest'
                 or record.get('publication_scope') != 'evidence_only_no_quality_authorization'
                 or record.get('backtest_result_generation_id') != result_generation
@@ -242,12 +253,14 @@ class WalkForwardContinuousStore:
                     key: value for key, value in record.items() if key != 'checksum_sha256'
                 })
                 or record.get('capital_semantics') != (
+                    'single_backtest_engine_run_continuous_cash_holdings_receivables_and_dividend_tax'
+                    if version == 4 else
                     'single_backtest_engine_run_continuous_cash_holdings_and_receivables'
                     if version == 3 else 'single_backtest_engine_run_continuous_cash_and_holdings'
                 )
                 or (version == 1 and record.get('terminal_liquidation') is not False)
-                or (version in {2, 3} and record.get('terminal_liquidation_attempted') is not True)
-                or (version == 3 and record.get('backtest_contract_version') != 4)
+                or (version in {2, 3, 4} and record.get('terminal_liquidation_attempted') is not True)
+                or (version in {3, 4} and record.get('backtest_contract_version') != version + 1)
                 or record.get('trading_acceptance') != 'not_certified_by_continuous_replay'):
             raise ContractError('continuous walk-forward receipt identity or semantics mismatch')
         if any(not isinstance(record[key], str) or not Path(record[key]).is_absolute()
@@ -270,7 +283,7 @@ class WalkForwardContinuousStore:
             'start_date': expected_replay_dates[0], 'end_date': expected_replay_dates[-1],
             'oos_decision_sessions': len(expected_dates), 'replay_sessions': len(expected_replay_dates),
         }
-        if version in {2, 3}:
+        if version in {2, 3, 4}:
             expected_window['terminal_liquidation_decision_date'] = expected_replay_dates[-2]
             expected_window['terminal_liquidation_execution_date'] = expected_replay_dates[-1]
         if record['window'] != expected_window:
@@ -308,32 +321,48 @@ class WalkForwardContinuousStore:
                 != (expected_replay_dates[0], expected_replay_dates[-1])):
             raise ContractError('continuous walk-forward receipt/result binding mismatch')
         if (version in {1, 2} and config['contract_version'] != 3
-                or version == 3 and config['contract_version'] != 4):
+                or version == 3 and config['contract_version'] != 4
+                or version == 4 and config['contract_version'] != 5):
             raise ContractError('continuous walk-forward receipt backtest version mismatch')
+        if version == 4:
+            review_path = record['tax_review_path']
+            if not isinstance(review_path, str) or not Path(review_path).is_absolute():
+                raise ContractError('continuous dividend-tax review path must be absolute')
+            review = load_domestic_individual_tax_review(record['backtest_root'], review_path)
+            binding = {key: review.get(key) for key in config['dividend_tax_review_binding']}
+            if (binding != config['dividend_tax_review_binding']
+                    or record['dividend_tax_review_binding'] != binding
+                    or record['dividend_tax_semantics'] != config['dividend_tax_account_model']):
+                raise ContractError('continuous dividend-tax review or account model differs')
         _verify_fold_economics(config, fold_configs, receipt=True)
         sequence_payload = {
             'kind': 'walk_forward_continuous_target_sequence',
             'plan_generation_id': plan['generation_id'], 'attempt_checksum_sha256': attempt['checksum_sha256'],
             'target_weight_sources': sources,
         }
-        if version in {2, 3}:
+        if version in {2, 3, 4}:
             interval = config['execution_model']['rebalance_every_n_sessions']
             if interval > 1:
                 sequence_payload['scheduled_decision_dates'] = sorted(
                     _fold_scheduled_decisions(plan, weights, interval)
                 )
-            if version == 3:
+            if version in {3, 4}:
                 source_versions = [fold_config['contract_version'] for fold_config in fold_configs]
                 if (record['source_fold_contract_versions'] != source_versions
                         or record['corporate_action_binding'] != config['corporate_action_binding']
                         or record['corporate_action_model'] != config['corporate_action_model']):
                     raise ContractError('continuous walk-forward v4 corporate-action binding mismatch')
                 sequence_payload.update({
-                    'backtest_contract_version': 4,
+                    'backtest_contract_version': config['contract_version'],
                     'source_fold_contract_versions': source_versions,
                     'corporate_action_binding': config['corporate_action_binding'],
                     'corporate_action_model': config['corporate_action_model'],
                 })
+                if version == 4:
+                    sequence_payload.update({
+                        'dividend_tax_review_binding': binding,
+                        'dividend_tax_semantics': config['dividend_tax_account_model'],
+                    })
             sequence_payload['terminal_liquidation'] = {
                 'decision_date': expected_replay_dates[-2],
                 'execution_date': expected_replay_dates[-1],
@@ -347,7 +376,7 @@ class WalkForwardContinuousStore:
                 or result['portfolio_definition_generation_id'] != record['portfolio_sequence_generation_id']
                 or result['target_weight_bindings'] != target_bindings):
             raise ContractError('continuous walk-forward receipt/result binding mismatch')
-        if version == 3:
+        if version in {3, 4}:
             daily = artifacts['daily_metrics']
             if (daily['date'].astype(str).tolist() != expected_replay_dates
                     or 'rebalance_scheduled' not in daily):
@@ -363,7 +392,7 @@ class WalkForwardContinuousStore:
             actual_executions = daily.loc[daily['rebalance_scheduled'], 'date'].astype(str).tolist()
             if actual_executions != expected_executions:
                 raise ContractError('continuous walk-forward v4 daily schedule differs from fold phase')
-        if version in {2, 3}:
+        if version in {2, 3, 4}:
             remaining = float(artifacts['equity_curve']['holdings_value'].iloc[-1])
             unfilled = sorted(set(
                 artifacts['fills'].loc[
@@ -371,13 +400,16 @@ class WalkForwardContinuousStore:
                     & (artifacts['fills']['status'] != 'filled'), 'status'
                 ].astype(str).tolist()
             ))
-            cash_claim = float(artifacts['equity_curve']['cash_receivable'].iloc[-1]) if version == 3 else 0.
+            cash_claim = float(artifacts['equity_curve']['cash_receivable'].iloc[-1]) if version in {3, 4} else 0.
             share_claim = (float(artifacts['equity_curve']['share_receivable_value'].iloc[-1])
-                           if version == 3 else 0.)
-            if version == 3 and any(not math.isfinite(value) or value < 0
+                           if version in {3, 4} else 0.)
+            if version in {3, 4} and any(not math.isfinite(value) or value < 0
                                     for value in (remaining, cash_claim, share_claim)):
                 raise ContractError('continuous walk-forward v4 terminal account is invalid')
-            completed = remaining <= 1e-8 and cash_claim <= 1e-8 and share_claim <= 1e-8
+            tax_payable = (float(artifacts['equity_curve']['dividend_tax_payable'].iloc[-1])
+                           if version == 4 else 0.)
+            completed = (remaining <= 1e-8 and cash_claim <= 1e-8
+                         and share_claim <= 1e-8 and tax_payable <= 1e-8)
             if (type(record['terminal_liquidation']) is not bool
                     or record['terminal_liquidation'] != completed
                     or record['terminal_liquidation_decision_date'] != expected_replay_dates[-2]
@@ -388,7 +420,7 @@ class WalkForwardContinuousStore:
                     or abs(float(record['terminal_remaining_holdings_value']) - remaining) > 1e-8
                     or record['terminal_liquidation_unfilled_statuses'] != unfilled):
                 raise ContractError('continuous walk-forward terminal liquidation does not recompute')
-            if version == 3 and (
+            if version in {3, 4} and (
                 any(type(record[key]) not in {int, float} or not math.isfinite(float(record[key]))
                     or float(record[key]) < 0 for key in (
                         'terminal_cash_receivable_cny', 'terminal_share_receivable_value_cny'))
@@ -396,6 +428,18 @@ class WalkForwardContinuousStore:
                 or abs(float(record['terminal_share_receivable_value_cny']) - share_claim) > 1e-8
             ):
                 raise ContractError('continuous walk-forward terminal receivables do not recompute')
+            if version == 4 and (
+                type(record['terminal_dividend_tax_payable_cny']) not in {int, float}
+                or type(record['total_dividend_tax_cny']) not in {int, float}
+                or not all(math.isfinite(float(record[key])) and float(record[key]) >= 0
+                           for key in ('terminal_dividend_tax_payable_cny', 'total_dividend_tax_cny'))
+                or abs(float(record['terminal_dividend_tax_payable_cny']) - tax_payable) > 1e-8
+                or abs(float(record['total_dividend_tax_cny'])
+                       - result['summary_metrics']['total_dividend_tax_cny']) > 1e-8
+                or record['terminal_tax_book_state_sha256']
+                != sha256_json(result['terminal_dividend_tax_book_state'])
+            ):
+                raise ContractError('continuous walk-forward dividend-tax state does not recompute')
         return record
 
 
@@ -420,11 +464,11 @@ def _fold_scheduled_decisions(
 def run_continuous_walk_forward_backtest(
     *, walk_forward_root: Path | str, attempt_path: Path | str,
     backtest_root: Path | str, backtest_config_generation_id: str,
-    quality_decision: dict[str, Any],
+    quality_decision: dict[str, Any], tax_review_path: Path | str | None = None,
 ) -> dict:
-    """Replay every verified fold's OOS targets in one reviewed v3/v4 backtest.
+    """Replay every verified fold's OOS targets in one reviewed v3/v4/v5 backtest.
 
-    The supplied config is a separately reviewed v3/v4 config covering the OOS
+    The supplied config is a separately reviewed v3/v4/v5 config covering the OOS
     decision sessions, the final OOS target's execution session, and one more
     session for terminal liquidation under T+1. It must use the same cost,
     execution, capital and risk settings as every fold. Liquidation is attempted
@@ -445,10 +489,18 @@ def run_continuous_walk_forward_backtest(
 
     config = BacktestConfigStore(replay_root).read_manifest(backtest_config_generation_id)
     version = config['contract_version']
-    if version not in {3, 4}:
-        raise ContractError('continuous walk-forward replay requires backtest_config_v3/v4')
+    if version not in {3, 4, 5}:
+        raise ContractError('continuous walk-forward replay requires backtest_config_v3/v4/v5')
+    if (version == 5) != (tax_review_path is not None):
+        raise ContractError('continuous v5 replay requires its tax review; older versions reject it')
     _verify_review(replay_root, config, f'backtest_config_v{version}', 'backtest_config_v1')
     _verify_fold_economics(config, fold_configs, receipt=False)
+    if version == 5:
+        review_path = Path(tax_review_path).absolute()
+        review = load_domestic_individual_tax_review(replay_root, review_path)
+        tax_binding = {key: review.get(key) for key in config['dividend_tax_review_binding']}
+        if tax_binding != config['dividend_tax_review_binding']:
+            raise ContractError('continuous v5 tax review differs from config binding')
 
     oos_dates = [day for fold in plan['folds'] for day in fold['test_dates']]
     calendar_dates = plan['calendar_dates']
@@ -461,7 +513,7 @@ def run_continuous_walk_forward_backtest(
         )
     replay_dates = calendar_dates[first_index:last_index + 3]
     if (config['start_date'], config['end_date']) != (replay_dates[0], replay_dates[-1]):
-        raise ContractError('continuous v3/v4 config must cover OOS sessions plus two post-OOS sessions')
+        raise ContractError('continuous v3/v4/v5 config must cover OOS sessions plus two post-OOS sessions')
     price_panel, facts, suspension_dates, corporate_actions = _read_continuous_inputs(
         replay_root, config, replay_dates,
     )
@@ -481,13 +533,18 @@ def run_continuous_walk_forward_backtest(
             'policy': f'force_flat_at_final_session_open_under_v{version}_execution_guards',
         },
     }
-    if version == 4:
+    if version in {4, 5}:
         sequence_payload.update({
-            'backtest_contract_version': 4,
+            'backtest_contract_version': version,
             'source_fold_contract_versions': [fold_config['contract_version'] for fold_config in fold_configs],
             'corporate_action_binding': config['corporate_action_binding'],
             'corporate_action_model': config['corporate_action_model'],
         })
+        if version == 5:
+            sequence_payload.update({
+                'dividend_tax_review_binding': tax_binding,
+                'dividend_tax_semantics': config['dividend_tax_account_model'],
+            })
     sequence_generation = sha256_json(sequence_payload)
     receipt_store = WalkForwardContinuousStore(walk_root)
     receipt_dir = walk_root / 'walk_forward' / 'continuous_backtests'
@@ -517,18 +574,23 @@ def run_continuous_walk_forward_backtest(
                     **({
                         'terminal_cash_receivable_cny': verified['terminal_cash_receivable_cny'],
                         'terminal_share_receivable_value_cny': verified['terminal_share_receivable_value_cny'],
-                    } if verified['record_version'] == 3 else {}),
+                    } if verified['record_version'] in {3, 4} else {}),
+                    **({
+                        'total_dividend_tax_cny': verified['total_dividend_tax_cny'],
+                        'terminal_dividend_tax_payable_cny': verified['terminal_dividend_tax_payable_cny'],
+                    } if verified['record_version'] == 4 else {}),
                     'trading_acceptance': verified['trading_acceptance'],
                     'summary_metrics': previous_result['summary_metrics'],
                 }
     corporate_arguments = (
-        {'corporate_action_events': corporate_actions} if version == 4
+        {'corporate_action_events': corporate_actions} if version in {4, 5}
         else {'corporate_action_instruments': corporate_actions}
     )
     manifest, artifacts = BacktestEngine(replay_root).run(
         config=config, portfolio_definition={'generation_id': sequence_generation},
         weight_partitions=weight_partitions, price_panel=price_panel, execution_facts=facts,
         suspension_dates=suspension_dates, **corporate_arguments,
+        tax_review_path=review_path if version == 5 else None,
         terminal_liquidation=True, scheduled_decision_dates=scheduled_decisions,
     )
     target_bindings = [{
@@ -550,14 +612,17 @@ def run_continuous_walk_forward_backtest(
             & (restored['fills']['status'] != 'filled'), 'status'
         ].astype(str).tolist()
     ))
-    final_cash_claim = float(restored['equity_curve']['cash_receivable'].iloc[-1]) if version == 4 else 0.
+    final_cash_claim = float(restored['equity_curve']['cash_receivable'].iloc[-1]) if version in {4, 5} else 0.
     final_share_claim = (float(restored['equity_curve']['share_receivable_value'].iloc[-1])
-                         if version == 4 else 0.)
+                         if version in {4, 5} else 0.)
+    final_tax_payable = (float(restored['equity_curve']['dividend_tax_payable'].iloc[-1])
+                         if version == 5 else 0.)
     liquidation_completed = (
-        final_holdings_value <= 1e-8 and final_cash_claim <= 1e-8 and final_share_claim <= 1e-8
+        final_holdings_value <= 1e-8 and final_cash_claim <= 1e-8
+        and final_share_claim <= 1e-8 and final_tax_payable <= 1e-8
     )
     receipt = {
-        'record_version': 3 if version == 4 else 2,
+        'record_version': 4 if version == 5 else 3 if version == 4 else 2,
         'kind': 'walk_forward_continuous_backtest',
         'publication_scope': 'evidence_only_no_quality_authorization',
         'plan_generation_id': plan['generation_id'], 'walk_forward_root': str(walk_root.absolute()),
@@ -573,7 +638,8 @@ def run_continuous_walk_forward_backtest(
                    'terminal_liquidation_execution_date': replay_dates[-1]},
         'target_weight_sources': target_sources,
         'capital_semantics': (
-            'single_backtest_engine_run_continuous_cash_holdings_and_receivables'
+            'single_backtest_engine_run_continuous_cash_holdings_receivables_and_dividend_tax'
+            if version == 5 else 'single_backtest_engine_run_continuous_cash_holdings_and_receivables'
             if version == 4 else 'single_backtest_engine_run_continuous_cash_and_holdings'
         ),
         'terminal_liquidation_attempted': True,
@@ -584,14 +650,23 @@ def run_continuous_walk_forward_backtest(
         'terminal_liquidation_unfilled_statuses': terminal_unfilled_statuses,
         'trading_acceptance': 'not_certified_by_continuous_replay',
     }
-    if version == 4:
+    if version in {4, 5}:
         receipt.update({
-            'backtest_contract_version': 4,
+            'backtest_contract_version': version,
             'source_fold_contract_versions': [fold_config['contract_version'] for fold_config in fold_configs],
             'corporate_action_binding': config['corporate_action_binding'],
             'corporate_action_model': config['corporate_action_model'],
             'terminal_cash_receivable_cny': final_cash_claim,
             'terminal_share_receivable_value_cny': final_share_claim,
+        })
+    if version == 5:
+        receipt.update({
+            'tax_review_path': str(review_path),
+            'dividend_tax_review_binding': tax_binding,
+            'dividend_tax_semantics': config['dividend_tax_account_model'],
+            'total_dividend_tax_cny': result['summary_metrics']['total_dividend_tax_cny'],
+            'terminal_dividend_tax_payable_cny': final_tax_payable,
+            'terminal_tax_book_state_sha256': sha256_json(result['terminal_dividend_tax_book_state']),
         })
     receipt['checksum_sha256'] = sha256_json(receipt)
     receipt_path = receipt_store.publish(receipt)
@@ -606,7 +681,11 @@ def run_continuous_walk_forward_backtest(
         **({
             'terminal_cash_receivable_cny': final_cash_claim,
             'terminal_share_receivable_value_cny': final_share_claim,
-        } if version == 4 else {}),
+        } if version in {4, 5} else {}),
+        **({
+            'total_dividend_tax_cny': receipt['total_dividend_tax_cny'],
+            'terminal_dividend_tax_payable_cny': final_tax_payable,
+        } if version == 5 else {}),
         'trading_acceptance': receipt['trading_acceptance'],
         'summary_metrics': result['summary_metrics'],
     }

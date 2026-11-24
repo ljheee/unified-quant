@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Replay a passed walk-forward attempt with one shared v3/v4 account."""
+"""Replay a passed walk-forward attempt with one shared v3/v4/v5 account."""
 from __future__ import annotations
 
 import argparse
@@ -25,6 +25,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--backtest-config-generation', required=True)
     parser.add_argument('--quality-decision-json', type=Path, required=True,
                         help='externally reviewed backtest-result decision document')
+    parser.add_argument('--tax-review-json', type=Path,
+                        help='v5 domestic-individual issuer-tax review for the replay window')
     args = parser.parse_args(argv)
     try:
         outcome = run_continuous_walk_forward_backtest(
@@ -32,6 +34,7 @@ def main(argv: list[str] | None = None) -> int:
             backtest_root=args.backtest_root,
             backtest_config_generation_id=args.backtest_config_generation,
             quality_decision=_json(args.quality_decision_json),
+            tax_review_path=args.tax_review_json,
         )
         print(json.dumps(outcome, sort_keys=True))
         return 0

@@ -17,6 +17,7 @@ from uq.backtest.corporate_actions import (
 )
 from uq.contracts.model_layer import ModelContractLoader
 from uq.errors import ContractError
+from uq.evaluation.report import _verified_result
 from uq.research_chain.owning_contracts import BacktestConfigStore, BacktestMarketDatasetStore
 from tests.test_backtest_v4_corporate_action_engine import DAYS, NAME, _inputs
 from tests.test_research_chain_phase4 import _config_decision, _result_decision
@@ -46,6 +47,12 @@ def _v5_inputs(root):
         events, dataset_type="corporate_action_events",
         window_start=date.fromisoformat(DAYS[0]), window_end=date.fromisoformat(DAYS[-1]),
         sources={"fixture": "synthetic-bonus-tax"}, producer="test", dataset_version="6.0.0",
+    )
+    published_calendar = BacktestMarketDatasetStore(root).publish(
+        pd.DataFrame({"date": DAYS, "instrument": ["__calendar__"] * len(DAYS)}),
+        dataset_type="calendar", window_start=date.fromisoformat(DAYS[0]),
+        window_end=date.fromisoformat(DAYS[-1]),
+        sources={"fixture": "synthetic-bonus-tax"}, producer="test",
     )
     notice = root / "review" / "notice.txt"
     notice.parent.mkdir()
@@ -83,6 +90,10 @@ def _v5_inputs(root):
             "dataset_type": "corporate_action_events",
             "dataset_generation_id": published_panel["generation_id"],
             "data_checksum_sha256": published_panel["data_checksum_sha256"],
+        },
+        "calendar_binding": {
+            "generation_id": published_calendar["generation_id"],
+            "checksum_sha256": published_calendar["data_checksum_sha256"],
         },
     })
     v5["generation_id"] = "0" * 64
@@ -135,6 +146,11 @@ def test_v5_gross_dividend_bonus_tax_payable_and_result_round_trip(tmp_path):
     restored, artifacts = BacktestResultStore(tmp_path).read(manifest["generation_id"])
     assert restored["contract_version"] == 5
     pd.testing.assert_frame_equal(artifacts["dividend_tax_ledger"], frames["dividend_tax_ledger"])
+    reviewed, reviewed_config, _reviewed_frames = _verified_result(
+        tmp_path, manifest["generation_id"],
+    )
+    assert reviewed["generation_id"] == manifest["generation_id"]
+    assert reviewed_config["dividend_tax_review_binding"] == config["dividend_tax_review_binding"]
 
 
 def test_v5_rejects_missing_or_changed_issuer_review(tmp_path):

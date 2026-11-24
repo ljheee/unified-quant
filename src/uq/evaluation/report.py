@@ -28,6 +28,7 @@ _COMPARABLE_CONFIG_FIELDS = (
     'execution_model', 'limit_rules', 'initial_capital', 'calendar_binding',
     'price_source_binding', 'universe_binding', 'corporate_action_binding', 'suspension_binding',
     'execution_facts_binding', 'risk_constraints',
+    'dividend_tax_review_binding', 'dividend_tax_account_model',
 )
 
 
@@ -51,14 +52,14 @@ def _verified_result(root: Path, generation: str) -> tuple[dict, dict, dict[str,
     partition = root / 'backtest_results' / f'result={generation}'
     reject_symlinks_within(root, partition, label='evaluation backtest input')
     for name in ('manifest.json', 'equity_curve.parquet', 'daily_metrics.parquet', 'fills.parquet',
-                 'corporate_actions.parquet'):
+                 'corporate_actions.parquet', 'dividend_tax_ledger.parquet'):
         reject_symlinks_within(root, partition / name, label='evaluation backtest input')
     manifest, artifacts = BacktestResultStore(root).read(generation)
     # The backtest reader verifies payload hashes/review binding. Also pin the
     # public generation/digest itself through the same identity rule as the writer.
     from ..contracts.model_layer import model_manifest_identities
     version = manifest['contract_version']
-    family = f'backtest_result_v{version}' if version in {2, 3, 4} else 'backtest_result'
+    family = f'backtest_result_v{version}' if version in {2, 3, 4, 5} else 'backtest_result'
     expected = model_manifest_identities(manifest, schema_name=family)
     if expected != (generation, manifest['manifest_digest_sha256']):
         raise ContractError('evaluation backtest manifest identity mismatch')
@@ -66,23 +67,23 @@ def _verified_result(root: Path, generation: str) -> tuple[dict, dict, dict[str,
     config_path = root / 'backtest_configs' / f"generation={config['generation_id']}" / 'manifest.json'
     reject_symlinks_within(root, config_path, label='evaluation config input')
     config_version = config['contract_version']
-    config_family = f'backtest_config_v{config_version}' if config_version in {2, 3, 4} else 'backtest_config'
+    config_family = f'backtest_config_v{config_version}' if config_version in {2, 3, 4, 5} else 'backtest_config'
     _verify_review(root, manifest, family, 'backtest_result_v1')
     _verify_review(root, config, config_family, 'backtest_config_v1')
     if manifest['price_source_binding'] != config['price_source_binding']:
         raise ContractError('backtest price lineage disagrees with its config')
     if version != config_version:
         raise ContractError('backtest contract version disagrees with its config')
-    if version in {3, 4}:
+    if version in {3, 4, 5}:
         from ..backtest.execution_facts import ExecutionFactsStore, facts_binding
 
         facts, _ = ExecutionFactsStore(root).read(config['execution_facts_binding']['generation_id'])
         if (facts_binding(facts) != config['execution_facts_binding']
                 or manifest['execution_facts_binding'] != config['execution_facts_binding']):
             raise ContractError('backtest execution facts lineage disagrees with its config')
-    if version == 4 and manifest.get('corporate_action_binding') != config.get('corporate_action_binding'):
+    if version in {4, 5} and manifest.get('corporate_action_binding') != config.get('corporate_action_binding'):
         raise ContractError('backtest corporate-action lineage disagrees with its config')
-    if version == 4:
+    if version in {4, 5}:
         from ..backtest.corporate_actions import ACTION_EVENT_COLUMNS, normalize_action_events
 
         binding = config['corporate_action_binding']
@@ -100,6 +101,11 @@ def _verified_result(root: Path, generation: str) -> tuple[dict, dict, dict[str,
         )
         if manifest.get('corporate_action_semantics') != config.get('corporate_action_model'):
             raise ContractError('backtest corporate-action semantics disagree with its config')
+    if version == 5 and (
+        manifest.get('dividend_tax_review_binding') != config.get('dividend_tax_review_binding')
+        or manifest.get('dividend_tax_semantics') != config.get('dividend_tax_account_model')
+    ):
+        raise ContractError('backtest dividend-tax lineage disagrees with its config')
     if (manifest['period_start'], manifest['period_end']) != (config['start_date'], config['end_date']):
         raise ContractError('backtest period disagrees with its config')
     return manifest, config, artifacts

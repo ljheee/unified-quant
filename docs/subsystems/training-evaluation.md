@@ -1,6 +1,6 @@
 # Training Evaluation Diagnostics
 
-> Current behavior reference. Last checked: `2026-11-20` against the uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-24` against the worktree based on HEAD `ee15c00377f4272dc62c501975dd0ab93cc5f919`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
 
 This subsystem adds recomputable research diagnostics and a fixed walk-forward
 protocol for the trading-grade training plan. Its metric readers consume
@@ -45,7 +45,7 @@ order gate. This is additional evidence, not a production approval.
   session-based rolling/expanding plans and execution of pre-reviewed requests.
 - `scripts/run_walk_forward_continuous_backtest.py`,
   `evaluation/walk_forward_continuous.py`: re-read verified OOS targets and replay
-  them through one shared-capital v3/v4 backtest with an immutable evidence receipt.
+  them through one shared-capital v3/v4/v5 backtest with an immutable evidence receipt.
   When the reviewed rebalance interval exceeds one session, the replay derives
   scheduled decision dates separately for each fold, matching each fold's phase;
   the schedule is bound into the target-sequence identity. A benchmark tied to
@@ -919,18 +919,19 @@ and records the verified prefix plus failing fold/request/run/data-root context.
 
 Each fold retains independent initial capital and its existing backtest result.
 After all folds pass, `run_walk_forward_continuous_backtest.py` can re-read their
-research results, reviewed v3/v4 backtests and target-weight partitions, then send
-the ordered OOS targets through one `BacktestEngine` v3/v4 run. Cash and holdings
+research results, reviewed v3/v4/v5 backtests and target-weight partitions, then send
+the ordered OOS targets through one `BacktestEngine` v3/v4/v5 run. Cash and holdings
 carry across fold boundaries; independent fold PnL is not concatenated.
 
-Continuous replay requires a separately published and reviewed v3/v4 config in
+Continuous replay requires a separately published and reviewed v3/v4/v5 config in
 the backtest root. Its calendar, raw prices, execution facts, suspension data
 and corporate-action data must cover the contiguous OOS decision sessions plus
 two following sessions: the first executes the last OOS target, and the second
 is the terminal liquidation attempt. Cost, execution, initial-capital and risk
-settings must match every fold config; v4 accepts v3 or v4 fold sources when
-their shared economics agree, and checks the dividend accounting policy of v4
-folds. The replay result gets its own
+settings must match every fold config; v4 accepts v3 or v4 fold sources, and v5
+accepts v3/v4/v5 fold sources, when their shared economics agree. V4/v5 source
+folds must have the same dividend accounting policy; v5 folds must also have the
+same tax-account model. The replay result gets its own
 external quality decision; the orchestration layer never creates one. The
 immutable receipt binds the plan, passed attempt, result, composite target
 sequence and each source target-weight store. Receipt reads re-verify fold
@@ -953,6 +954,19 @@ complete reviewed dividend and rights-exclusion panel; the latter's whole-window
 exclusion may have a PIT limitation. Synthetic tests cover the accounting path;
 no real annual continuous replay has been claimed.
 
+V5 replay additionally requires `--tax-review-json` whose bytes and issuer
+documents match the reviewed v5 config and event panel. One domestic-individual
+tax book carries acquisition lots, taxable dividend entitlements and unpaid tax
+across every fold. Receipt version 4 binds the tax review and model in its
+target-sequence identity and records total dividend tax, terminal payable and a
+hash of the terminal tax-book snapshot. Readback revalidates the issuer files
+and recomputes those values from the published result. A forced sale in the final
+session can leave sale-day tax payable: NAV has reserved it, but the simulated
+cash debit occurs on the next governed session. In that case
+`terminal_liquidation` is false even if holdings and receivables are zero. This
+receipt proves the synthetic replay contract only; reviewed annual issuer inputs
+and the matching paper tax account remain outstanding.
+
 The final session forces a zero target at its open while retaining T+1
 sellability, price-band, suspension, participation, risk and cost guards. The
 receipt records the attempt, terminal holdings value and any unfilled statuses;
@@ -965,9 +979,11 @@ profitability.
 ```sh
 .venv/bin/python scripts/run_walk_forward_continuous_backtest.py \
   --walk-forward-root <evidence-store> --attempt-json <passed-attempt.json> \
-  --backtest-root <v3-or-v4-market-store> --backtest-config-generation <reviewed-config-id> \
+  --backtest-root <v3-v4-or-v5-market-store> --backtest-config-generation <reviewed-config-id> \
   --quality-decision-json <external-result-review.json>
 ```
+
+For v5 add `--tax-review-json <reviewed-issuer-tax-input.json>`.
 
 The command refuses a failed or incomplete attempt, mismatched source lineage,
 missing target date, economics drift or incomplete replay window. An identical

@@ -1,6 +1,6 @@
 # 交易级训练进度
 
-> 更新于 2026-11-24；本轮 v5 账户增量基于已提交 HEAD `3a8c520f2edbcdbeedddb246ea7c74b41f623741` 的工作树；前述 M0 核查及诊断样本生成时基于 `9f6397a74005965726b7d9b88d085f1efaeae21f` 的工作树，代码已由 `e30c26b` 阶段性提交。此前的完整记录（包括重写前尚未提交的修订）保存在[进度历史](trading-grade-progress-history.md)。本页中的 `data/` 路径是本地制品，未随代码提交。
+> 更新于 2026-11-24；本轮连续 v5 回放增量基于已提交 HEAD `ee15c00377f4272dc62c501975dd0ab93cc5f919` 的工作树；前述 M0 核查及诊断样本生成时基于 `9f6397a74005965726b7d9b88d085f1efaeae21f` 的工作树，代码已由 `e30c26b` 阶段性提交。此前的完整记录（包括重写前尚未提交的修订）保存在[进度历史](trading-grade-progress-history.md)。本页中的 `data/` 路径是本地制品，未随代码提交。
 
 ## 1. 当前结论
 
@@ -88,6 +88,10 @@
 后续在已提交 HEAD `3a8c520f2edbcdbeedddb246ea7c74b41f623741` 上加入公司行为事件面板 v6 及 `publish_backtest_market_data.py --contract-version 5`：沿用完整窗口 review v4 的特殊事件、同日归并和纯送转零现金核验，仅 v5 路径允许源端正送红股，v4 账户按面板身份拒读 v6。合成发布测试覆盖现金零值及现金双空两种送红股记录，发布并读回 v6；v4 原拒绝回归仍通过。此阶段尚未发布真实年度面板，也未取得每条分红的发行人税务评审和历史可见性证据。
 
 此阶段 `.venv/bin/python -m pytest tests/test_trading_grade_source_pins.py tests/test_adv_review_fixes.py::test_evidence_indexes_are_fresh_and_never_index_themselves tests/test_backtest_v5_domestic_individual_tax.py tests/test_publish_backtest_market_data.py -q --tb=short` → **41 passed**；最终 `.venv/bin/python -m pytest --tb=short` → **1,951 passed、43 skipped、389 warnings**（166.13 秒）。本地只读税务输入审计的 39 个正送红股候选中，38 个税前/税后现金字段均有值、1 个双空；这只是回溯源字段覆盖，不是逐事件税务批准。未运行真实年度发布、Qlib 全套、真实服务或认证矩阵。
+
+随后在 HEAD `ee15c00377f4272dc62c501975dd0ab93cc5f919` 的工作树实现连续 v5 账户：同一回测引擎跨折保留境内个人股息红利税账簿、应收和持仓，版本 4 收据绑定发行人税务评审字节、模型、税务合计和终端账簿快照。收据读回会重核发行人文件并对账末日应付税；最后一日卖出产生的税额尚待下一交易日模拟扣款时，清仓完成标志为假。合成多折回归覆盖 v3/v4/v5 来源折、跨折结算、末日应付税、评审缺失及篡改拒读。配对评估读者现在接受 v5 结果，并把税务评审及账户模型纳入可比条件。真实年度事件面板和逐事件税务评审尚缺；v5 基准、纸面账户和跨账户对账未接通，本次没有真实年度连续比较或质量授权。
+
+本阶段 `.venv/bin/python -m pytest tests/test_evaluation_report.py tests/test_walk_forward_continuous.py tests/test_backtest_v5_domestic_individual_tax.py -q --tb=short` 通过；最终 `.venv/bin/python -m pytest --tb=short` → **1,965 passed、43 skipped、389 warnings**（201.19 秒）。未运行 Qlib 全套、真实服务、真实年度回放或发布认证矩阵；Qlib 行为未改动。
 
 本轮验证：只读审计初次 `.venv/bin/python -m pytest --tb=short` → **1,935 passed、43 skipped、389 warnings**；修正股票空分项分类后重跑同命令 → **1,936 passed、43 skipped、389 warnings**；税务评审读取阶段同命令 → **1,945 passed、43 skipped、389 warnings**。定向 `tests/test_dividend_tax_review.py` → **9 passed**，与 `tests/test_trading_grade_source_pins.py` 合跑 → **10 passed**。市场源只执行本地 owning 读取和生成 gitignored 诊断报告；没有调用真实服务、运行 Qlib 全套或认证矩阵，也没有执行年度账户比较。
 

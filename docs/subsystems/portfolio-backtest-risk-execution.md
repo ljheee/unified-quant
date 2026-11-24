@@ -197,6 +197,13 @@ positive bonus-share events, and v2 paper state has no tax lots; real annual
 v5 execution and cross-account reconciliation remain gated on complete reviewed
 inputs and versioned paper support.
 
+The shared-capital walk-forward adapter can now execute and verify one v5
+account across folds using the same issuer tax review. Its version 4 receipt
+binds the reviewed tax input and terminal tax-book hash; an unpaid final-session
+sale tax keeps terminal liquidation incomplete. This path has synthetic
+regression coverage, while benchmark execution and paper reconciliation still
+require v5 support before an annual tax-aware comparison is possible.
+
 `scripts/publish_backtest_market_data.py --contract-version 5` requires a
 complete-window company-action review v4 and publishes a separate event-panel
 dataset v6. This version keeps reviewed exclusion, same-day resolution and

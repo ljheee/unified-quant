@@ -1,6 +1,6 @@
 {
   "captured_on": "2026-11-24",
-  "git_head_at_capture": "3a8c520f2edbcdbeedddb246ea7c74b41f623741",
+  "git_head_at_capture": "ee15c00377f4272dc62c501975dd0ab93cc5f919",
   "historical_record_note": "Historical records document earlier uncommitted worktrees; their source hashes remain historical. This snapshot verifies current source bytes for every path named by those records.",
   "kind": "trading_grade_current_source_pins",
   "record_version": 1,
@@ -67,7 +67,7 @@
     },
     {
       "path": "docs/subsystems/README.md",
-      "sha256": "43d6a20303823a47049cfe928cc25ce607181c7c0f298cebaa57340e10a1e8d8"
+      "sha256": "fbb4b8ccac1f027c8ec0a308ce5a90158f61a6aeb7c24f8e04af34f3264bde17"
     },
     {
       "path": "docs/subsystems/model-layer.md",
@@ -75,7 +75,7 @@
     },
     {
       "path": "docs/subsystems/portfolio-backtest-risk-execution.md",
-      "sha256": "d0df30aa6f05037cfef40827bcf8a520b2f7ae91b58135b5339212f5c087ed73"
+      "sha256": "796e538eaa77c9a754054a136fc35b2691dd062bad264a2bba1caeccce8ff295"
     },
     {
       "path": "docs/subsystems/research-chain.md",
@@ -83,15 +83,15 @@
     },
     {
       "path": "docs/subsystems/training-evaluation.md",
-      "sha256": "76fa0b6a71b9b678810a63d2102ab68242c88feb55631814d617a8a8b34f5e69"
+      "sha256": "dd6926c9f42d22a2b273633d43acd11fc20b8440ea4b84bc10837acf632ddcc3"
     },
     {
       "path": "docs/trading-grade-progress.md",
-      "sha256": "d491a5620bd52e0a8f9c046d3640c72a52f182b9287e8e64aa618daf702d94b2"
+      "sha256": "0c99f801d0b8a66e6a25ea260a1d8d9c126b46bd914108959775ed3a5096474b"
     },
     {
       "path": "docs/trading-grade-training-plan.md",
-      "sha256": "84ca9364e440a53228246a93f735e52f53a33d1b11864e459401774109346219"
+      "sha256": "e095eaac51a8ec463fb5b9d95b7c5e3110d904b0196007ed59beacc1cba44f31"
     },
     {
       "path": "docs/user-guide.md",
@@ -151,7 +151,7 @@
     },
     {
       "path": "scripts/run_walk_forward_continuous_backtest.py",
-      "sha256": "c6bd7b09288c8419dceca430233ba92658c28883543df87be51aa689c5e5933e"
+      "sha256": "dc0b287477a717faddae5a8398376759fe9462353ce7dad12cecdee7715c6bbb"
     },
     {
       "path": "scripts/screen_factors.py",
@@ -211,7 +211,7 @@
     },
     {
       "path": "src/uq/evaluation/report.py",
-      "sha256": "d351190c32f493abda150fe3f4af710ae35100a340e00e43ce6904c0860f745a"
+      "sha256": "80ee7a35fa4b92408a3dce5e6d9981d384628c2a7a059f52ad958ecba553bd78"
     },
     {
       "path": "src/uq/evaluation/stress.py",
@@ -223,7 +223,7 @@
     },
     {
       "path": "src/uq/evaluation/walk_forward_continuous.py",
-      "sha256": "bb5b59ea994095e1a0cae80cf4ca2bf8c06f20d9dfd945c4b3c98d115ec5cd8b"
+      "sha256": "1b32f6f85d2722ce6449660d9e235fe68d1e8e00b429487a53a10affce95306e"
     },
     {
       "path": "src/uq/evaluation/walk_forward_runner.py",
@@ -307,7 +307,7 @@
     },
     {
       "path": "tests/test_evaluation_report.py",
-      "sha256": "9e594ad1c7bf68990ed372ea4fb560ced8750c3c1efaea0130dcd45b2b2644fd"
+      "sha256": "261a55c31b71d9f3eb057b43e83935398522b78f363fabb4ce2143bf87162bde"
     },
     {
       "path": "tests/test_experiment_archive.py",

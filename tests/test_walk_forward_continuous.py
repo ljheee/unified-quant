@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import hashlib
 from datetime import date
 from pathlib import Path
 
@@ -127,6 +128,7 @@ def test_fold_targets_are_reloaded_from_each_verified_backtest_and_cover_oos(mon
 @pytest.mark.parametrize('rebalance_interval', [1, 2])
 @pytest.mark.parametrize('replay_version,pending_settlement,source_fold_version', [
     (3, False, 3), (4, False, 3), (4, True, 3), (4, False, 4),
+    (5, False, 3), (5, True, 3), (5, False, 5),
 ])
 def test_continuous_replay_uses_one_v3_engine_account_and_attempts_terminal_liquidation(
     monkeypatch, tmp_path, terminal_suspended, expected_liquidation, rebalance_interval,
@@ -173,9 +175,11 @@ def test_continuous_replay_uses_one_v3_engine_account_and_attempts_terminal_liqu
                                     'suspended': [False] * len(replay_dates)}),
         'corporate_action': pd.DataFrame({'date': [replay_dates[0]], 'instrument': ['000001.XSHE']}),
     }
-    if replay_version == 4:
+    if replay_version in {4, 5}:
         from uq.backtest.corporate_actions import (
             ACTION_EVENT_COLUMNS, dividend_coverage_row, rights_issue_coverage_row,
+            special_action_coverage_row, dividend_resolution_coverage_row,
+            pure_share_cash_coverage_row,
         )
         from tests.test_backtest_v4_corporate_action_engine import MODEL
 
@@ -195,18 +199,37 @@ def test_continuous_replay_uses_one_v3_engine_account_and_attempts_terminal_liqu
             'coverage_complete': None,
         }
         market_frames.pop('corporate_action')
-        market_frames['corporate_action_events'] = pd.DataFrame([
+        action_rows = [
             dividend,
             rights_issue_coverage_row(start_date=replay_dates[0], end_date=replay_dates[-1],
                                       source_approval_ref='test-only-rights'),
             dividend_coverage_row(start_date=replay_dates[0], end_date=replay_dates[-1],
                                   source_approval_ref='test-only-dividend'),
-        ], columns=ACTION_EVENT_COLUMNS)
+        ]
+        if replay_version == 5:
+            action_rows.extend([
+                special_action_coverage_row(
+                    start_date=replay_dates[0], end_date=replay_dates[-1],
+                    source_approval_ref='test-only-special',
+                ),
+                dividend_resolution_coverage_row(
+                    start_date=replay_dates[0], end_date=replay_dates[-1],
+                    source_approval_ref='test-only-dividend', review_digest='c' * 64,
+                ),
+                pure_share_cash_coverage_row(
+                    start_date=replay_dates[0], end_date=replay_dates[-1],
+                    source_approval_ref='test-only-dividend', review_digest='d' * 64,
+                ),
+            ])
+        market_frames['corporate_action_events'] = pd.DataFrame(
+            action_rows, columns=ACTION_EVENT_COLUMNS,
+        )
     for kind, frame in market_frames.items():
         published = market.publish(
             frame, dataset_type=kind, window_start=date.fromisoformat(replay_dates[0]),
             window_end=date.fromisoformat(replay_dates[-1]), sources={'fixture': 'isolated'},
             producer='test_walk_forward_continuous',
+            dataset_version='6.0.0' if kind == 'corporate_action_events' and replay_version == 5 else '2.0.0',
         )
         if kind == 'calendar':
             bindings['calendar_binding'] = {
@@ -226,8 +249,41 @@ def test_continuous_replay_uses_one_v3_engine_account_and_attempts_terminal_liqu
 
     config = dict(template)
     config['contract_version'] = replay_version
-    if replay_version == 4:
+    if replay_version in {4, 5}:
         config['corporate_action_model'] = MODEL
+    tax_review_path = None
+    if replay_version == 5:
+        from tests.test_backtest_v5_domestic_individual_tax import TAX_MODEL
+
+        review_root = tmp_path / 'tax-review'
+        review_root.mkdir()
+        notice = review_root / 'issuer.txt'
+        notice.write_bytes(b'synthetic issuer review: gross cash 0.2, bonus 0.1, face CNY 1')
+        review_document = {
+            'review_version': 1,
+            'account_class': TAX_MODEL['account_class'],
+            'window_start': replay_dates[0], 'window_end': replay_dates[-1],
+            'event_panel_generation_id': bindings['corporate_action_binding']['dataset_generation_id'],
+            'event_panel_checksum_sha256': bindings['corporate_action_binding']['data_checksum_sha256'],
+            'source_approval_ref': 'synthetic-only',
+            'decisions': [{
+                'event_id': 'a' * 64, 'instrument': NAME,
+                'record_date': record_date, 'ex_date': ex_date,
+                'gross_cash_per_share': .2, 'bonus_shares_per_share': .1,
+                'bonus_face_value_cny': 1., 'issuer_notice_date': replay_dates[0],
+                'source_document_path': 'issuer.txt',
+                'source_document_sha256': hashlib.sha256(notice.read_bytes()).hexdigest(),
+            }],
+        }
+        tax_review_path = review_root / 'review.json'
+        tax_review_path.write_text(json.dumps(review_document), encoding='utf-8')
+        config['dividend_tax_review_binding'] = {
+            'account_class': TAX_MODEL['account_class'], 'review_version': 1,
+            'review_sha256': hashlib.sha256(tax_review_path.read_bytes()).hexdigest(),
+            'event_panel_generation_id': review_document['event_panel_generation_id'],
+            'event_panel_checksum_sha256': review_document['event_panel_checksum_sha256'],
+        }
+        config['dividend_tax_account_model'] = TAX_MODEL
     config['execution_model'] = {
         **template['execution_model'], 'rebalance_every_n_sessions': rebalance_interval,
     }
@@ -273,17 +329,28 @@ def test_continuous_replay_uses_one_v3_engine_account_and_attempts_terminal_liqu
             'weights_checksum_sha256': published['weights_checksum_sha256'],
         })
     source_fold_config = dict(config)
-    if source_fold_version == 3 and replay_version == 4:
-        source_fold_config['contract_version'] = 3
-        source_fold_config.pop('corporate_action_model')
+    if source_fold_version != replay_version:
+        source_fold_config['contract_version'] = source_fold_version
+        if source_fold_version == 3:
+            source_fold_config.pop('corporate_action_model')
+        if replay_version == 5:
+            source_fold_config.pop('dividend_tax_review_binding')
+            source_fold_config.pop('dividend_tax_account_model')
     monkeypatch.setattr(continuous, '_fold_targets', lambda _plan, _attempt: (
         weight_partitions, sources, [source_fold_config for _ in _plan['folds']],
     ))
+    if replay_version == 5:
+        with pytest.raises(ContractError, match='requires its tax review'):
+            continuous.run_continuous_walk_forward_backtest(
+                walk_forward_root=walk_root, attempt_path=attempt_path,
+                backtest_root=result_root, backtest_config_generation_id=config['generation_id'],
+                quality_decision=_result_decision(),
+            )
 
     outcome = continuous.run_continuous_walk_forward_backtest(
         walk_forward_root=walk_root, attempt_path=attempt_path,
         backtest_root=result_root, backtest_config_generation_id=config['generation_id'],
-        quality_decision=_result_decision(),
+        quality_decision=_result_decision(), tax_review_path=tax_review_path,
     )
 
     result, artifacts = BacktestResultStore(result_root).read(outcome['backtest_result_generation_id'])
@@ -323,9 +390,12 @@ def test_continuous_replay_uses_one_v3_engine_account_and_attempts_terminal_liqu
     terminal_value = float(artifacts['equity_curve']['holdings_value'].iloc[-1])
     assert (terminal_value <= 1e-8) is expected_liquidation
     receipt = json.loads(Path(outcome['receipt_path']).read_text(encoding='utf-8'))
-    assert receipt['record_version'] == (3 if replay_version == 4 else 2)
+    assert receipt['record_version'] == (4 if replay_version == 5 else 3 if replay_version == 4 else 2)
     assert receipt['terminal_liquidation_attempted'] is True
-    assert receipt['terminal_liquidation'] is (expected_liquidation and not pending_settlement)
+    terminal_tax_payable = receipt['terminal_dividend_tax_payable_cny'] if replay_version == 5 else 0.
+    assert receipt['terminal_liquidation'] is (
+        expected_liquidation and not pending_settlement and terminal_tax_payable <= 1e-8
+    )
     assert receipt['terminal_liquidation_decision_date'] == replay_dates[-2]
     assert receipt['terminal_liquidation_execution_date'] == replay_dates[-1]
     assert receipt['terminal_remaining_holdings_value'] == terminal_value
@@ -333,10 +403,11 @@ def test_continuous_replay_uses_one_v3_engine_account_and_attempts_terminal_liqu
         assert terminal_value > 0.
         assert receipt['terminal_liquidation_unfilled_statuses'] == ['skipped_suspended']
     assert receipt['capital_semantics'] == (
-        'single_backtest_engine_run_continuous_cash_holdings_and_receivables'
+        'single_backtest_engine_run_continuous_cash_holdings_receivables_and_dividend_tax'
+        if replay_version == 5 else 'single_backtest_engine_run_continuous_cash_holdings_and_receivables'
         if replay_version == 4 else 'single_backtest_engine_run_continuous_cash_and_holdings'
     )
-    if replay_version == 4:
+    if replay_version in {4, 5}:
         assert receipt['source_fold_contract_versions'] == [source_fold_version] * len(plan['folds'])
         assert receipt['corporate_action_binding'] == config['corporate_action_binding']
         assert outcome['terminal_cash_receivable_cny'] == receipt['terminal_cash_receivable_cny']
@@ -347,6 +418,23 @@ def test_continuous_replay_uses_one_v3_engine_account_and_attempts_terminal_liqu
         else:
             assert receipt['terminal_cash_receivable_cny'] == 0.
             assert receipt['terminal_share_receivable_value_cny'] == 0.
+    if replay_version == 5:
+        assert receipt['tax_review_path'] == str(tax_review_path.absolute())
+        assert receipt['dividend_tax_review_binding'] == config['dividend_tax_review_binding']
+        assert receipt['dividend_tax_semantics'] == config['dividend_tax_account_model']
+        assert receipt['terminal_dividend_tax_payable_cny'] == pytest.approx(
+            artifacts['equity_curve']['dividend_tax_payable'].iloc[-1]
+        )
+        assert receipt['terminal_tax_book_state_sha256'] == sha256_json(
+            result['terminal_dividend_tax_book_state']
+        )
+        notice = tax_review_path.parent / 'issuer.txt'
+        original_notice = notice.read_bytes()
+        notice.write_bytes(b'changed issuer review')
+        with pytest.raises(ContractError, match='issuer document checksum mismatch'):
+            continuous.WalkForwardContinuousStore(walk_root).read(
+                outcome['backtest_result_generation_id'])
+        notice.write_bytes(original_notice)
     assert continuous.WalkForwardContinuousStore(walk_root).read(
         outcome['backtest_result_generation_id']) == receipt
     assert outcome['trading_acceptance'] == 'not_certified_by_continuous_replay'
@@ -362,7 +450,7 @@ def test_continuous_replay_uses_one_v3_engine_account_and_attempts_terminal_liqu
         continuous.WalkForwardContinuousStore(walk_root).read(
             outcome['backtest_result_generation_id'])
     receipt_path.write_text(json.dumps(receipt, sort_keys=True) + '\n', encoding='utf-8')
-    if replay_version == 4:
+    if replay_version in {4, 5}:
         forged_receipt = {
             **receipt,
             'corporate_action_binding': {
@@ -373,10 +461,21 @@ def test_continuous_replay_uses_one_v3_engine_account_and_attempts_terminal_liqu
             key: value for key, value in forged_receipt.items() if key != 'checksum_sha256'
         })
         receipt_path.write_text(json.dumps(forged_receipt, sort_keys=True) + '\n', encoding='utf-8')
-        with pytest.raises(ContractError, match='v4 corporate-action binding mismatch'):
+        with pytest.raises(ContractError, match='corporate-action binding mismatch'):
             continuous.WalkForwardContinuousStore(walk_root).read(
                 outcome['backtest_result_generation_id'])
         receipt_path.write_text(json.dumps(receipt, sort_keys=True) + '\n', encoding='utf-8')
+
+        if replay_version == 5:
+            forged_receipt = {**receipt, 'terminal_dividend_tax_payable_cny': 12345.}
+            forged_receipt['checksum_sha256'] = sha256_json({
+                key: value for key, value in forged_receipt.items() if key != 'checksum_sha256'
+            })
+            receipt_path.write_text(json.dumps(forged_receipt, sort_keys=True) + '\n', encoding='utf-8')
+            with pytest.raises(ContractError, match='dividend-tax state does not recompute'):
+                continuous.WalkForwardContinuousStore(walk_root).read(
+                    outcome['backtest_result_generation_id'])
+            receipt_path.write_text(json.dumps(receipt, sort_keys=True) + '\n', encoding='utf-8')
 
         forged_receipt = {**receipt, 'terminal_cash_receivable_cny': 12345.}
         forged_receipt['checksum_sha256'] = sha256_json({
@@ -407,13 +506,15 @@ def test_continuous_replay_uses_one_v3_engine_account_and_attempts_terminal_liqu
     retried = continuous.run_continuous_walk_forward_backtest(
         walk_forward_root=walk_root, attempt_path=attempt_path,
         backtest_root=result_root, backtest_config_generation_id=config['generation_id'],
-        quality_decision=_result_decision(),
+        quality_decision=_result_decision(), tax_review_path=tax_review_path,
     )
     assert retried['status'] == 'continuous_backtest_reused'
     assert retried['backtest_result_generation_id'] == outcome['backtest_result_generation_id']
-    if replay_version == 4:
+    if replay_version in {4, 5}:
         assert retried['terminal_cash_receivable_cny'] == receipt['terminal_cash_receivable_cny']
         assert retried['terminal_share_receivable_value_cny'] == receipt['terminal_share_receivable_value_cny']
+    if replay_version == 5:
+        assert retried['terminal_dividend_tax_payable_cny'] == terminal_tax_payable
 
 
 def test_continuous_replay_rejects_partial_attempt_before_reading_weights(tmp_path, monkeypatch):
