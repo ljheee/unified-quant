@@ -1,6 +1,6 @@
 # Portfolio, Backtest, Risk Control Plane, and Paper Execution
 
-> Current behavior reference. Last checked: `2026-11-25` against the worktree based on HEAD `02285886b62501c155bf415f14c476258b219c90`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-25` against the worktree based on HEAD `78f411be3fd53b0a820b3ceae0ce7b266a23d0cf`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
 
 ## Responsibilities and Boundaries
 
@@ -38,6 +38,7 @@ The Risk Control Plane is deliberately **not** a pipeline stage: it has no indep
 | Research-chain stage adapter for paper | `src/uq/execution/stage_adapter.py:61` `PaperExecutionStageAdapter` |
 | V4 paper stage adapter using v2 stores | `src/uq/execution/v4_stage_adapter.py` `PaperV4StageAdapter.run` |
 | Domestic-individual v3 paper owning chain | `src/uq/execution/stores.py` `ExecutionConfigV3Store`, `OrderPlanV3Store`, `ExecutionResultV3Store`, `PaperPortfolioStateV3Store` |
+| V5 paper market and continuous v3 stage adapter | `src/uq/execution/market_source.py` `PublishedPaperV5MarketData`, `src/uq/execution/v5_stage_adapter.py` `PaperV5StageAdapter.run` |
 
 ## Primary Runtime Paths
 
@@ -339,8 +340,12 @@ decision requires zero holdings and starts on the first governed session;
 continuation requires the exact preceding v3 state and review binding. Review
 byte changes, missing input, stale lineage or a rehashed but inconsistent tax
 snapshot reject publication or readback. V1/v2 readers retain their previous
-directories and semantics. There is no v3 research request route yet; v9/v10
-still publish v2.
+directories and semantics. The direct `PaperV5StageAdapter.run` now requires a
+v6 event panel, matching issuer review, empty initial holdings, exact paper
+window and signed v3 quality decisions. It advances every governed decision
+date, publishes four v3 artifacts per session and supports an identical retry.
+It rejects a mismatched review before the first config publication. There is
+no v3 research request route yet; v9/v10 still publish v2.
 `open_portfolio_session` applies those deltas to spendable cash and day-open
 holdings: prior-session buy locks expire, newly listed bonus shares have zero
 incremental acquisition cost, and their shares are locked for the listing
@@ -613,6 +618,7 @@ A `ConfigPublicationBinding` is single-use: once it has authorized a config publ
 
 ## Verification Evidence
 
+- The 2026-11-25 direct v5 stage worktree based on HEAD `78f411be3fd53b0a820b3ceae0ce7b266a23d0cf` uses `tests/test_paper_v5_stage_adapter.py` to publish five synthetic v3 paper sessions through the owning stores, verify sale-day tax and next-day debit, retry the same chain, and refuse an altered review before publication. Targeted v4/v5 stage, Phase 5 and source-pin tests passed **11 cases**; the ordinary full suite passed **1,987 tests, 43 skipped, 389 warnings** (355.90 s). This is pre-commit synthetic evidence and does not execute a research request or a real annual account.
 - The 2026-11-25 v3 tax-aware paper owning-chain worktree based on HEAD `02285886b62501c155bf415f14c476258b219c90` passed `tests/test_paper_v3_stores.py`, the v2 compatibility suite and v3 schema suite (**19 passed**). The ordinary full suite passed **1,985 tests, 43 skipped, 389 warnings** (299.01 s). Four synthetic sessions publish and read back config, plan, result and state; a reidentified tax-ledger forgery is refused. This is pre-commit synthetic evidence, without a v3 research route, real annual account or release certification.
 - On the 2026-11-21 uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`, `tests/test_publish_backtest_market_data.py` covers review-v4 source ID, notice date, rate, zero cash, unused decisions, source-byte tampering, immutable dataset-v5 publication/readback and retry. `tests/test_backtest_v4_corporate_action_engine.py` drives the v5 binding through v4 accounting and verifies zero cash plus stock receivable. The adjacent publisher, backtest, paper, benchmark and research-entry suites passed 95 cases; `.venv/bin/python -m pytest` passed **1868 cases, 42 skipped, 329 warnings** (204.49 s). Issuer notice facts and local PDF hashes for all 36 TDX-agreed pure-share keys are recorded in `docs/trading-grade-m1-execution-fact-audit.md`; no real complete-window event panel or historical-vintage certification has been published.
 - On the 2026-11-20 uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`, `tests/test_publish_backtest_market_data.py` now uses real canonical v1 manifest fixtures and covers rejection of tampered Parquet before any window publish, a self-consistent wrong schema pin, and rejection of a modified v2 bound quality report. A read-only local pass verified 267 OOS partitions and 1,363,278 rows in each of the v1 and test-key v2 roots. `.venv/bin/python -m pytest` passed `1859` tests with `42` skips and `329` warnings; Qlib and the release matrix were not run for this input-read change.

@@ -317,3 +317,62 @@ class PublishedPaperV4MarketData(PublishedPaperMarketData):
             'action_calendar': self.v4_action_calendar_binding(),
             'execution_facts': self.v4_execution_facts_binding(),
         }
+
+
+class PublishedPaperV5MarketData(PublishedPaperV4MarketData):
+    """Bind a v6 event panel to its exact issuer-reviewed gross cash terms."""
+
+    def __init__(self, publisher: Any, *, tax_review_path: Path | str,
+                 window_start: date, window_end: date, action_root: Path | str,
+                 action_generation_id: str, action_checksum_sha256: str,
+                 action_calendar_generation_id: str,
+                 action_calendar_checksum_sha256: str,
+                 execution_facts_binding: Mapping[str, str]) -> None:
+        super().__init__(
+            publisher, window_start=window_start, window_end=window_end,
+            action_root=action_root, action_generation_id=action_generation_id,
+            action_checksum_sha256=action_checksum_sha256,
+            action_calendar_generation_id=action_calendar_generation_id,
+            action_calendar_checksum_sha256=action_calendar_checksum_sha256,
+            execution_facts_binding=execution_facts_binding,
+        )
+        from ..backtest.dividend_tax_review import load_domestic_individual_tax_review
+        from ..research_chain.owning_contracts import BacktestMarketDatasetStore
+
+        panel = BacktestMarketDatasetStore(self.action_root).read_manifest_by(
+            action_generation_id, dataset_type='corporate_action_events',
+        )
+        if panel['dataset_version'] != '6.0.0':
+            raise ContractError('v5 paper tax account requires a v6 event panel')
+        review = load_domestic_individual_tax_review(self.action_root, tax_review_path)
+        if (review['event_panel_generation_id'] != action_generation_id
+                or review['event_panel_checksum_sha256'] != action_checksum_sha256
+                or review['window_start'] != window_start.isoformat()
+                or review['window_end'] != window_end.isoformat()):
+            raise ContractError('v5 paper tax review differs from the governed window')
+        self.tax_review = review
+        self.tax_review_binding = {
+            key: review[key] for key in (
+                'account_class', 'review_version', 'review_sha256',
+                'event_panel_generation_id', 'event_panel_checksum_sha256',
+            )
+        }
+
+    def v5_tax_review_binding(self) -> dict[str, Any]:
+        return dict(self.tax_review_binding)
+
+    def new_action_book(self, snapshot: Mapping[str, Any] | None = None):
+        from .corporate_action_book import PaperCorporateActionBook
+
+        return PaperCorporateActionBook(
+            self.action_schedule, self.action_sessions,
+            panel_generation_id=self.action_generation_id,
+            panel_checksum_sha256=self.action_checksum_sha256, snapshot=snapshot,
+            tax_review=self.tax_review,
+        )
+
+    def bindings(self) -> Mapping[str, Any]:
+        return {
+            **super().bindings(),
+            'dividend_tax_review': self.v5_tax_review_binding(),
+        }

@@ -120,15 +120,16 @@ class PaperV4StageAdapter(PaperExecutionStageAdapter):
         result: Mapping[str, Any], state: Mapping[str, Any],
     ) -> list[dict[str, Any]]:
         execution_id = config["execution_id"]
+        version = config["contract_version"]
         artifacts = (
             ("execution_config", config, config["manifest_digest_sha256"],
-             f"execution-configs-v2/{execution_id}/generation={config['generation_id']}"),
+             f"execution-configs-v{version}/{execution_id}/generation={config['generation_id']}"),
             ("order_plan", plan, plan["data_checksum_sha256"],
-             f"order-plans-v2/{execution_id}/{plan['execution_date']}/generation={plan['generation_id']}"),
+             f"order-plans-v{version}/{execution_id}/{plan['execution_date']}/generation={plan['generation_id']}"),
             ("execution_result", result, result["data_checksum_sha256"],
-             f"execution-results-v2/{execution_id}/{result['execution_date']}/generation={result['generation_id']}"),
+             f"execution-results-v{version}/{execution_id}/{result['execution_date']}/generation={result['generation_id']}"),
             ("paper_portfolio_state", state, state["data_checksum_sha256"],
-             f"paper-states-v2/{execution_id}/{state['state_date']}/generation={state['generation_id']}"),
+             f"paper-states-v{version}/{execution_id}/{state['state_date']}/generation={state['generation_id']}"),
         )
         return [{
             "output_family": family,
