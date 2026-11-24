@@ -1,6 +1,6 @@
 # Portfolio, Backtest, Risk Control Plane, and Paper Execution
 
-> Current behavior reference. Last checked: `2026-11-23` against the uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-23` against the uncommitted worktree based on HEAD `e30c26b45e7077364f2789d9fd93758236115660`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
 
 ## Responsibilities and Boundaries
 
@@ -21,6 +21,7 @@ The Risk Control Plane is deliberately **not** a pipeline stage: it has no indep
 | --- | --- |
 | Weight construction and constraints | `src/uq/portfolio/builder.py:33` `PortfolioBuilder.build` |
 | Backtest execution, guards, cost model | `src/uq/backtest/engine.py:50` `BacktestEngine.run` |
+| Domestic individual dividend tax accounting component | `src/uq/backtest/dividend_tax.py` `DomesticIndividualDividendTaxBook` |
 | Risk decision engine and rule taxonomy | `src/uq/risk/engine.py`, `src/uq/risk/engine.py:41` `_SUPPORTED_METRICS`, `src/uq/risk/engine.py:57` `_ORDER_RULE_SCOPES` |
 | Risk manifest/canonical identity | `src/uq/risk/contracts.py:106` `risk_contract_identities`, `:83` `validate_risk_contract` |
 | Immutable risk stores | `src/uq/risk/stores.py:73`–`:204` |
@@ -100,6 +101,33 @@ type and, for domestic individuals and funds, holding period at sale; an
 economic-zero cash review alone cannot account for that later liability. See
 `src/uq/backtest/corporate_actions.py`, `src/uq/backtest/engine_v3.py` (`run_v4`),
 and `tests/test_backtest_v4_corporate_action_engine.py`.
+
+### Domestic individual tax component
+
+The approved simulated-account class is an ordinary domestic individual
+holding unrestricted A shares. The standalone
+`DomesticIndividualDividendTaxBook` accepts reviewed *gross* cash income and
+the actual issued bonus-share count × reviewed face value, attaches that income
+to the record-date shares, and computes sale-time tax by FIFO acquisition lots.
+Its input for each instrument is one end-of-day **net** share change, so an
+intraday sale offset by a buy is not treated as a taxable transfer. Holding
+periods use natural months/years: up to one month 20%, over one month through
+one year 10%, over one year 0%; the tax is rounded once per net sale. The
+component tracks ex-date activation, bonus-share listing with T+1, and a
+versioned JSON-safe snapshot for restart. It rejects missing entitlement,
+duplicate daily settlement, oversale, early sale and malformed snapshots.
+The rates and net-change/FIFO rule follow [财税〔2015〕101号](https://shanghai.chinatax.gov.cn/zcfw/zcfgk/grsds/201509/t418999.html)
+and [深圳证监局的中国结算政策问答](https://www.csrc.gov.cn/shenzhen/c105614/c1575308/content.shtml);
+the [688466 implementation notice](https://static.cninfo.com.cn/finalpage/2023-07-11/1217263906.PDF)
+states a 1 CNY face value for each issued bonus share. The component is not
+yet bound to the publisher, v4 account or v2 paper account: those paths still
+have only after-tax cash, no reviewed gross income/bonus-face field or
+persistent tax-lot state. Positive bonus-share events therefore remain
+blocked by the v4 publisher. Exact broker/CSDC rounding, restricted shares,
+other account types and non-trade transfers are outside this component's
+declared scope; it is a simulation input until a new event/state version and
+account reconciliation bind the reviewed facts.
+
 The public v4 engine entry point re-reads the config-bound immutable event
 panel through `BacktestMarketDatasetStore`, checking its stored byte checksum.
 The v4 accounting function independently checks that the supplied in-memory
