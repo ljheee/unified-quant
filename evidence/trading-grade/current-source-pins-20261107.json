@@ -1,6 +1,6 @@
 {
   "captured_on": "2026-11-24",
-  "git_head_at_capture": "0eb72499c23082e6081f869fdc2fe166691521b6",
+  "git_head_at_capture": "3a8c520f2edbcdbeedddb246ea7c74b41f623741",
   "historical_record_note": "Historical records document earlier uncommitted worktrees; their source hashes remain historical. This snapshot verifies current source bytes for every path named by those records.",
   "kind": "trading_grade_current_source_pins",
   "record_version": 1,
@@ -67,7 +67,7 @@
     },
     {
       "path": "docs/subsystems/README.md",
-      "sha256": "214c3394f45109a224952ac77eddb3e50fe68ae199531f8067053f5684b2669d"
+      "sha256": "43d6a20303823a47049cfe928cc25ce607181c7c0f298cebaa57340e10a1e8d8"
     },
     {
       "path": "docs/subsystems/model-layer.md",
@@ -75,7 +75,7 @@
     },
     {
       "path": "docs/subsystems/portfolio-backtest-risk-execution.md",
-      "sha256": "63b23be4293173ebd9c1ed11e3bd0fe8b3c14ddbff926dd3f2df2c89ac1860b1"
+      "sha256": "d0df30aa6f05037cfef40827bcf8a520b2f7ae91b58135b5339212f5c087ed73"
     },
     {
       "path": "docs/subsystems/research-chain.md",
@@ -87,11 +87,11 @@
     },
     {
       "path": "docs/trading-grade-progress.md",
-      "sha256": "4bac3e0104d37694ba87359500e878137507cba81bc2c755577a83e4672dba6a"
+      "sha256": "d491a5620bd52e0a8f9c046d3640c72a52f182b9287e8e64aa618daf702d94b2"
     },
     {
       "path": "docs/trading-grade-training-plan.md",
-      "sha256": "dd0a6c27a92828b11bf3ce75a603e92c824d0f807ed050c0768330d0845f3631"
+      "sha256": "84ca9364e440a53228246a93f735e52f53a33d1b11864e459401774109346219"
     },
     {
       "path": "docs/user-guide.md",
@@ -167,7 +167,7 @@
     },
     {
       "path": "src/uq/backtest/engine_v3.py",
-      "sha256": "48ecc038b673392d45d497c676e16c08b002ff4e5b8f4db549043a9dc66a3251"
+      "sha256": "3f68848caf92379d9243248eb5c601b7b976c82c98056338ea1e93a6c0d4ca57"
     },
     {
       "path": "src/uq/backtest/execution_facts.py",
@@ -271,7 +271,7 @@
     },
     {
       "path": "src/uq/research_chain/owning_contracts.py",
-      "sha256": "39381c2ffe6ef1c7b7be92bffbb30c3ce8caf84b3ebcd81b1e80a9443d08b769"
+      "sha256": "8c27664d3f951cf88b73e83cf6ef070a84d84ce1d6bd8337f6546d31887e6623"
     },
     {
       "path": "src/uq/research_chain/resolver.py",

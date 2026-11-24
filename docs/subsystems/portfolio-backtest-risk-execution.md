@@ -1,6 +1,6 @@
 # Portfolio, Backtest, Risk Control Plane, and Paper Execution
 
-> Current behavior reference. Last checked: `2026-11-24` against the uncommitted worktree based on HEAD `0eb72499c23082e6081f869fdc2fe166691521b6`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-24` against the uncommitted worktree based on HEAD `3a8c520f2edbcdbeedddb246ea7c74b41f623741`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
 
 ## Responsibilities and Boundaries
 
@@ -194,8 +194,19 @@ payable. A final-session sale can therefore leave a payable, already deducted
 from NAV, without a subsequent cash debit. Existing v4 results retain their
 after-tax cash semantics. The v4 offline company-action publisher still blocks
 positive bonus-share events, and v2 paper state has no tax lots; real annual
-v5 execution and cross-account reconciliation remain gated on those inputs and
-versioned paper support.
+v5 execution and cross-account reconciliation remain gated on complete reviewed
+inputs and versioned paper support.
+
+`scripts/publish_backtest_market_data.py --contract-version 5` requires a
+complete-window company-action review v4 and publishes a separate event-panel
+dataset v6. This version keeps reviewed exclusion, same-day resolution and
+pure-share zero-cash markers, but accepts a source-backed positive bonus-share
+component. The panel carries after-tax cash and total issued-share ratio; the
+v5 account must separately bind a tax review for **every** dividend before it
+can run. A v4 account refuses a v6 panel by generation identity, preserving
+its existing tax-omission boundary. The publisher's source and review checks do
+not prove that outstanding annual event decisions, historical vendor vintages
+or issuer tax inputs have been supplied.
 
 The public v4 engine entry point re-reads the config-bound immutable event
 panel through `BacktestMarketDatasetStore`, checking its stored byte checksum.
@@ -225,8 +236,8 @@ positive stock total, the reported components must be nonnegative and sum to
 that total; an unknown component could conceal taxable bonus shares. Cash
 remains mandatory unless review v4 explicitly
 resolves both blank cash fields for a positive-share event; partial cash data
-and unmatched decisions fail closed. A positive bonus-share component is
-rejected before publication even if cash is explicitly zero or review v4
+and unmatched decisions fail closed. In the v4 publication route, a positive
+bonus-share component is rejected even if cash is explicitly zero or review v4
 proposes a zero-cash decision: the v4 account has no investor-specific tax
 policy for a liability that may arise on sale. Capitalization shares with
 reviewed zero cash retain the existing path. Multiple

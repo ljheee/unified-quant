@@ -244,8 +244,9 @@ def _corporate_action_events_frame(
     dividend_root: Path, start: dt.date, end: dt.date, sessions: list[dt.date],
     rights_document_path: Path,
     *, source_exdates: set[tuple[str, str]] | None = None,
+    allow_bonus_tax_account: bool = False,
 ) -> pd.DataFrame:
-    """Build the reviewed v4 settlement panel from implemented disclosures.
+    """Build the reviewed v4/v5 settlement panel from implemented disclosures.
 
     Rights issues have no governed source, so v4 requires a separately reviewed,
     complete-window exclusion document. Dividend revisions are selected by the
@@ -266,6 +267,8 @@ def _corporate_action_events_frame(
     review_version = document.get("review_version", 1)
     if type(review_version) is not int or review_version not in (1, 2, 3, 4):
         raise ContractError("unsupported corporate-action review version")
+    if allow_bonus_tax_account and review_version != 4:
+        raise ContractError("v5 bonus-tax account requires corporate-action review v4")
     if review_version in (2, 3, 4):
         validate_contract(f"corporate_action_review.v{review_version}.json", document)
     if review_version == 1 and any(
@@ -440,7 +443,7 @@ def _corporate_action_events_frame(
                     f"for {instrument} on {ex_date}"
                 )
             bonus_rate = row.get("stk_bo_rate")
-            if pd.notna(bonus_rate) and float(bonus_rate) > 0:
+            if pd.notna(bonus_rate) and float(bonus_rate) > 0 and not allow_bonus_tax_account:
                 # A source cash amount, including zero, does not settle the
                 # investor-dependent tax liability on bonus shares.
                 raise ContractError(
@@ -636,11 +639,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="store root holding canonical/bars_daily/v2")
     parser.add_argument("--dividend-root", type=Path, required=True,
                         help="published DividendEventStore root")
-    parser.add_argument("--contract-version", type=int, choices=(2, 3, 4), default=3)
+    parser.add_argument("--contract-version", type=int, choices=(2, 3, 4, 5), default=3)
     parser.add_argument("--rights-issue-exclusions-json", type=Path,
-                        help="v4 reviewed complete-window rights issue exclusion attestation")
+                        help="v4/v5 reviewed complete-window rights issue exclusion attestation")
     parser.add_argument("--corporate-action-review-json", type=Path,
-                        help="v4 versioned review including special-action exclusions")
+                        help="v4/v5 versioned review including special-action exclusions")
     parser.add_argument("--start", type=dt.date.fromisoformat, required=True)
     parser.add_argument("--end", type=dt.date.fromisoformat, required=True)
     parser.add_argument("--out", type=Path, default=None,
@@ -651,23 +654,24 @@ def main(argv: list[str] | None = None) -> int:
     store = BacktestMarketDatasetStore(args.data_root)
     review_paths = [path for path in (args.rights_issue_exclusions_json,
                                      args.corporate_action_review_json) if path is not None]
-    if args.contract_version == 4 and len(review_paths) != 1:
-        parser.error("v4 requires exactly one corporate-action review JSON")
-    if args.contract_version != 4 and review_paths:
-        parser.error("corporate-action review JSON is only valid for v4")
+    if args.contract_version in {4, 5} and len(review_paths) != 1:
+        parser.error("v4/v5 requires exactly one corporate-action review JSON")
+    if args.contract_version not in {4, 5} and review_paths:
+        parser.error("corporate-action review JSON is only valid for v4/v5")
     source_exdates: set[tuple[str, str]] = set()
     corporate_actions = (
         _corporate_action_events_frame(args.dividend_root, args.start, args.end, sessions,
                                        review_paths[0],
-                                       source_exdates=source_exdates)
-        if args.contract_version == 4
+                                       source_exdates=source_exdates,
+                                       allow_bonus_tax_account=args.contract_version == 5)
+        if args.contract_version in {4, 5}
         else _corporate_action_frame(args.dividend_root, args.start, args.end)
     )
-    if args.contract_version == 4:
+    if args.contract_version in {4, 5}:
         _validate_adjustment_event_coverage(
             args.data_root, sessions, corporate_actions, source_exdates=source_exdates,
         )
-    corporate_action_type = "corporate_action_events" if args.contract_version == 4 else "corporate_action"
+    corporate_action_type = "corporate_action_events" if args.contract_version in {4, 5} else "corporate_action"
     frames = {
         "calendar": _calendar_frame(sessions),
         "suspension": _suspension_frame(args.data_root, sessions),
@@ -698,13 +702,14 @@ def main(argv: list[str] | None = None) -> int:
             sources=sources[dataset_type],
             producer=PRODUCER,
             dataset_version=(
-                "5.0.0" if dataset_type == "corporate_action_events"
+                "6.0.0" if dataset_type == "corporate_action_events" and args.contract_version == 5
+                else ("5.0.0" if dataset_type == "corporate_action_events"
                 and "pure_share_cash_coverage" in set(frame["event_type"])
                 else ("4.0.0" if dataset_type == "corporate_action_events"
                 and "dividend_resolution_coverage" in set(frame["event_type"])
                 else ("3.0.0" if dataset_type == "corporate_action_events"
                       and "special_action_coverage" in set(frame["event_type"])
-                      else "2.0.0"))
+                      else "2.0.0")))
             ),
         )
     report = {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from datetime import date
 import hashlib
 import json
 
@@ -10,9 +11,13 @@ import pandas as pd
 import pytest
 
 from uq.backtest.engine import BacktestEngine, BacktestResultStore
+from uq.backtest.corporate_actions import (
+    ACTION_EVENT_COLUMNS, special_action_coverage_row,
+    dividend_resolution_coverage_row, pure_share_cash_coverage_row,
+)
 from uq.contracts.model_layer import ModelContractLoader
 from uq.errors import ContractError
-from uq.research_chain.owning_contracts import BacktestConfigStore
+from uq.research_chain.owning_contracts import BacktestConfigStore, BacktestMarketDatasetStore
 from tests.test_backtest_v4_corporate_action_engine import DAYS, NAME, _inputs
 from tests.test_research_chain_phase4 import _config_decision, _result_decision
 
@@ -27,6 +32,21 @@ TAX_MODEL = {
 
 def _v5_inputs(root):
     v4, prices, facts, events = _inputs(root)
+    events = pd.concat([events, pd.DataFrame([
+        special_action_coverage_row(
+            start_date=DAYS[0], end_date=DAYS[-1], source_approval_ref="test-special"),
+        dividend_resolution_coverage_row(
+            start_date=DAYS[0], end_date=DAYS[-1], source_approval_ref="dividend-review-2025-01",
+            review_digest="c" * 64),
+        pure_share_cash_coverage_row(
+            start_date=DAYS[0], end_date=DAYS[-1], source_approval_ref="dividend-review-2025-01",
+            review_digest="d" * 64),
+    ])], ignore_index=True)[ACTION_EVENT_COLUMNS]
+    published_panel = BacktestMarketDatasetStore(root).publish(
+        events, dataset_type="corporate_action_events",
+        window_start=date.fromisoformat(DAYS[0]), window_end=date.fromisoformat(DAYS[-1]),
+        sources={"fixture": "synthetic-bonus-tax"}, producer="test", dataset_version="6.0.0",
+    )
     notice = root / "review" / "notice.txt"
     notice.parent.mkdir()
     notice.write_bytes(b"synthetic issuer notice: gross cash 0.2, bonus 0.2, face CNY 1")
@@ -34,8 +54,8 @@ def _v5_inputs(root):
     document = {
         "review_version": 1, "account_class": TAX_MODEL["account_class"],
         "window_start": DAYS[0], "window_end": DAYS[-1],
-        "event_panel_generation_id": v4["corporate_action_binding"]["dataset_generation_id"],
-        "event_panel_checksum_sha256": v4["corporate_action_binding"]["data_checksum_sha256"],
+        "event_panel_generation_id": published_panel["generation_id"],
+        "event_panel_checksum_sha256": published_panel["data_checksum_sha256"],
         "source_approval_ref": "synthetic-review-only",
         "decisions": [{
             "event_id": event_id, "instrument": NAME,
@@ -58,6 +78,11 @@ def _v5_inputs(root):
             "review_sha256": hashlib.sha256(review_path.read_bytes()).hexdigest(),
             "event_panel_generation_id": document["event_panel_generation_id"],
             "event_panel_checksum_sha256": document["event_panel_checksum_sha256"],
+        },
+        "corporate_action_binding": {
+            "dataset_type": "corporate_action_events",
+            "dataset_generation_id": published_panel["generation_id"],
+            "data_checksum_sha256": published_panel["data_checksum_sha256"],
         },
     })
     v5["generation_id"] = "0" * 64
@@ -139,3 +164,21 @@ def test_v5_final_session_sale_keeps_payable_in_terminal_nav(tmp_path):
     assert terminal["portfolio_value"] == pytest.approx(10002.)
     assert manifest["summary_metrics"]["terminal_dividend_tax_payable_cny"] == 8.
     assert frames["dividend_tax_ledger"]["event"].tolist() == ["sale_day_tax_accrual"]
+
+
+def test_v4_account_cannot_consume_bonus_tax_panel_v6(tmp_path):
+    config, prices, facts, events, _review_path = _v5_inputs(tmp_path)
+    legacy = copy.deepcopy(config)
+    legacy["contract_version"] = 4
+    del legacy["dividend_tax_review_binding"]
+    del legacy["dividend_tax_account_model"]
+    legacy["generation_id"] = "0" * 64
+    legacy["manifest_digest_sha256"] = "0" * 64
+    legacy["quality_report_checksum_sha256"] = "0" * 64
+    legacy = BacktestConfigStore(tmp_path).publish(legacy, quality_decision=_config_decision())
+    with pytest.raises(ContractError, match="event panel differs from config binding"):
+        BacktestEngine(tmp_path).run(
+            config=legacy, portfolio_definition={"generation_id": "b" * 64},
+            weight_partitions={DAYS[0]: pd.DataFrame({"instrument": [NAME], "weight": [.1]})},
+            price_panel=prices, execution_facts=facts, corporate_action_events=events,
+        )

@@ -483,6 +483,7 @@ class BacktestMarketDatasetStore:
     _SPECIAL_ACTION_IDENTITY_PROFILE = "rows-null-normalized-dtypes-special-actions-v3"
     _DIVIDEND_RESOLUTION_IDENTITY_PROFILE = "rows-null-normalized-dtypes-dividend-resolutions-v4"
     _PURE_SHARE_CASH_IDENTITY_PROFILE = "rows-null-normalized-dtypes-pure-share-cash-v5"
+    _BONUS_TAX_IDENTITY_PROFILE = "rows-null-normalized-dtypes-bonus-tax-v6"
 
     @staticmethod
     def _manifest_schema(manifest: Mapping[str, Any]) -> str:
@@ -497,6 +498,8 @@ class BacktestMarketDatasetStore:
             schema_name = "backtest_market_dataset.v4.json"
         elif version == "5.0.0":
             schema_name = "backtest_market_dataset.v5.json"
+        elif version == "6.0.0":
+            schema_name = "backtest_market_dataset.v6.json"
         else:
             raise ContractError("unsupported backtest market dataset version")
         validate_contract(schema_name, dict(manifest))
@@ -531,10 +534,12 @@ class BacktestMarketDatasetStore:
             "columns": list(ordered.columns),
             "rows": rows,
         }
-        if dataset_version in {"2.0.0", "3.0.0", "4.0.0", "5.0.0"}:
+        if dataset_version in {"2.0.0", "3.0.0", "4.0.0", "5.0.0", "6.0.0"}:
             identity["dataset_version"] = dataset_version
             identity["identity_profile"] = (
-                BacktestMarketDatasetStore._PURE_SHARE_CASH_IDENTITY_PROFILE
+                BacktestMarketDatasetStore._BONUS_TAX_IDENTITY_PROFILE
+                if dataset_version == "6.0.0"
+                else BacktestMarketDatasetStore._PURE_SHARE_CASH_IDENTITY_PROFILE
                 if dataset_version == "5.0.0"
                 else (BacktestMarketDatasetStore._DIVIDEND_RESOLUTION_IDENTITY_PROFILE
                 if dataset_version == "4.0.0"
@@ -591,21 +596,21 @@ class BacktestMarketDatasetStore:
             special_rows = frame["event_type"].isin({"special_action_coverage", "special_action_exclusion"})
             resolution_count = frame["event_type"].eq("dividend_resolution_coverage").sum()
             pure_count = frame["event_type"].eq("pure_share_cash_coverage").sum()
-            if manifest["dataset_version"] in {"3.0.0", "4.0.0", "5.0.0"}:
+            if manifest["dataset_version"] in {"3.0.0", "4.0.0", "5.0.0", "6.0.0"}:
                 if frame["event_type"].eq("special_action_coverage").sum() != 1:
                     raise ContractError("versioned action panel requires special-action coverage")
             elif special_rows.any():
                 raise ContractError("legacy action panel cannot contain special-action exclusions")
-            if ((manifest["dataset_version"] in {"4.0.0", "5.0.0"} and resolution_count != 1)
-                    or (manifest["dataset_version"] not in {"4.0.0", "5.0.0"}
+            if ((manifest["dataset_version"] in {"4.0.0", "5.0.0", "6.0.0"} and resolution_count != 1)
+                    or (manifest["dataset_version"] not in {"4.0.0", "5.0.0", "6.0.0"}
                         and resolution_count != 0)):
                 raise ContractError("same-day dividend resolution marker mismatches dataset version")
-            if ((manifest["dataset_version"] == "5.0.0" and pure_count != 1)
-                    or (manifest["dataset_version"] != "5.0.0" and pure_count != 0)):
+            if ((manifest["dataset_version"] in {"5.0.0", "6.0.0"} and pure_count != 1)
+                    or (manifest["dataset_version"] not in {"5.0.0", "6.0.0"} and pure_count != 0)):
                 raise ContractError("pure-share cash marker mismatches dataset version")
         if len(frame) != manifest.get("row_count"):
             raise ContractError(f"{dataset_type} dataset row count mismatch")
-        if manifest["dataset_version"] in {"2.0.0", "3.0.0", "4.0.0", "5.0.0"}:
+        if manifest["dataset_version"] in {"2.0.0", "3.0.0", "4.0.0", "5.0.0", "6.0.0"}:
             expected_generation = self._generation_identity(
                 frame,
                 dataset_type=dataset_type,
@@ -638,10 +643,11 @@ class BacktestMarketDatasetStore:
         (a single `generation_id` + `checksum_sha256`, never a partition set).
         This is that publisher, and it keeps the same contract `read_frame`
         verifies: one immutable `backtest_market_data/dataset=<generation>`
-        directory whose v2/v3/v4/v5 generation binds normalized rows, column dtypes,
+        directory whose v2/v3/v4/v5/v6 generation binds normalized rows, column dtypes,
         window and identity profile. Dataset v3 is restricted to reviewed special
         company-action panels; v4 adds reviewed same-day dividend resolution.
-        v5 binds reviewed pure-share zero-cash decisions. Dataset v1 remains
+        v5 binds reviewed pure-share zero-cash decisions; v6 separates panels
+        that may contain bonus shares for the reviewed tax account. Dataset v1 remains
         readable with its original rule.
 
         `sources` records provenance rather than being consumed, so the split the
@@ -655,9 +661,9 @@ class BacktestMarketDatasetStore:
         """
         if not isinstance(frame, pd.DataFrame) or frame.empty:
             raise ContractError(f"{dataset_type} dataset requires a non-empty frame")
-        if dataset_version not in {"2.0.0", "3.0.0", "4.0.0", "5.0.0"}:
+        if dataset_version not in {"2.0.0", "3.0.0", "4.0.0", "5.0.0", "6.0.0"}:
             raise ContractError("unsupported backtest market dataset version for publication")
-        if dataset_version in {"3.0.0", "4.0.0", "5.0.0"} and dataset_type != "corporate_action_events":
+        if dataset_version in {"3.0.0", "4.0.0", "5.0.0", "6.0.0"} and dataset_type != "corporate_action_events":
             raise ContractError("versioned backtest market dataset is only for corporate-action events")
         if dataset_type == "corporate_action_events":
             from ..backtest.corporate_actions import ACTION_EVENT_COLUMNS
@@ -667,16 +673,16 @@ class BacktestMarketDatasetStore:
             special_rows = frame["event_type"].isin({"special_action_coverage", "special_action_exclusion"})
             resolution_count = frame["event_type"].eq("dividend_resolution_coverage").sum()
             pure_count = frame["event_type"].eq("pure_share_cash_coverage").sum()
-            if dataset_version in {"3.0.0", "4.0.0", "5.0.0"}:
+            if dataset_version in {"3.0.0", "4.0.0", "5.0.0", "6.0.0"}:
                 if frame["event_type"].eq("special_action_coverage").sum() != 1:
                     raise ContractError("versioned action panel requires special-action coverage")
             elif special_rows.any():
                 raise ContractError("legacy action panel cannot contain special-action exclusions")
-            if ((dataset_version in {"4.0.0", "5.0.0"} and resolution_count != 1)
-                    or (dataset_version not in {"4.0.0", "5.0.0"} and resolution_count != 0)):
+            if ((dataset_version in {"4.0.0", "5.0.0", "6.0.0"} and resolution_count != 1)
+                    or (dataset_version not in {"4.0.0", "5.0.0", "6.0.0"} and resolution_count != 0)):
                 raise ContractError("same-day dividend resolution marker mismatches dataset version")
-            if ((dataset_version == "5.0.0" and pure_count != 1)
-                    or (dataset_version != "5.0.0" and pure_count != 0)):
+            if ((dataset_version in {"5.0.0", "6.0.0"} and pure_count != 1)
+                    or (dataset_version not in {"5.0.0", "6.0.0"} and pure_count != 0)):
                 raise ContractError("pure-share cash marker mismatches dataset version")
             sort_columns = ["event_type", "event_id", "instrument"]
         else:
@@ -711,10 +717,11 @@ class BacktestMarketDatasetStore:
             manifest = {
                 "dataset_version": dataset_version,
                 "identity_profile": (
-                    self._PURE_SHARE_CASH_IDENTITY_PROFILE if dataset_version == "5.0.0"
+                    self._BONUS_TAX_IDENTITY_PROFILE if dataset_version == "6.0.0"
+                    else (self._PURE_SHARE_CASH_IDENTITY_PROFILE if dataset_version == "5.0.0"
                     else (self._DIVIDEND_RESOLUTION_IDENTITY_PROFILE if dataset_version == "4.0.0"
                     else (self._SPECIAL_ACTION_IDENTITY_PROFILE if dataset_version == "3.0.0"
-                          else self._NULL_IDENTITY_PROFILE))
+                          else self._NULL_IDENTITY_PROFILE)))
                 ),
                 "dataset_type": dataset_type,
                 "generation_id": generation,
@@ -729,10 +736,11 @@ class BacktestMarketDatasetStore:
             }
             manifest["manifest_digest_sha256"] = sha256_json(manifest)
             validate_contract(
-                ("backtest_market_dataset.v5.json" if dataset_version == "5.0.0"
+                ("backtest_market_dataset.v6.json" if dataset_version == "6.0.0"
+                 else ("backtest_market_dataset.v5.json" if dataset_version == "5.0.0"
                  else ("backtest_market_dataset.v4.json" if dataset_version == "4.0.0"
                  else ("backtest_market_dataset.v3.json" if dataset_version == "3.0.0"
-                       else "backtest_market_dataset.v2.json"))), manifest,
+                       else "backtest_market_dataset.v2.json")))), manifest,
             )
             (staging / "manifest.json").write_text(
                 json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"

@@ -171,7 +171,8 @@ def _run_versioned(
                 window_start=config['start_date'], window_end=config['end_date'],
                 dataset_version=version,
             ) == binding['dataset_generation_id']
-            for version in ('1.0.0', '2.0.0', '3.0.0', '4.0.0', '5.0.0')
+            for version in (('1.0.0', '2.0.0', '3.0.0', '4.0.0', '5.0.0')
+                            if contract_version == 4 else ('6.0.0',))
         ):
             raise ContractError('v4 corporate-action event panel differs from config binding')
     elif corporate_action_events is not None:

@@ -963,6 +963,31 @@ def test_v5_pure_share_review_cannot_waive_bonus_share_tax(
         module._corporate_action_events_frame(
             dividend_root, SESSIONS[0], SESSIONS[-1], SESSIONS, review_path,
         )
+    _canonical_bars(tmp_path, SESSIONS)
+    for session in SESSIONS:
+        path = tmp_path / "canonical/bars_daily/v2" / f"date={session}" / "data.parquet"
+        bars = pd.read_parquet(path)
+        bars["adj_factor"] = 1.0
+        bars.to_parquet(path, index=False)
+        _reseal_canonical_bars(tmp_path, session)
+    published = subprocess.run(
+        [sys.executable, str(SCRIPT), "--data-root", str(tmp_path),
+         "--dividend-root", str(dividend_root), "--contract-version", "5",
+         "--corporate-action-review-json", str(review_path),
+         "--start", SESSIONS[0].isoformat(), "--end", SESSIONS[-1].isoformat()],
+        capture_output=True, text=True,
+    )
+    assert published.returncode == 0, published.stderr
+    binding = json.loads(published.stdout)["bindings"]["corporate_action_binding"]
+    market = BacktestMarketDatasetStore(tmp_path)
+    manifest = market.read_manifest_by(
+        binding["dataset_generation_id"], dataset_type="corporate_action_events",
+    )
+    assert manifest["dataset_version"] == "6.0.0"
+    assert market.read_frame(
+        binding["dataset_generation_id"], binding["data_checksum_sha256"],
+        dataset_type="corporate_action_events",
+    ).event_type.eq("dividend").sum() == 1
 
 
 def test_v4_rejects_unexplained_adjustment_factor_change_before_publication(tmp_path: Path) -> None:
