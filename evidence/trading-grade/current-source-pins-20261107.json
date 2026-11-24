@@ -1,6 +1,6 @@
 {
   "captured_on": "2026-11-24",
-  "git_head_at_capture": "3516865bb886a3af6de75c591ec34fd9a7ff8e1a",
+  "git_head_at_capture": "659e043e0f76f4d41e5e8051a755863a38e05c74",
   "historical_record_note": "Historical records document earlier uncommitted worktrees; their source hashes remain historical. This snapshot verifies current source bytes for every path named by those records.",
   "kind": "trading_grade_current_source_pins",
   "record_version": 1,
@@ -67,7 +67,7 @@
     },
     {
       "path": "docs/subsystems/README.md",
-      "sha256": "a997c9088b2eec883cd0757e140e0628bb3706ca7331e53239b16329f65da1a4"
+      "sha256": "f0d19afdebb119ebdcd59148a657b5978f36c5f6d0ae6c1e62703d2cf5ac595a"
     },
     {
       "path": "docs/subsystems/model-layer.md",
@@ -75,7 +75,7 @@
     },
     {
       "path": "docs/subsystems/portfolio-backtest-risk-execution.md",
-      "sha256": "b024bf14e763e989c6c56b5ae06ee8529b11e8c8c777c972ac3fbd02a9e6151e"
+      "sha256": "e1d64b297fe215bbc3db417c253b9b16e6e8daeb293bbf3668b1deb96be58698"
     },
     {
       "path": "docs/subsystems/research-chain.md",
@@ -87,11 +87,11 @@
     },
     {
       "path": "docs/trading-grade-progress.md",
-      "sha256": "580dec68458285c87a320db182bb678539b79d8a925f53b7c420680bd80f32b0"
+      "sha256": "85ddfcc687824bac3e93b61861358873b409dc25cd04be6fc4f546a1b3b50073"
     },
     {
       "path": "docs/trading-grade-training-plan.md",
-      "sha256": "20820d2d1e70cb9088f0b00026f3238897adf04c1fb10f1cf2d3f744f415df2f"
+      "sha256": "c03ee5a547152a0355340d043c20ac7d4332dee208f1ed9254c072400940992d"
     },
     {
       "path": "docs/user-guide.md",

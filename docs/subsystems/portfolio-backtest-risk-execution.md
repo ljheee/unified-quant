@@ -1,6 +1,6 @@
 # Portfolio, Backtest, Risk Control Plane, and Paper Execution
 
-> Current behavior reference. Last checked: `2026-11-24` against the uncommitted worktree based on HEAD `3516865bb886a3af6de75c591ec34fd9a7ff8e1a`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-24` against the uncommitted worktree based on HEAD `659e043e0f76f4d41e5e8051a755863a38e05c74`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
 
 ## Responsibilities and Boundaries
 
@@ -22,6 +22,7 @@ The Risk Control Plane is deliberately **not** a pipeline stage: it has no indep
 | Weight construction and constraints | `src/uq/portfolio/builder.py:33` `PortfolioBuilder.build` |
 | Backtest execution, guards, cost model | `src/uq/backtest/engine.py:50` `BacktestEngine.run` |
 | Domestic individual dividend tax accounting component | `src/uq/backtest/dividend_tax.py` `DomesticIndividualDividendTaxBook` |
+| Versioned issuer tax-input review reader | `src/uq/backtest/dividend_tax_review.py` `load_domestic_individual_tax_review`, `config/schemas/contracts/corporate_action_tax_review.v1.json` |
 | Retrospective tax-input source audit | `src/uq/backtest/dividend_tax_input_audit.py` `audit_dividend_tax_inputs`; its report is diagnostic and is not an issuer decision |
 | Risk decision engine and rule taxonomy | `src/uq/risk/engine.py`, `src/uq/risk/engine.py:41` `_SUPPORTED_METRICS`, `src/uq/risk/engine.py:57` `_ORDER_RULE_SCOPES` |
 | Risk manifest/canonical identity | `src/uq/risk/contracts.py:106` `risk_contract_identities`, `:83` `validate_risk_contract` |
@@ -153,6 +154,20 @@ report explicitly leaves empty-response coverage and issuer approval unknown.
 `scripts/audit_dividend_tax_inputs.py` writes a new report only; it does not
 publish an event panel or change an account. Its regression is
 `tests/test_dividend_tax_input_audit.py`.
+
+`load_domestic_individual_tax_review` adds a version 1 diagnostic review input
+for the domestic individual ordinary A-share account class. The review names
+one immutable event-panel generation and checksum and one issuer document per
+dividend event; the reader checks the panel through its owning store, every
+document byte, event IDs and dates, gross cash at least the panel's after-tax
+cash, bonus shares no greater than the panel's stock total, positive face
+value for positive bonus shares, and notice publication no later than the
+record date. It refuses missing, extra or duplicate event decisions and unsafe
+document paths. A string approval reference and matching file checksum do not
+prove independent issuer interpretation or a historical market-time version.
+This reader returns verified input amounts and a review-byte digest; no current
+backtest or paper account consumes those amounts. Its synthetic boundary tests
+are `tests/test_dividend_tax_review.py`.
 
 The public v4 engine entry point re-reads the config-bound immutable event
 panel through `BacktestMarketDatasetStore`, checking its stored byte checksum.

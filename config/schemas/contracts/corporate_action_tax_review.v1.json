@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Domestic individual A-share dividend tax input review v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["review_version", "account_class", "window_start", "window_end",
+               "event_panel_generation_id", "event_panel_checksum_sha256",
+               "source_approval_ref", "decisions"],
+  "properties": {
+    "review_version": {"const": 1},
+    "account_class": {"const": "domestic_individual_ordinary_a_share"},
+    "window_start": {"$ref": "#/$defs/date"},
+    "window_end": {"$ref": "#/$defs/date"},
+    "event_panel_generation_id": {"$ref": "#/$defs/sha256"},
+    "event_panel_checksum_sha256": {"$ref": "#/$defs/sha256"},
+    "source_approval_ref": {"type": "string", "minLength": 1},
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["event_id", "instrument", "record_date", "ex_date",
+                     "gross_cash_per_share", "bonus_shares_per_share",
+                     "bonus_face_value_cny", "issuer_notice_date",
+                     "source_document_path", "source_document_sha256"],
+        "properties": {
+          "event_id": {"$ref": "#/$defs/sha256"},
+          "instrument": {"$ref": "#/$defs/instrument"},
+          "record_date": {"$ref": "#/$defs/date"},
+          "ex_date": {"$ref": "#/$defs/date"},
+          "gross_cash_per_share": {"type": "number", "minimum": 0},
+          "bonus_shares_per_share": {"type": "number", "minimum": 0},
+          "bonus_face_value_cny": {"type": "number", "minimum": 0},
+          "issuer_notice_date": {"$ref": "#/$defs/date"},
+          "source_document_path": {"type": "string", "minLength": 1},
+          "source_document_sha256": {"$ref": "#/$defs/sha256"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+    "instrument": {"type": "string", "pattern": "^[0-9]{6}\\.(XSHG|XSHE|XBSE)$"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  }
+}
