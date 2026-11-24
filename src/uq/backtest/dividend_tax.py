@@ -81,6 +81,7 @@ class _Entitlement:
     record_date: date
     ex_date: date
     bonus_shares: int
+    capitalization_shares: int = 0
     active: bool = False
     delivered: bool = False
 
@@ -91,7 +92,7 @@ class DomesticIndividualDividendTaxBook:
     Apply each instrument's end-of-day net share change once for that day;
     intraday offsetting buys and sells do not create a tax sale. Register an
     entitlement after record-date settlement, activate it on ex-date, and
-    deliver its bonus lot on listing. A sale with an unactivated claim refuses
+    deliver its issued-share lot on listing. A sale with an unactivated claim refuses
     so a gap between record and ex dates cannot charge tax too early.
     """
 
@@ -118,7 +119,7 @@ class DomesticIndividualDividendTaxBook:
     def snapshot(self) -> dict[str, Any]:
         """Return a JSON-safe account state for a later governed result version."""
         return {
-            "state_version": 2,
+            "state_version": 3,
             "last_day": self._last_day.isoformat() if self._last_day else None,
             "settled": [
                 {"day": day.isoformat(), "instrument": instrument}
@@ -139,6 +140,7 @@ class DomesticIndividualDividendTaxBook:
                 {"event_id": event_id, "instrument": event.instrument,
                  "record_date": event.record_date.isoformat(),
                  "ex_date": event.ex_date.isoformat(), "bonus_shares": event.bonus_shares,
+                 "capitalization_shares": event.capitalization_shares,
                  "active": event.active, "delivered": event.delivered}
                 for event_id, event in sorted(self._events.items())
             ],
@@ -146,11 +148,11 @@ class DomesticIndividualDividendTaxBook:
 
     @classmethod
     def from_snapshot(cls, snapshot: Any) -> DomesticIndividualDividendTaxBook:
-        """Restore a complete v1/v2 state; retain v1's combined rounding."""
+        """Restore a complete v1/v2/v3 state; retain v1's combined rounding."""
         if (not isinstance(snapshot, dict)
                 or set(snapshot) != {"state_version", "last_day", "settled", "lots", "events"}
                 or type(snapshot["state_version"]) is not int
-                or snapshot["state_version"] not in {1, 2}
+                or snapshot["state_version"] not in {1, 2, 3}
                 or not all(isinstance(snapshot[key], list)
                            for key in ("settled", "lots", "events"))):
             raise ContractError("invalid dividend tax snapshot version")
@@ -161,18 +163,24 @@ class DomesticIndividualDividendTaxBook:
         book = cls()
         book._last_day = last_day
         for row in snapshot["events"]:
+            expected_event_keys = {"event_id", "instrument", "record_date", "ex_date",
+                                   "bonus_shares", "active", "delivered"}
+            if state_version == 3:
+                expected_event_keys.add("capitalization_shares")
             if (not isinstance(row, dict)
-                    or set(row) != {"event_id", "instrument", "record_date", "ex_date", "bonus_shares",
-                                        "active", "delivered"}):
+                    or set(row) != expected_event_keys):
                 raise ContractError("invalid dividend tax event snapshot")
             event_id, instrument = row["event_id"], row["instrument"]
+            capitalization_shares = row.get("capitalization_shares", 0)
             if (not isinstance(event_id, str) or len(event_id) != 64
                     or any(char not in "0123456789abcdef" for char in event_id)
                     or event_id in book._events or not isinstance(instrument, str)
                     or not instrument or type(row["bonus_shares"]) is not int
-                    or row["bonus_shares"] < 0 or type(row["active"]) is not bool
+                    or row["bonus_shares"] < 0 or type(capitalization_shares) is not int
+                    or capitalization_shares < 0 or type(row["active"]) is not bool
                     or type(row["delivered"]) is not bool
-                    or (row["delivered"] and not row["active"])):
+                    or (row["delivered"] and (not row["active"]
+                                              or row["bonus_shares"] + capitalization_shares == 0))):
                 raise ContractError("invalid dividend tax event snapshot")
             recorded, ex_date = _day(row["record_date"]), _day(row["ex_date"])
             if (last_day is None or recorded > last_day or ex_date <= recorded
@@ -181,11 +189,11 @@ class DomesticIndividualDividendTaxBook:
                 raise ContractError("dividend tax event dates/status are invalid")
             book._events[event_id] = _Entitlement(
                 instrument, recorded, ex_date, row["bonus_shares"],
-                row["active"], row["delivered"],
+                capitalization_shares, row["active"], row["delivered"],
             )
         for row in snapshot["lots"]:
             expected_lot_keys = {"instrument", "acquired_on", "shares", "income_per_share"}
-            if state_version == 2:
+            if state_version in {2, 3}:
                 expected_lot_keys |= {"cash_income_per_share", "bonus_income_per_share"}
             if (not isinstance(row, dict)
                     or set(row) != expected_lot_keys
@@ -258,7 +266,7 @@ class DomesticIndividualDividendTaxBook:
     def record_entitlement(
         self, *, day: str, ex_date: str, event_id: str, instrument: str,
         eligible_shares: int, gross_cash_per_share: Any, bonus_shares: int,
-        bonus_face_value_cny: Any = 0,
+        bonus_face_value_cny: Any = 0, capitalization_shares: int = 0,
     ) -> None:
         recorded, ex = self._advance(day), _day(ex_date)
         gross = _amount(gross_cash_per_share, "gross cash per share")
@@ -268,20 +276,23 @@ class DomesticIndividualDividendTaxBook:
                 or event_id in self._events or not isinstance(instrument, str)
                 or not instrument or ex <= recorded or type(eligible_shares) is not int
                 or eligible_shares < 0 or type(bonus_shares) is not int or bonus_shares < 0
+                or type(capitalization_shares) is not int or capitalization_shares < 0
                 or (bonus_shares > 0 and face <= 0)
                 or (bonus_shares == 0 and face != 0)):
             raise ContractError("dividend tax entitlement is invalid or duplicate")
         lots = self._lots.get(instrument, [])
         if self.shares(instrument) != eligible_shares:
             raise ContractError("dividend tax record shares do not match settled holdings")
-        if eligible_shares == 0 and bonus_shares:
-            raise ContractError("dividend tax bonus shares require a record-date holding")
+        if eligible_shares == 0 and bonus_shares + capitalization_shares:
+            raise ContractError("dividend tax issued shares require a record-date holding")
         if eligible_shares:
             bonus_per_share = face * bonus_shares / eligible_shares
             for lot in lots:
                 lot.cash_income_per_share[event_id] = gross
                 lot.bonus_income_per_share[event_id] = bonus_per_share
-        self._events[event_id] = _Entitlement(instrument, recorded, ex, bonus_shares)
+        self._events[event_id] = _Entitlement(
+            instrument, recorded, ex, bonus_shares, capitalization_shares,
+        )
         self._finish(recorded)
 
     def activate(self, *, day: str, event_id: str) -> None:
@@ -293,12 +304,19 @@ class DomesticIndividualDividendTaxBook:
         self._finish(ex)
 
     def deliver_bonus(self, *, day: str, event_id: str) -> None:
+        """Compatibility alias for stock delivery, including capitalization."""
+        self.deliver_stock(day=day, event_id=event_id)
+
+    def deliver_stock(self, *, day: str, event_id: str) -> None:
         listed = self._advance(day)
         event = self._events.get(event_id)
         if (event is None or not event.active or event.delivered
-                or listed < event.ex_date or event.bonus_shares <= 0):
-            raise ContractError("dividend tax bonus delivery is missing or duplicate")
-        self._lots.setdefault(event.instrument, []).append(_Lot(listed, event.bonus_shares))
+                or listed < event.ex_date
+                or event.bonus_shares + event.capitalization_shares <= 0):
+            raise ContractError("dividend tax stock delivery is missing or duplicate")
+        self._lots.setdefault(event.instrument, []).append(
+            _Lot(listed, event.bonus_shares + event.capitalization_shares)
+        )
         event.delivered = True
         self._finish(listed)
 

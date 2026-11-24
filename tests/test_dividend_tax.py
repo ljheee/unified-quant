@@ -133,7 +133,7 @@ def test_cash_and_bonus_tax_round_separately_and_v1_snapshot_keeps_old_semantics
         gross_cash_per_share=.025, bonus_shares=1, bonus_face_value_cny=1,
     )
     modern = DomesticIndividualDividendTaxBook.from_snapshot(book.snapshot())
-    assert modern.snapshot()["state_version"] == 2
+    assert modern.snapshot()["state_version"] == 3
     modern.activate(day="2023-07-17", event_id=EVENT)
     modern.deliver_bonus(day="2023-07-17", event_id=EVENT)
     modern_sale = modern.apply_daily_net_change(
@@ -144,6 +144,7 @@ def test_cash_and_bonus_tax_round_separately_and_v1_snapshot_keeps_old_semantics
 
     legacy_snapshot = book.snapshot()
     legacy_snapshot["state_version"] = 1
+    del legacy_snapshot["events"][0]["capitalization_shares"]
     lot = legacy_snapshot["lots"][0]
     lot["income_per_share"] = {EVENT: "0.05"}
     del lot["cash_income_per_share"]
@@ -154,7 +155,62 @@ def test_cash_and_bonus_tax_round_separately_and_v1_snapshot_keeps_old_semantics
     assert legacy.apply_daily_net_change(
         day="2023-07-18", instrument="688466.XSHG", shares=-1,
     )["tax_cny"] == .01
-    assert legacy.snapshot()["state_version"] == 2
+    assert legacy.snapshot()["state_version"] == 3
+
+    version_two = book.snapshot()
+    version_two["state_version"] = 2
+    del version_two["events"][0]["capitalization_shares"]
+    assert DomesticIndividualDividendTaxBook.from_snapshot(version_two).snapshot()[
+        "events"
+    ][0]["capitalization_shares"] == 0
+
+
+def test_capitalization_delivery_adds_nontaxable_fifo_lot_and_survives_restart():
+    book = DomesticIndividualDividendTaxBook()
+    book.apply_daily_net_change(day="2023-07-12", instrument="688466.XSHG", shares=100)
+    book.record_entitlement(
+        day="2023-07-14", ex_date="2023-07-17", event_id=EVENT,
+        instrument="688466.XSHG", eligible_shares=100,
+        gross_cash_per_share=0, bonus_shares=20,
+        capitalization_shares=40, bonus_face_value_cny=1,
+    )
+    restored = DomesticIndividualDividendTaxBook.from_snapshot(book.snapshot())
+    assert restored.snapshot()["events"][0]["capitalization_shares"] == 40
+    restored.activate(day="2023-07-17", event_id=EVENT)
+    restored.deliver_stock(day="2023-07-17", event_id=EVENT)
+    assert restored.shares("688466.XSHG") == 160
+    with pytest.raises(ContractError, match=r"T\+1"):
+        restored.apply_daily_net_change(
+            day="2023-07-17", instrument="688466.XSHG", shares=-160,
+        )
+    restored = DomesticIndividualDividendTaxBook.from_snapshot(restored.snapshot())
+    assert restored.apply_daily_net_change(
+        day="2023-07-18", instrument="688466.XSHG", shares=-100,
+    )["tax_cny"] == 4
+    assert restored.apply_daily_net_change(
+        day="2023-07-19", instrument="688466.XSHG", shares=-60,
+    )["tax_cny"] == 0
+
+
+def test_capitalization_only_claim_can_be_delivered_and_bad_snapshot_rejected():
+    book = DomesticIndividualDividendTaxBook()
+    book.apply_daily_net_change(day="2023-07-12", instrument="600000.XSHG", shares=100)
+    book.record_entitlement(
+        day="2023-07-14", ex_date="2023-07-17", event_id=EVENT,
+        instrument="600000.XSHG", eligible_shares=100,
+        gross_cash_per_share=0, bonus_shares=0, capitalization_shares=40,
+    )
+    book.activate(day="2023-07-17", event_id=EVENT)
+    book.deliver_stock(day="2023-07-17", event_id=EVENT)
+    assert book.shares("600000.XSHG") == 140
+    assert book.apply_daily_net_change(
+        day="2023-07-18", instrument="600000.XSHG", shares=-100,
+    )["tax_cny"] == 0
+
+    bad = copy.deepcopy(book.snapshot())
+    bad["events"][0]["capitalization_shares"] = -1
+    with pytest.raises(ContractError, match="event snapshot"):
+        DomesticIndividualDividendTaxBook.from_snapshot(bad)
 
 
 def test_intraday_offset_has_zero_net_change_and_cannot_be_settled_twice():

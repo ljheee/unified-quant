@@ -1,6 +1,6 @@
 # Portfolio, Backtest, Risk Control Plane, and Paper Execution
 
-> Current behavior reference. Last checked: `2026-11-24` against the uncommitted worktree based on HEAD `659e043e0f76f4d41e5e8051a755863a38e05c74`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-24` against the uncommitted worktree based on HEAD `5c04881dec468d1117b2f5a694bc95b88706012e`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
 
 ## Responsibilities and Boundaries
 
@@ -117,10 +117,12 @@ periods use natural months/years: up to one month 20%, over one month through
 one year 10%, over one year 0%. For each event and holding-rate bucket,
 cash-dividend tax and stock-dividend tax are rounded separately to cents;
 the component sums those rounded amounts for the net sale. The
-component tracks ex-date activation, bonus-share listing with T+1, and a
-version 2 JSON-safe snapshot for restart. Version 1 snapshots remain readable
-with their original combined-income rounding; new entitlements use the split
-version 2 calculation. It rejects missing entitlement,
+component tracks ex-date activation, stock listing with T+1, and a
+version 3 JSON-safe snapshot for restart. The version 3 event state separately
+records bonus and capitalization shares: both add to holdings on listing,
+while only bonus shares contribute face-value dividend income. Version 1 and
+2 snapshots remain readable; version 1 retains its original combined-income
+rounding, and newly recorded entitlements use the split calculation. It rejects missing entitlement,
 duplicate daily settlement, oversale, early sale and malformed snapshots.
 The rates and net-change/FIFO rule follow [财税〔2015〕101号](https://shanghai.chinatax.gov.cn/zcfw/zcfgk/grsds/201509/t418999.html)
 and [深圳证监局的中国结算政策问答](https://www.csrc.gov.cn/shenzhen/c105614/c1575308/content.shtml).
@@ -141,6 +143,15 @@ event/rate rounding level, restricted shares,
 other account types and non-trade transfers are outside this component's
 declared scope; it is a simulation input until a new event/state version and
 account reconciliation bind the reviewed facts.
+
+The tax book computes a liability for a sale date; it does not debit account
+cash. [ChinaClear Shanghai's settlement guide, §3.10.1](https://www.chinaclear.cn/zdjs/qsh/202503/4eca829ef75347e497cd104359030e6e/files/%E4%B8%AD%E5%9B%BD%E8%AF%81%E5%88%B8%E7%99%BB%E8%AE%B0%E7%BB%93%E7%AE%97%E6%9C%89%E9%99%90%E8%B4%A3%E4%BB%BB%E5%85%AC%E5%8F%B8%E4%B8%8A%E6%B5%B7%E5%88%86%E5%85%AC%E5%8F%B8%E7%BB%93%E7%AE%97%E8%B4%A6%E6%88%B7%E7%AE%A1%E7%90%86%E5%8F%8A%E8%B5%84%E9%87%91%E7%BB%93%E7%AE%97%E4%B8%9A%E5%8A%A1%E6%8C%87%E5%8D%97.pdf)
+says the clearing company computes sale-day liability and sends details to
+participants before 05:00 on the next trading day; participants then collect
+from investor cash accounts. A new account version must therefore carry a
+sale-day tax payable and an explicit later cash debit, with NAV and spendable
+cash reconciled at each step. Immediate deduction as a sale execution fee
+would give a different same-day buying budget.
 
 `audit_dividend_tax_inputs` reads each selected announcement partition through
 `DividendEventStore`, retains its generation, byte checksum and fetch time,
