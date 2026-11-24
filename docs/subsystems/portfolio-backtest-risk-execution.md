@@ -1,6 +1,6 @@
 # Portfolio, Backtest, Risk Control Plane, and Paper Execution
 
-> Current behavior reference. Last checked: `2026-11-24` against the uncommitted worktree based on HEAD `68dce49f9f58e5cf74f58bd7aca09cdcbd368758`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-24` against the uncommitted worktree based on HEAD `3516865bb886a3af6de75c591ec34fd9a7ff8e1a`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
 
 ## Responsibilities and Boundaries
 
@@ -22,6 +22,7 @@ The Risk Control Plane is deliberately **not** a pipeline stage: it has no indep
 | Weight construction and constraints | `src/uq/portfolio/builder.py:33` `PortfolioBuilder.build` |
 | Backtest execution, guards, cost model | `src/uq/backtest/engine.py:50` `BacktestEngine.run` |
 | Domestic individual dividend tax accounting component | `src/uq/backtest/dividend_tax.py` `DomesticIndividualDividendTaxBook` |
+| Retrospective tax-input source audit | `src/uq/backtest/dividend_tax_input_audit.py` `audit_dividend_tax_inputs`; its report is diagnostic and is not an issuer decision |
 | Risk decision engine and rule taxonomy | `src/uq/risk/engine.py`, `src/uq/risk/engine.py:41` `_SUPPORTED_METRICS`, `src/uq/risk/engine.py:57` `_ORDER_RULE_SCOPES` |
 | Risk manifest/canonical identity | `src/uq/risk/contracts.py:106` `risk_contract_identities`, `:83` `validate_risk_contract` |
 | Immutable risk stores | `src/uq/risk/stores.py:73`–`:204` |
@@ -139,6 +140,19 @@ event/rate rounding level, restricted shares,
 other account types and non-trade transfers are outside this component's
 declared scope; it is a simulation input until a new event/state version and
 account reconciliation bind the reviewed facts.
+
+`audit_dividend_tax_inputs` reads each selected announcement partition through
+`DividendEventStore`, retains its generation, byte checksum and fetch time,
+and classifies the latest implemented record for each instrument/ex-date.
+A tie on the latest announcement date remains ambiguous. Missing cash values
+are tested with pandas null semantics; a null stock component is classified
+separately when the present component explains the reported total. Positive
+bonus components always need issuer face-value review, even when the other
+stock component is absent. The
+report explicitly leaves empty-response coverage and issuer approval unknown.
+`scripts/audit_dividend_tax_inputs.py` writes a new report only; it does not
+publish an event panel or change an account. Its regression is
+`tests/test_dividend_tax_input_audit.py`.
 
 The public v4 engine entry point re-reads the config-bound immutable event
 panel through `BacktestMarketDatasetStore`, checking its stored byte checksum.

@@ -1,0 +1,142 @@
+"""Read-only source coverage audit for domestic-individual dividend tax inputs.
+
+An owning read verifies the immutable disclosure bytes, but neither that read
+nor a retrospective vendor value approves the issuer's taxable income. This
+report deliberately cannot authorize a market event panel.
+"""
+
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+from ..contracts.dividend_events import DividendEventStore
+from ..errors import ContractError
+
+
+def audit_dividend_tax_inputs(
+    root: Path | str, *, announcement_start: date, announcement_end: date,
+    ex_start: date, ex_end: date,
+) -> dict[str, Any]:
+    """Classify implemented ex-date keys from bounded announcement partitions.
+
+    A same-key tie on the newest announcement date stays ambiguous. Partition
+    gaps are reported as source coverage unknown: an absent partition could be
+    an empty vendor response, so this audit never calls a window complete.
+    """
+    if announcement_end < announcement_start or ex_end < ex_start or announcement_end > ex_end:
+        raise ContractError("dividend tax audit has invalid date bounds")
+    store = DividendEventStore(root)
+    partitions = [day for day in store.list_partitions() if announcement_start <= day <= announcement_end]
+    if not partitions:
+        raise ContractError("dividend tax audit has no announcement partitions")
+
+    candidates: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    bindings: list[dict[str, Any]] = []
+    fetched_at_by_announcement: dict[str, str] = {}
+    implemented_rows = 0
+    for announced in partitions:
+        manifest = store.read_manifest(announced)
+        frame = store.read_events(announced)
+        if len(frame) != manifest["event_count"]:
+            raise ContractError("dividend tax audit source row count mismatch")
+        bindings.append({
+            "announcement_date": announced.isoformat(),
+            "generation_id": manifest["generation_id"],
+            "events_sha256": manifest["events_artifact"]["checksum_sha256"],
+            "source_fetched_at": manifest["source_fetched_at"],
+        })
+        fetched_at_by_announcement[announced.isoformat()] = manifest["source_fetched_at"]
+        selected = frame.loc[
+            frame["div_proc"].eq("实施")
+            & frame["ex_date"].between(ex_start.isoformat(), ex_end.isoformat())
+        ]
+        implemented_rows += len(selected)
+        for row in selected.to_dict(orient="records"):
+            if row["ann_date"] != announced.isoformat():
+                raise ContractError("dividend tax audit partition and row announcement disagree")
+            candidates[(row["instrument"], row["ex_date"])].append(row)
+
+    counts: Counter[str] = Counter()
+    events: list[dict[str, Any]] = []
+    for (instrument, ex_date), revisions in sorted(candidates.items()):
+        latest_date = max(row["ann_date"] for row in revisions)
+        fetched_at = fetched_at_by_announcement[latest_date]
+        fetched_after_ex_date = datetime.fromisoformat(fetched_at).date() > date.fromisoformat(ex_date)
+        if fetched_after_ex_date:
+            counts["source_fetched_after_ex_date_keys"] += 1
+        latest = [row for row in revisions if row["ann_date"] == latest_date]
+        if len(latest) != 1:
+            counts["ambiguous_latest_keys"] += 1
+            events.append({
+                "instrument": instrument, "ex_date": ex_date,
+                "status": "ambiguous_latest", "announcement_date": latest_date,
+                "source_fetched_after_ex_date": fetched_after_ex_date,
+                "record_ids": sorted(row["record_id"] for row in latest),
+            })
+            continue
+        row = latest[0]
+        gross_missing = bool(pd.isna(row["cash_div_tax"]))
+        net_missing = bool(pd.isna(row["cash_div"]))
+        if gross_missing and net_missing:
+            cash_status = "both_missing"
+        elif gross_missing:
+            cash_status = "gross_missing"
+        elif net_missing:
+            cash_status = "net_missing"
+        else:
+            cash_status = "both_present"
+        counts[f"cash_{cash_status}_keys"] += 1
+
+        total = row["stk_div"]
+        bonus = row["stk_bo_rate"]
+        capitalization = row["stk_co_rate"]
+        if pd.isna(total):
+            stock_status = "total_missing"
+        elif total == 0 and (pd.isna(bonus) or bonus == 0) and (
+            pd.isna(capitalization) or capitalization == 0
+        ):
+            stock_status = "none"
+            bonus = 0.0
+            capitalization = 0.0
+        elif pd.isna(bonus) or pd.isna(capitalization):
+            known_total = sum(0.0 if pd.isna(value) else float(value)
+                              for value in (bonus, capitalization))
+            stock_status = ("null_component_total_explained"
+                            if abs(float(total) - known_total) <= 1e-9
+                            else "component_unexplained")
+        elif abs(float(total) - float(bonus) - float(capitalization)) > 1e-9:
+            stock_status = "component_mismatch"
+        else:
+            stock_status = "components_agree"
+        counts[f"stock_{stock_status}_keys"] += 1
+        if not pd.isna(bonus) and bonus > 0:
+            counts["positive_bonus_needs_face_review_keys"] += 1
+        events.append({
+            "instrument": instrument, "ex_date": ex_date, "status": "selected",
+            "announcement_date": latest_date, "record_id": row["record_id"],
+            "source_fetched_after_ex_date": fetched_after_ex_date,
+            "record_date": row["record_date"], "implementation_announcement_date": row["imp_ann_date"],
+            "gross_cash_per_share": None if gross_missing else float(row["cash_div_tax"]),
+            "after_tax_cash_per_share": None if net_missing else float(row["cash_div"]),
+            "stock_div_per_share": None if pd.isna(total) else float(total),
+            "bonus_shares_per_share": None if pd.isna(bonus) else float(bonus),
+            "capitalization_shares_per_share": None if pd.isna(capitalization) else float(capitalization),
+            "cash_status": cash_status, "stock_status": stock_status,
+            "bonus_face_status": "issuer_review_required" if not pd.isna(bonus)
+            and bonus > 0 else "not_applicable",
+        })
+    return {
+        "record_version": 1, "status": "retrospective_source_diagnostic",
+        "announcement_window": [announcement_start.isoformat(), announcement_end.isoformat()],
+        "ex_window": [ex_start.isoformat(), ex_end.isoformat()],
+        "source_partition_coverage": "unknown_without_empty_response_evidence",
+        "issuer_income_approval": "not_provided",
+        "partition_count": len(partitions), "implemented_source_rows": implemented_rows,
+        "ex_date_key_count": len(candidates), "counts": dict(sorted(counts.items())),
+        "partitions": bindings, "events": events,
+    }

@@ -1,6 +1,6 @@
 # Data Sources, Calendars, and Training Readiness
 
-> Current behavior reference. Last checked: `2026-11-23` against the uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`. Based on source code, documented measurements, and tests; unverified items are marked `UNKNOWN`.
+> Current behavior reference. Last checked: `2026-11-24` against the uncommitted worktree based on HEAD `3516865bb886a3af6de75c591ec34fd9a7ff8e1a`. Based on source code, documented measurements, and tests; unverified items are marked `UNKNOWN`.
 
 ## Responsibilities and Boundaries
 
@@ -22,6 +22,7 @@ It does **not** own routing decisions (the router consumes the calendar, the cal
 | Retrospective cash ex-date and missing-TDX reconciliation | `scripts/audit_first_observation_dividends.py`, `scripts/audit_first_observation_gap.py`, `src/uq/evaluation/first_observation.py` |
 | Retrospective universe reentry and prior-close audit | `scripts/audit_execution_membership_reentry.py`, `tests/test_audit_execution_membership_reentry.py` |
 | Execution-reference source comparison | `scripts/audit_execution_reference.py` and `scripts/audit_namechange_st.py`, using `ExecutionFactsStore` and `TushareDependencyStore` owning readers |
+| Retrospective dividend-tax input coverage | `src/uq/backtest/dividend_tax_input_audit.py` and `scripts/audit_dividend_tax_inputs.py`, using `DividendEventStore` owning reads; never authorizes taxable income |
 | Deterministic test adapter | `src/uq/adapters/demo.py:13` `DeterministicDemoAdapter` |
 | Independent session calendar provider | `src/uq/adapters/eastmoney.py:43` `EastMoneySessionProvider` |
 | Calendar wrapper and index-derived sessions | `src/uq/market/calendar.py:8` `TradingCalendar`, `src/uq/market/calendar.py:43` `IndexCalendarDeriver` |

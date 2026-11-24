@@ -1,0 +1,124 @@
+"""Retrospective tax-input audit binds source bytes and keeps missing fields visible."""
+
+from __future__ import annotations
+
+import datetime as dt
+
+import pandas as pd
+import pytest
+
+from uq.backtest.dividend_tax_input_audit import audit_dividend_tax_inputs
+from uq.contracts.dividend_events import DividendEventStore
+from uq.errors import ContractError
+
+
+def _row(day: str, **changes):
+    row = {
+        "ts_code": "688466.SH", "end_date": "20221231", "ann_date": day,
+        "div_proc": "实施", "stk_div": 0.2, "stk_bo_rate": 0.2,
+        "stk_co_rate": 0.0, "cash_div": None, "cash_div_tax": None,
+        "record_date": "20230714", "ex_date": "20230717",
+        "pay_date": None, "div_listdate": "20230717", "imp_ann_date": day,
+    }
+    row.update(changes)
+    return row
+
+
+def _publish(root, day: dt.date, *rows):
+    DividendEventStore(root).publish(
+        ann_date=day, source="tushare:dividend",
+        source_fetched_at=dt.datetime(2026, 11, 24, tzinfo=dt.timezone.utc),
+        frame=pd.DataFrame(rows),
+    )
+
+
+def _audit(root):
+    return audit_dividend_tax_inputs(
+        root, announcement_start=dt.date(2023, 6, 1),
+        announcement_end=dt.date(2023, 7, 17),
+        ex_start=dt.date(2023, 7, 17), ex_end=dt.date(2023, 7, 17),
+    )
+
+
+def test_latest_source_row_keeps_nan_cash_and_flags_bonus_face(tmp_path):
+    _publish(tmp_path, dt.date(2023, 6, 1), _row("20230601", cash_div=0.1, cash_div_tax=0.1))
+    _publish(tmp_path, dt.date(2023, 7, 11), _row("20230711"))
+    report = _audit(tmp_path)
+    assert report["implemented_source_rows"] == 2
+    assert report["ex_date_key_count"] == 1
+    assert report["counts"] == {
+        "cash_both_missing_keys": 1,
+        "positive_bonus_needs_face_review_keys": 1,
+        "source_fetched_after_ex_date_keys": 1,
+        "stock_components_agree_keys": 1,
+    }
+    event = report["events"][0]
+    assert event["announcement_date"] == "2023-07-11"
+    assert event["gross_cash_per_share"] is None
+    assert event["after_tax_cash_per_share"] is None
+    assert event["bonus_face_status"] == "issuer_review_required"
+    assert report["source_partition_coverage"] == "unknown_without_empty_response_evidence"
+    assert report["issuer_income_approval"] == "not_provided"
+    assert len(report["partitions"]) == 2
+
+
+def test_same_latest_announcement_has_no_arbitrary_winner(tmp_path):
+    _publish(tmp_path, dt.date(2023, 7, 11),
+             _row("20230711", cash_div=0.1, cash_div_tax=0.1),
+             _row("20230711", cash_div=0.2, cash_div_tax=0.2))
+    report = _audit(tmp_path)
+    assert report["counts"] == {
+        "ambiguous_latest_keys": 1, "source_fetched_after_ex_date_keys": 1,
+    }
+    assert report["events"][0]["status"] == "ambiguous_latest"
+    assert len(report["events"][0]["record_ids"]) == 2
+
+
+def test_gross_and_net_presence_are_independent(tmp_path):
+    _publish(tmp_path, dt.date(2023, 7, 11),
+             _row("20230711", ts_code="600000.SH", cash_div=0.1, cash_div_tax=None,
+                  stk_div=0, stk_bo_rate=None, stk_co_rate=None),
+             _row("20230711", ts_code="600001.SH", cash_div=None, cash_div_tax=0.1,
+                  stk_div=0, stk_bo_rate=None, stk_co_rate=None))
+    report = _audit(tmp_path)
+    assert report["counts"] == {
+        "cash_gross_missing_keys": 1, "cash_net_missing_keys": 1,
+        "source_fetched_after_ex_date_keys": 2,
+        "stock_none_keys": 2,
+    }
+
+
+def test_bonus_face_review_survives_missing_capitalization_component(tmp_path):
+    _publish(tmp_path, dt.date(2023, 7, 11),
+             _row("20230711", stk_co_rate=None))
+    report = _audit(tmp_path)
+    assert report["counts"]["stock_null_component_total_explained_keys"] == 1
+    assert report["counts"]["positive_bonus_needs_face_review_keys"] == 1
+    assert report["events"][0]["bonus_face_status"] == "issuer_review_required"
+
+
+def test_null_stock_component_with_unexplained_total_stays_unresolved(tmp_path):
+    _publish(tmp_path, dt.date(2023, 7, 11),
+             _row("20230711", stk_div=0.3, stk_co_rate=None))
+    report = _audit(tmp_path)
+    assert report["counts"]["stock_component_unexplained_keys"] == 1
+    assert report["counts"]["positive_bonus_needs_face_review_keys"] == 1
+
+
+def test_tampered_owned_source_is_rejected(tmp_path):
+    _publish(tmp_path, dt.date(2023, 7, 11), _row("20230711"))
+    path = tmp_path / "dividend_events" / "2023-07-11" / "events.csv"
+    path.write_bytes(path.read_bytes() + b"\n")
+    with pytest.raises(ContractError, match="tampered dividend events bytes"):
+        _audit(tmp_path)
+
+
+def test_invalid_bounds_and_empty_source_are_rejected(tmp_path):
+    with pytest.raises(ContractError, match="no announcement partitions"):
+        _audit(tmp_path)
+    with pytest.raises(ContractError, match="invalid date bounds"):
+        audit_dividend_tax_inputs(
+            tmp_path, announcement_start=dt.date(2023, 7, 18),
+            announcement_end=dt.date(2023, 7, 17),
+            ex_start=dt.date(2023, 7, 17), ex_end=dt.date(2023, 7, 17),
+        )
