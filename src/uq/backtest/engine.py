@@ -66,6 +66,7 @@ class BacktestEngine:
         risk_gate: Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]] | None = None,
         execution_facts: pd.DataFrame | None = None,
         corporate_action_events: pd.DataFrame | None = None,
+        tax_review_path: Path | str | None = None,
         terminal_liquidation: bool = False,
         scheduled_decision_dates: set[str] | None = None,
     ) -> tuple[dict[str, Any], dict[str, pd.DataFrame]]:
@@ -85,7 +86,7 @@ class BacktestEngine:
             (manifest, artifacts) where artifacts has keys equity_curve,
             daily_metrics, fills.
         """
-        if config.get("contract_version") in {3, 4}:
+        if config.get("contract_version") in {3, 4, 5}:
             from .engine_v3 import run_v3
             arguments = dict(
                 config=config, portfolio_definition=portfolio_definition,
@@ -95,11 +96,11 @@ class BacktestEngine:
                 terminal_liquidation=terminal_liquidation,
                 scheduled_decision_dates=scheduled_decision_dates,
             )
-            if config.get("contract_version") == 4:
-                from .engine_v3 import run_v4
+            if config.get("contract_version") in {4, 5}:
+                from .engine_v3 import run_v4, run_v5
                 from ..research_chain.owning_contracts import BacktestMarketDatasetStore
                 if corporate_action_events is None:
-                    raise ContractError("v4 backtest requires its reviewed corporate-action event panel")
+                    raise ContractError("v4/v5 backtest requires its reviewed corporate-action event panel")
                 if corporate_action_instruments:
                     raise ContractError("v4 excludes rights issues through its reviewed event panel")
                 binding = config["corporate_action_binding"]
@@ -107,7 +108,16 @@ class BacktestEngine:
                     binding["dataset_generation_id"], binding["data_checksum_sha256"],
                     dataset_type="corporate_action_events",
                 )
+                if config["contract_version"] == 5:
+                    if tax_review_path is None:
+                        raise ContractError("v5 requires a domestic-individual tax review document")
+                    return run_v5(**arguments, corporate_action_events=corporate_action_events,
+                                  tax_review_path=tax_review_path, market_root=self.root)
+                if tax_review_path is not None:
+                    raise ContractError("tax review requires a v5 backtest config")
                 return run_v4(**arguments, corporate_action_events=corporate_action_events)
+            if tax_review_path is not None:
+                raise ContractError("tax review requires a v5 backtest config")
             if corporate_action_events is not None:
                 raise ContractError("corporate-action event accounting requires a v4 backtest config")
             return run_v3(**arguments, corporate_action_instruments=corporate_action_instruments)
@@ -121,6 +131,8 @@ class BacktestEngine:
             raise ContractError("execution facts require a v3/v4 backtest config")
         if corporate_action_events is not None:
             raise ContractError("corporate-action event accounting requires a v4 backtest config")
+        if tax_review_path is not None:
+            raise ContractError("tax review requires a v5 backtest config")
         cost_model = config["cost_model"]
         commission_rate = cost_model["commission_bps"] / 10000.0
         stamp_duty_rate = cost_model["stamp_duty_bps"] / 10000.0
@@ -630,6 +642,12 @@ class BacktestResultStore:
         """
         manifest["target_weight_bindings"] = target_weight_generations
         contract_version = int(manifest.get("contract_version", 1) or 1)
+        if contract_version == 5:
+            from .dividend_tax import DomesticIndividualDividendTaxBook
+            if DomesticIndividualDividendTaxBook.from_snapshot(
+                manifest["terminal_dividend_tax_book_state"]
+            ).snapshot() != manifest["terminal_dividend_tax_book_state"]:
+                raise ContractError("v5 terminal dividend tax book state is not canonical")
 
         artifact_files = {
             "equity_curve": manifest["equity_curve_artifact"],
@@ -641,16 +659,19 @@ class BacktestResultStore:
             "daily_metrics": artifacts["daily_metrics"],
             "fills": artifacts["fills"],
         }
-        if contract_version == 4:
+        if contract_version in {4, 5}:
             artifact_files["corporate_actions"] = manifest["corporate_actions_artifact"]
             artifact_frames["corporate_actions"] = artifacts["corporate_actions"]
+        if contract_version == 5:
+            artifact_files["dividend_tax_ledger"] = manifest["dividend_tax_ledger_artifact"]
+            artifact_frames["dividend_tax_ledger"] = artifacts["dividend_tax_ledger"]
         serialized: dict[str, bytes] = {}
         for key, meta in artifact_files.items():
             data, checksum = self._serialize(artifact_frames[key])
             serialized[key] = data
             meta["checksum_sha256"] = checksum
 
-        schema_name = f"backtest_result_v{contract_version}" if contract_version in {2, 3, 4} else "backtest_result"
+        schema_name = f"backtest_result_v{contract_version}" if contract_version in {2, 3, 4, 5} else "backtest_result"
         provisional_gen, _ = model_manifest_identities(
             {**manifest, "quality_report_checksum_sha256": "0" * 64,
              "generation_id": "0" * 64, "manifest_digest_sha256": "0" * 64},
@@ -715,7 +736,7 @@ class BacktestResultStore:
         # copies the config's `price_source_binding`, so a v2 config's result
         # carries the partition-set shape the v1 schema rejects.
         ModelContractLoader.validate(
-            f"backtest_result_v{manifest['contract_version']}" if manifest.get("contract_version") in {2, 3, 4} else "backtest_result",
+            f"backtest_result_v{manifest['contract_version']}" if manifest.get("contract_version") in {2, 3, 4, 5} else "backtest_result",
             manifest,
         )
         if manifest["generation_id"] != result_generation_id:
@@ -747,7 +768,7 @@ class BacktestResultStore:
         # cr.md 8.63: a result's contract version follows the config it reports on,
         # so validation and identity follow the manifest's own `contract_version`.
         manifest_version = manifest.get("contract_version", 1)
-        schema_name = f"backtest_result_v{manifest_version}" if manifest_version in {2, 3, 4} else "backtest_result"
+        schema_name = f"backtest_result_v{manifest_version}" if manifest_version in {2, 3, 4, 5} else "backtest_result"
         prov_gen, _ = model_manifest_identities(
             {**manifest, "quality_report_checksum_sha256": "0" * 64,
              "generation_id": "0" * 64, "manifest_digest_sha256": "0" * 64},
@@ -762,8 +783,10 @@ class BacktestResultStore:
             ("daily_metrics", manifest["daily_metrics_artifact"]),
             ("fills", manifest["fills_artifact"]),
         ]
-        if manifest_version == 4:
+        if manifest_version in {4, 5}:
             artifact_metas.append(("corporate_actions", manifest["corporate_actions_artifact"]))
+        if manifest_version == 5:
+            artifact_metas.append(("dividend_tax_ledger", manifest["dividend_tax_ledger_artifact"]))
         for key, meta in artifact_metas:
             file_path = partition / meta["file"]
             if not file_path.is_file():
@@ -788,6 +811,23 @@ class BacktestResultStore:
                     elif expected_dtype == "string" and "object" not in actual_dtype and "str" not in actual_dtype:
                         raise ContractError(f"dtype mismatch for {col_name} in {meta['file']}: expected string, got {actual_dtype}")
             artifacts[key] = frame
+
+        if manifest_version == 5:
+            from .dividend_tax import DomesticIndividualDividendTaxBook
+            state = manifest["terminal_dividend_tax_book_state"]
+            if DomesticIndividualDividendTaxBook.from_snapshot(state).snapshot() != state:
+                raise ContractError("v5 terminal dividend tax book state is not canonical")
+            ledger = artifacts["dividend_tax_ledger"]
+            equity = artifacts["equity_curve"]
+            summary = manifest["summary_metrics"]
+            if (not bool(ledger["event"].isin(
+                    ["sale_day_tax_accrual", "prior_session_tax_debit"]).all())
+                    or abs(float(ledger["tax_cny"].sum()) - summary["total_dividend_tax_cny"]) > 1e-8
+                    or abs(float(equity.iloc[-1]["dividend_tax_payable"])
+                           - summary["terminal_dividend_tax_payable_cny"]) > 1e-8
+                    or abs(float(equity.iloc[-1]["cash"] - equity.iloc[-1]["spendable_cash"])
+                           - summary["terminal_dividend_tax_payable_cny"]) > 1e-8):
+                raise ContractError("v5 dividend tax ledger and equity accounting disagree")
 
         return manifest, artifacts
 

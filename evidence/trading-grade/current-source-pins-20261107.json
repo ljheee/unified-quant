@@ -1,6 +1,6 @@
 {
   "captured_on": "2026-11-24",
-  "git_head_at_capture": "5c04881dec468d1117b2f5a694bc95b88706012e",
+  "git_head_at_capture": "0eb72499c23082e6081f869fdc2fe166691521b6",
   "historical_record_note": "Historical records document earlier uncommitted worktrees; their source hashes remain historical. This snapshot verifies current source bytes for every path named by those records.",
   "kind": "trading_grade_current_source_pins",
   "record_version": 1,
@@ -67,15 +67,15 @@
     },
     {
       "path": "docs/subsystems/README.md",
-      "sha256": "2a9c47fad9941ff15ee0ab1327126809f926cf7b498d4fc4377068907aa4a85d"
+      "sha256": "214c3394f45109a224952ac77eddb3e50fe68ae199531f8067053f5684b2669d"
     },
     {
       "path": "docs/subsystems/model-layer.md",
-      "sha256": "3f77d463dad6fca7b2f52008486be40f00c4aff98064ba464215e518dbb6d48a"
+      "sha256": "cf04a326ac90233035792807eae41c35a9bb6a2c1a458cfad29e61ac6b79f5eb"
     },
     {
       "path": "docs/subsystems/portfolio-backtest-risk-execution.md",
-      "sha256": "b80530cfce3b22bdc126d2f8b4d8c10dd26da05c1cdbd1666b911653a90509da"
+      "sha256": "63b23be4293173ebd9c1ed11e3bd0fe8b3c14ddbff926dd3f2df2c89ac1860b1"
     },
     {
       "path": "docs/subsystems/research-chain.md",
@@ -87,11 +87,11 @@
     },
     {
       "path": "docs/trading-grade-progress.md",
-      "sha256": "bf3198474d25f7b792cbd2a007a9769f9c3031fd810b98c62d1e2e007cbce2f6"
+      "sha256": "4bac3e0104d37694ba87359500e878137507cba81bc2c755577a83e4672dba6a"
     },
     {
       "path": "docs/trading-grade-training-plan.md",
-      "sha256": "1b5e10de6ed45155221766d691b1fb6a62c6f8792b8bc72f279adaf8a3f762f3"
+      "sha256": "dd0a6c27a92828b11bf3ce75a603e92c824d0f807ed050c0768330d0845f3631"
     },
     {
       "path": "docs/user-guide.md",
@@ -99,7 +99,7 @@
     },
     {
       "path": "evidence/paper-execution-research-integration/phase-0/evidence-index.json",
-      "sha256": "3e1397801d58457e8963dba6cbd6d3147bbbc2184e359a6207a67a12602d11c1"
+      "sha256": "84cd59872165b8cec793f2fe62e67bf29cb52deaa81730019e9f128b76579751"
     },
     {
       "path": "evidence/trading-grade/label-design-baseline-v1.json",
@@ -163,11 +163,11 @@
     },
     {
       "path": "src/uq/backtest/engine.py",
-      "sha256": "75e495aaa9b9380abbe37da27a60283b07ad6b2d9cf2fb881763d5e362a53dfc"
+      "sha256": "012b9fefc862b1823224f6e646aa07156f7d3360361a0065dd53620079915bf2"
     },
     {
       "path": "src/uq/backtest/engine_v3.py",
-      "sha256": "351e116107fe4404bda5f1a48d1ff7e0f0023231fbf19bab8428aebe1619d582"
+      "sha256": "48ecc038b673392d45d497c676e16c08b002ff4e5b8f4db549043a9dc66a3251"
     },
     {
       "path": "src/uq/backtest/execution_facts.py",
@@ -175,7 +175,7 @@
     },
     {
       "path": "src/uq/contracts/model_layer.py",
-      "sha256": "2ef564dc41a63fd7ec1781a4f2e536fe7ee903f70ad7adc550cea763b0f46c32"
+      "sha256": "862c6f0dc3327d4ce28c3e8790573ae1f38c6f959db0f2276e316fefdf369350"
     },
     {
       "path": "src/uq/evaluation/__init__.py",
@@ -271,7 +271,7 @@
     },
     {
       "path": "src/uq/research_chain/owning_contracts.py",
-      "sha256": "c6a684eb8d254046cddced97bdb8d6ceef7b03bc177bf833426f7aa8e5d46676"
+      "sha256": "39381c2ffe6ef1c7b7be92bffbb30c3ce8caf84b3ebcd81b1e80a9443d08b769"
     },
     {
       "path": "src/uq/research_chain/resolver.py",

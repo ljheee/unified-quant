@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import uuid
 from decimal import Decimal, ROUND_HALF_UP, localcontext
+from pathlib import Path
 from typing import Any, Callable
 
 import numpy as np
@@ -15,6 +16,7 @@ from ..errors import ContractError
 from ..risk.contracts import ORDER_GATE_EXECUTABLE_ACTIONS
 from .corporate_actions import normalize_action_events
 from .execution_facts import execution_facts_fingerprint, normalize_execution_facts
+from .dividend_tax import DomesticIndividualDividendTaxBook
 
 _FILL_COLUMNS = [
     'date', 'instrument', 'side', 'target_shares', 'filled_shares',
@@ -90,7 +92,7 @@ def run_v3(
         weight_partitions=weight_partitions, price_panel=price_panel,
         execution_facts=execution_facts, suspension_dates=suspension_dates,
         corporate_action_instruments=corporate_action_instruments,
-        corporate_action_events=None, risk_gate=risk_gate,
+        corporate_action_events=None, tax_review=None, risk_gate=risk_gate,
         terminal_liquidation=terminal_liquidation,
         scheduled_decision_dates=scheduled_decision_dates,
     )
@@ -110,7 +112,30 @@ def run_v4(
         weight_partitions=weight_partitions, price_panel=price_panel,
         execution_facts=execution_facts, suspension_dates=suspension_dates,
         corporate_action_instruments=None, corporate_action_events=corporate_action_events,
-        risk_gate=risk_gate, terminal_liquidation=terminal_liquidation,
+        tax_review=None, risk_gate=risk_gate, terminal_liquidation=terminal_liquidation,
+        scheduled_decision_dates=scheduled_decision_dates,
+    )
+
+
+def run_v5(
+    *, config: dict, portfolio_definition: dict, weight_partitions: dict[str, pd.DataFrame],
+    price_panel: pd.DataFrame, execution_facts: pd.DataFrame | None,
+    corporate_action_events: pd.DataFrame,
+    tax_review_path: Path | str, market_root: Path | str,
+    suspension_dates: set[tuple[str, str]] | None = None,
+    risk_gate: Callable[[dict, dict], dict] | None = None,
+    terminal_liquidation: bool = False,
+    scheduled_decision_dates: set[str] | None = None,
+) -> tuple[dict, dict[str, pd.DataFrame]]:
+    from .dividend_tax_review import load_domestic_individual_tax_review
+    tax_review = load_domestic_individual_tax_review(market_root, tax_review_path)
+    return _run_versioned(
+        contract_version=5, config=config, portfolio_definition=portfolio_definition,
+        weight_partitions=weight_partitions, price_panel=price_panel,
+        execution_facts=execution_facts, suspension_dates=suspension_dates,
+        corporate_action_instruments=None, corporate_action_events=corporate_action_events,
+        tax_review=tax_review, risk_gate=risk_gate,
+        terminal_liquidation=terminal_liquidation,
         scheduled_decision_dates=scheduled_decision_dates,
     )
 
@@ -122,6 +147,7 @@ def _run_versioned(
     suspension_dates: set[tuple[str, str]] | None,
     corporate_action_instruments: set[str] | None,
     corporate_action_events: pd.DataFrame | None,
+    tax_review: dict[str, Any] | None,
     risk_gate: Callable[[dict, dict], dict] | None,
     terminal_liquidation: bool,
     scheduled_decision_dates: set[str] | None,
@@ -130,7 +156,7 @@ def _run_versioned(
     if config.get('contract_version') != contract_version:
         raise ContractError('backtest engine and config versions differ')
     action_schedule = None
-    if contract_version == 4:
+    if contract_version in {4, 5}:
         if corporate_action_events is None or corporate_action_instruments:
             raise ContractError('v4 requires a reviewed corporate-action event panel')
         from ..research_chain.owning_contracts import BacktestMarketDatasetStore
@@ -149,7 +175,18 @@ def _run_versioned(
         ):
             raise ContractError('v4 corporate-action event panel differs from config binding')
     elif corporate_action_events is not None:
-        raise ContractError('corporate-action event accounting requires a v4 backtest config')
+        raise ContractError('corporate-action event accounting requires a v4/v5 backtest config')
+    if contract_version == 5:
+        if not isinstance(tax_review, dict):
+            raise ContractError('v5 requires a bound domestic-individual tax review')
+        expected_tax_binding = config['dividend_tax_review_binding']
+        actual_tax_binding = {key: tax_review.get(key) for key in expected_tax_binding}
+        if (actual_tax_binding != expected_tax_binding
+                or tax_review.get('account_class') !=
+                config['dividend_tax_account_model']['account_class']):
+            raise ContractError('v5 tax review differs from config binding')
+    elif tax_review is not None:
+        raise ContractError('domestic-individual tax review requires a v5 config')
     if type(terminal_liquidation) is not bool:
         raise ContractError('terminal_liquidation must be a boolean')
     costs = config['cost_model']
@@ -174,7 +211,7 @@ def _run_versioned(
         raise ContractError('v3 execution facts must exactly cover the price calendar')
     if not weight_partitions or not set(weight_partitions) <= set(dates):
         raise ContractError('v3 decisions must be nonempty and inside the price calendar')
-    if contract_version == 4:
+    if contract_version in {4, 5}:
         action_schedule = normalize_action_events(
             corporate_action_events,
             start_date=config['start_date'], end_date=config['end_date'],
@@ -218,6 +255,10 @@ def _run_versioned(
     drawdown_stop_active = False
     fills, equity, daily = [], [], []
     action_ledger: list[dict[str, Any]] = []
+    tax_book = DomesticIndividualDividendTaxBook() if contract_version == 5 else None
+    tax_payable = 0.0
+    total_tax = 0.0
+    tax_ledger: list[dict[str, Any]] = []
     record_shares: dict[str, int] = {}
     cash_receivables: dict[str, float] = {}
     stock_receivables: dict[str, int] = {}
@@ -297,6 +338,16 @@ def _run_versioned(
         return float(sum(cash_receivables.values()))
 
     for index, day in enumerate(dates):
+        if tax_book is not None and tax_payable:
+            if cash + 1e-9 < tax_payable:
+                raise ContractError('v5 account cannot debit prior-session dividend tax')
+            cash -= tax_payable
+            tax_ledger.append({
+                'date': day, 'instrument': '', 'event': 'prior_session_tax_debit',
+                'tax_cny': 0.0, 'cash_delta_cny': -tax_payable,
+                'payable_after_cny': 0.0,
+            })
+            tax_payable = 0.0
         decision_day = dates[index - 1] if index else None
         scheduled = (decision_day in scheduled_decision_dates if scheduled_decision_dates is not None
                      else decision_day in weight_partitions and
@@ -316,7 +367,9 @@ def _run_versioned(
                 if event_id not in record_shares:
                     raise ContractError('dividend ex date has no recorded record-date entitlement')
                 eligible_shares = record_shares[event_id]
-                cash_amount = _cent(eligible_shares * event['cash_div_after_tax'])
+                cash_rate = (tax_review['events'][event_id]['gross_cash_per_share']
+                             if tax_book is not None else event['cash_div_after_tax'])
+                cash_amount = _cent(eligible_shares * cash_rate)
                 raw_stock_shares = eligible_shares * event['stock_div_per_share']
                 whole_stock_shares = round(raw_stock_shares)
                 if abs(raw_stock_shares - whole_stock_shares) > 1e-9:
@@ -325,6 +378,8 @@ def _run_versioned(
                     cash_receivables[event_id] = cash_amount
                 if whole_stock_shares:
                     stock_receivables[event_id] = int(whole_stock_shares)
+                if tax_book is not None:
+                    tax_book.activate(day=day, event_id=event_id)
                 action_ledger.append({
                     'date': day, 'event_id': event_id, 'instrument': event['instrument'],
                     'event': 'ex_date_receivable', 'eligible_record_shares': eligible_shares,
@@ -346,6 +401,8 @@ def _run_versioned(
                 shares = stock_receivables.pop(event['event_id'], 0)
                 if shares:
                     holdings[event['instrument']] = holdings.get(event['instrument'], 0) + shares
+                    if tax_book is not None:
+                        tax_book.deliver_stock(day=day, event_id=event['event_id'])
                     action_ledger.append({
                         'date': day, 'event_id': event['event_id'], 'instrument': event['instrument'],
                         'event': 'shares_listed_t1_locked',
@@ -434,7 +491,8 @@ def _run_versioned(
                                      'instrument': instrument, 'side': side, 'shares': actual}
                         context = {'execution_date': day, 'execution_price': opening,
                                    'previous_close': float(rules['limit_reference_price']),
-                                   'decision_date_volume': previous_volume, 'holdings': dict(holdings), 'cash': cash,
+                                   'decision_date_volume': previous_volume, 'holdings': dict(holdings),
+                                   'cash': cash - tax_payable,
                                    'suspended': False, 'sellable_shares': day_start_holdings.get(instrument, 0),
                                    'board_lot': lot, 'slippage_bps': costs['slippage_bps'],
                                    'limit_up_price': None if not rules['has_price_limit'] else float(rules['limit_up']),
@@ -467,7 +525,7 @@ def _run_versioned(
                             share_values = share_receivable_values(day, 'open')
                             for held, value in share_values.items():
                                 open_values[held] = open_values.get(held, 0.0) + value
-                            open_nav = cash + total_cash_receivable() + sum(open_values.values())
+                            open_nav = cash - tax_payable + total_cash_receivable() + sum(open_values.values())
                             industry_exposures = {}
                             if risk['max_industry_weight'] is not None:
                                 for held, value in open_values.items():
@@ -481,7 +539,7 @@ def _run_versioned(
                             def projected(shares):
                                 payment = execution_costs(config, side='buy', shares=shares,
                                     open_price=opening, previous_volume=previous_volume)['cash_value']
-                                return open_nav - payment + shares * opening, cash - payment
+                                return open_nav - payment + shares * opening, cash - tax_payable - payment
 
                             def single_allowed(shares):
                                 after_nav, _ = projected(shares)
@@ -523,6 +581,20 @@ def _run_versioned(
                     if holdings[instrument] == 0:
                         del holdings[instrument]
                     traded += actual * opening
+                    if tax_book is not None:
+                        assessment = tax_book.apply_daily_net_change(
+                            day=day, instrument=instrument,
+                            shares=actual * (1 if side == 'buy' else -1),
+                        )
+                        if assessment is not None and assessment['tax_cny']:
+                            assessed = assessment['tax_cny']
+                            tax_payable = _cent(tax_payable + assessed)
+                            total_tax = _cent(total_tax + assessed)
+                            tax_ledger.append({
+                                'date': day, 'instrument': instrument,
+                                'event': 'sale_day_tax_accrual', 'tax_cny': assessed,
+                                'cash_delta_cny': 0.0, 'payable_after_cny': tax_payable,
+                            })
                 fills.append({
                     'date': day, 'instrument': instrument, 'side': side, 'target_shares': requested,
                     'filled_shares': int(actual), 'gross_execution_price': opening or 0.,
@@ -538,6 +610,23 @@ def _run_versioned(
             for event in action_schedule['record_events'].get(day, []):
                 eligible_shares = int(holdings.get(event['instrument'], 0))
                 record_shares[event['event_id']] = eligible_shares
+                if tax_book is not None:
+                    reviewed = tax_review['events'][event['event_id']]
+                    bonus_raw = eligible_shares * reviewed['bonus_shares_per_share']
+                    total_raw = eligible_shares * event['stock_div_per_share']
+                    bonus_shares, issued_shares = round(bonus_raw), round(total_raw)
+                    if (abs(bonus_raw - bonus_shares) > 1e-9
+                            or abs(total_raw - issued_shares) > 1e-9
+                            or bonus_shares > issued_shares):
+                        raise ContractError('v5 dividend stock components require whole shares')
+                    tax_book.record_entitlement(
+                        day=day, ex_date=event['ex_date'], event_id=event['event_id'],
+                        instrument=event['instrument'], eligible_shares=eligible_shares,
+                        gross_cash_per_share=reviewed['gross_cash_per_share'],
+                        bonus_shares=bonus_shares,
+                        capitalization_shares=issued_shares - bonus_shares,
+                        bonus_face_value_cny=reviewed['bonus_face_value_cny'],
+                    )
                 action_ledger.append({
                     'date': day, 'event_id': event['event_id'], 'instrument': event['instrument'],
                     'event': 'record_date_entitlement_locked',
@@ -551,8 +640,13 @@ def _run_versioned(
         economic_values = dict(values)
         for instrument, value in shares_values.items():
             economic_values[instrument] = economic_values.get(instrument, 0.0) + value
-        nav = cash + cash_claim + sum(economic_values.values())
-        if not math.isfinite(nav) or nav <= 0 or cash < -1e-9:
+        if tax_book is not None:
+            for instrument in set(holdings) | {row['instrument'] for row in tax_book.snapshot()['lots']}:
+                if tax_book.shares(instrument) != holdings.get(instrument, 0):
+                    raise ContractError('v5 tax lots and backtest holdings disagree')
+        spendable_cash = cash - tax_payable
+        nav = spendable_cash + cash_claim + sum(economic_values.values())
+        if not math.isfinite(nav) or nav <= 0 or spendable_cash < -1e-9:
             raise ContractError(f'v{contract_version} portfolio is insolvent or has non-finite accounting')
         industries = {}
         for instrument, value in economic_values.items():
@@ -563,10 +657,10 @@ def _run_versioned(
                 industries[industry] = industries.get(industry, 0.) + value
         breach = (any(value / nav > risk['max_single_weight'] + 1e-10 for value in economic_values.values())
                   or (risk['max_industry_weight'] is not None and any(value / nav > risk['max_industry_weight'] + 1e-10 for value in industries.values()))
-                  or cash / nav + 1e-10 < risk['cash_reserve'])
+                  or spendable_cash / nav + 1e-10 < risk['cash_reserve'])
         equity_row = {'date': day, 'portfolio_value': nav, 'cash': cash,
                       'holdings_value': sum(values.values())}
-        if contract_version == 4:
+        if contract_version in {4, 5}:
             equity_row.update({
                 'cash_receivable': cash_claim,
                 'share_receivable_value': sum(shares_values.values()),
@@ -574,18 +668,21 @@ def _run_versioned(
         equity.append(equity_row)
         daily_return = nav / previous_nav - 1
         daily_row = {'date': day, 'daily_return': daily_return,
-                      'executed_turnover': traded / (2 * previous_nav), 'cash_ratio': cash / nav,
+                      'executed_turnover': traded / (2 * previous_nav), 'cash_ratio': spendable_cash / nav,
                       'rebalance_scheduled': bool(scheduled), 'risk_budget_breached': bool(breach),
                       'volatility_target_estimated_annualized': volatility_estimate,
                       'volatility_target_scale': target_exposure_scale,
                       'volatility_target_applied': bool(target_exposure_scale < 1.0),
                       'drawdown_stop_active': bool(drawdown_stop_active),
                       'drawdown_stop_triggered': bool(drawdown_stop_triggered)}
-        if contract_version == 4:
+        if contract_version in {4, 5}:
             daily_row.update({
                 'cash_receivable': cash_claim,
                 'share_receivable_value': sum(shares_values.values()),
             })
+        if tax_book is not None:
+            equity_row.update({'dividend_tax_payable': tax_payable, 'spendable_cash': spendable_cash})
+            daily_row.update({'dividend_tax_payable': tax_payable, 'spendable_cash': spendable_cash})
         daily.append(daily_row)
         completed_returns.append(daily_return)
         previous_nav = nav
@@ -604,10 +701,14 @@ def _run_versioned(
                     last_close[instrument] = float(fact(day, instrument)['limit_reference_price'])
     artifacts = {'equity_curve': pd.DataFrame(equity), 'daily_metrics': pd.DataFrame(daily),
                  'fills': pd.DataFrame(fills, columns=_FILL_COLUMNS)}
-    if contract_version == 4:
+    if contract_version in {4, 5}:
         artifacts['corporate_actions'] = pd.DataFrame(action_ledger, columns=[
             'date', 'event_id', 'instrument', 'event', 'eligible_record_shares',
             'cash_receivable_cny', 'stock_receivable_shares', 'available_cash_delta_cny',
+        ])
+    if tax_book is not None:
+        artifacts['dividend_tax_ledger'] = pd.DataFrame(tax_ledger, columns=[
+            'date', 'instrument', 'event', 'tax_cny', 'cash_delta_cny', 'payable_after_cny',
         ])
     returns = artifacts['daily_metrics']['daily_return'].to_numpy(dtype=float)
     volatility = float(returns.std(ddof=1)) * math.sqrt(252) if len(returns) > 1 else 0.
@@ -643,7 +744,7 @@ def _run_versioned(
         'volatility_target_applied_sessions': int(artifacts['daily_metrics']['volatility_target_applied'].sum()),
         'minimum_volatility_target_scale': float(artifacts['daily_metrics']['volatility_target_scale'].min()),
     }
-    if contract_version == 4:
+    if contract_version in {4, 5}:
         terminal_share_claims = share_receivable_values(dates[-1], 'close')
         summary.update({
             'corporate_action_event_count': len(action_schedule['dividend_events']),
@@ -651,21 +752,26 @@ def _run_versioned(
             'terminal_stock_receivable_shares': int(sum(stock_receivables.values())),
             'terminal_stock_receivable_value_cny': float(sum(terminal_share_claims.values())),
         })
+    if tax_book is not None:
+        summary.update({'total_dividend_tax_cny': total_tax,
+                        'terminal_dividend_tax_payable_cny': tax_payable})
     manifest = {
         'contract_version': contract_version, 'schema_version': '1.0.0',
         'backtest_config_generation_id': config['generation_id'],
         'portfolio_definition_generation_id': portfolio_definition['generation_id'],
         'target_weight_bindings': [], 'price_source_binding': config['price_source_binding'],
         'execution_facts_binding': config['execution_facts_binding'],
-        'execution_semantics': ('chronological_raw_daily_t1_v4_corporate_actions'
-                                if contract_version == 4 else 'chronological_raw_daily_t1_v3'),
+        'execution_semantics': (
+            'chronological_raw_daily_t1_v5_domestic_individual_tax' if tax_book is not None
+            else 'chronological_raw_daily_t1_v4_corporate_actions' if contract_version == 4
+            else 'chronological_raw_daily_t1_v3'),
         'period_start': dates[0], 'period_end': dates[-1], 'trading_days': len(dates), 'summary_metrics': summary,
         'run_id': str(uuid.uuid5(uuid.NAMESPACE_URL, sha256_json({'config': config['generation_id'],
                           'portfolio': portfolio_definition['generation_id'], 'summary': summary}))),
         'created_at': '1970-01-01T00:00:00+00:00', 'quality_report_checksum_sha256': '0' * 64,
         'generation_id': '0' * 64, 'manifest_digest_sha256': '0' * 64,
     }
-    if contract_version == 4:
+    if contract_version in {4, 5}:
         manifest['corporate_action_binding'] = config['corporate_action_binding']
         manifest['corporate_action_semantics'] = {
             'entitlement_rule': 'record_date_end_of_session_shares',
@@ -675,6 +781,10 @@ def _run_versioned(
             'fractional_stock_entitlement': 'reject',
             'rights_issue': 'reviewed_complete_window_exclusion_list_required',
         }
+    if tax_book is not None:
+        manifest['dividend_tax_review_binding'] = config['dividend_tax_review_binding']
+        manifest['dividend_tax_semantics'] = config['dividend_tax_account_model']
+        manifest['terminal_dividend_tax_book_state'] = tax_book.snapshot()
     for name, frame in artifacts.items():
         manifest[name + '_artifact'] = {
             'file': name + '.parquet', 'checksum_sha256': '0' * 64, 'row_count': len(frame),

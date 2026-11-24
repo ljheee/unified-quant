@@ -1,6 +1,6 @@
 # Portfolio, Backtest, Risk Control Plane, and Paper Execution
 
-> Current behavior reference. Last checked: `2026-11-24` against the uncommitted worktree based on HEAD `5c04881dec468d1117b2f5a694bc95b88706012e`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-24` against the uncommitted worktree based on HEAD `0eb72499c23082e6081f869fdc2fe166691521b6`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
 
 ## Responsibilities and Boundaries
 
@@ -144,14 +144,13 @@ other account types and non-trade transfers are outside this component's
 declared scope; it is a simulation input until a new event/state version and
 account reconciliation bind the reviewed facts.
 
-The tax book computes a liability for a sale date; it does not debit account
-cash. [ChinaClear Shanghai's settlement guide, §3.10.1](https://www.chinaclear.cn/zdjs/qsh/202503/4eca829ef75347e497cd104359030e6e/files/%E4%B8%AD%E5%9B%BD%E8%AF%81%E5%88%B8%E7%99%BB%E8%AE%B0%E7%BB%93%E7%AE%97%E6%9C%89%E9%99%90%E8%B4%A3%E4%BB%BB%E5%85%AC%E5%8F%B8%E4%B8%8A%E6%B5%B7%E5%88%86%E5%85%AC%E5%8F%B8%E7%BB%93%E7%AE%97%E8%B4%A6%E6%88%B7%E7%AE%A1%E7%90%86%E5%8F%8A%E8%B5%84%E9%87%91%E7%BB%93%E7%AE%97%E4%B8%9A%E5%8A%A1%E6%8C%87%E5%8D%97.pdf)
+The standalone tax book computes a sale-date liability but does not debit
+account cash. [ChinaClear Shanghai's settlement guide, §3.10.1](https://www.chinaclear.cn/zdjs/qsh/202503/4eca829ef75347e497cd104359030e6e/files/%E4%B8%AD%E5%9B%BD%E8%AF%81%E5%88%B8%E7%99%BB%E8%AE%B0%E7%BB%93%E7%AE%97%E6%9C%89%E9%99%90%E8%B4%A3%E4%BB%BB%E5%85%AC%E5%8F%B8%E4%B8%8A%E6%B5%B7%E5%88%86%E5%85%AC%E5%8F%B8%E7%BB%93%E7%AE%97%E8%B4%A6%E6%88%B7%E7%AE%A1%E7%90%86%E5%8F%8A%E8%B5%84%E9%87%91%E7%BB%93%E7%AE%97%E4%B8%9A%E5%8A%A1%E6%8C%87%E5%8D%97.pdf)
 says the clearing company computes sale-day liability and sends details to
 participants before 05:00 on the next trading day; participants then collect
-from investor cash accounts. A new account version must therefore carry a
-sale-day tax payable and an explicit later cash debit, with NAV and spendable
-cash reconciled at each step. Immediate deduction as a sale execution fee
-would give a different same-day buying budget.
+from investor cash accounts. Backtest v5 carries a sale-day payable and a
+separate next-session debit, with NAV and spendable cash reconciled at each
+step. The exact debit session is a declared simulation assumption.
 
 `audit_dividend_tax_inputs` reads each selected announcement partition through
 `DividendEventStore`, retains its generation, byte checksum and fetch time,
@@ -177,8 +176,26 @@ record date. It refuses missing, extra or duplicate event decisions and unsafe
 document paths. A string approval reference and matching file checksum do not
 prove independent issuer interpretation or a historical market-time version.
 This reader returns verified input amounts and a review-byte digest; no current
-backtest or paper account consumes those amounts. Its synthetic boundary tests
-are `tests/test_dividend_tax_review.py`.
+paper account consumes those amounts. The v5 backtest account consumes them
+through `BacktestEngine.run(..., tax_review_path=...)`; its synthetic boundary
+tests are `tests/test_dividend_tax_review.py` and
+`tests/test_backtest_v5_domestic_individual_tax.py`.
+
+Backtest config/result v5 bind the exact issuer tax review bytes and event-panel
+generation. The engine books reviewed gross cash on ex-date, records bonus-share
+face value only for reviewed bonus shares, and keeps capitalization shares
+untaxed in the tax book. A sell accrues the book's FIFO dividend tax at that
+session's close; NAV and same-session buying capacity reserve the payable.
+The next governed session debits cash before orders. This debit timing is a
+conservative simulation rule: ChinaClear sends sale-day detail to participants
+before the next trading day's 05:00, but participant collection time may vary.
+The result stores a separate tax ledger, terminal tax-book snapshot and terminal
+payable. A final-session sale can therefore leave a payable, already deducted
+from NAV, without a subsequent cash debit. Existing v4 results retain their
+after-tax cash semantics. The v4 offline company-action publisher still blocks
+positive bonus-share events, and v2 paper state has no tax lots; real annual
+v5 execution and cross-account reconciliation remain gated on those inputs and
+versioned paper support.
 
 The public v4 engine entry point re-reads the config-bound immutable event
 panel through `BacktestMarketDatasetStore`, checking its stored byte checksum.

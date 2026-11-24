@@ -51,9 +51,11 @@ _SCHEMA_NAMES = {
     "backtest_config_v2",
     "backtest_config_v3",
     "backtest_config_v4",
+    "backtest_config_v5",
     "backtest_result_v2",
     "backtest_result_v3",
     "backtest_result_v4",
+    "backtest_result_v5",
     "backtest_result",
     "execution_config",
     "order_plan",
@@ -419,8 +421,9 @@ def validate_model_contract(schema_name: str, payload: dict[str, Any]) -> None:
         validate_contract("backtest_result.v2.json", payload)
     elif schema_name in {"backtest_config_v3", "backtest_result_v3"}:
         validate_contract(schema_name.replace("_v3", ".v3.json"), payload)
-    elif schema_name in {"backtest_config_v4", "backtest_result_v4"}:
-        validate_contract(schema_name.replace("_v4", ".v4.json"), payload)
+    elif schema_name in {"backtest_config_v4", "backtest_result_v4",
+                         "backtest_config_v5", "backtest_result_v5"}:
+        validate_contract(schema_name.replace("_v4", ".v4.json").replace("_v5", ".v5.json"), payload)
     elif schema_name == "feature_schema_v2":
         validate_contract("feature_schema.v2.json", payload)
     elif schema_name == "benchmark_weight_panel":
@@ -946,7 +949,7 @@ class ModelContractLoader:
                     raise ContractError("model quality report checksum mismatch")
                 verify_reviewed_quality_report_signature(payload)
             return
-        if schema_name in ("portfolio_definition", "target_weights", "backtest_config", "backtest_config_v2", "backtest_config_v3", "backtest_config_v4", "backtest_result", "backtest_result_v2", "backtest_result_v3", "backtest_result_v4"):
+        if schema_name in ("portfolio_definition", "target_weights", "backtest_config", "backtest_config_v2", "backtest_config_v3", "backtest_config_v4", "backtest_config_v5", "backtest_result", "backtest_result_v2", "backtest_result_v3", "backtest_result_v4", "backtest_result_v5"):
             exclude_fields = set()
         else:
             exclude_fields = _QUALITY_BOUND_FIELDS.get(schema_name, {"quality_report_checksum_sha256"}).copy()

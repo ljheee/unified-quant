@@ -1,6 +1,6 @@
 # Model Layer (Labels, Features, Dataset, Qlib, Training, Prediction)
 
-> Current behavior reference. Last checked: `2026-11-22` against the uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`. Synthetic regressions cover the code paths described below; the retrospective annual sample has separate local readback evidence, while release certification remains separate.
+> Current behavior reference. Last checked: `2026-11-24` against the uncommitted worktree based on HEAD `0eb72499c23082e6081f869fdc2fe166691521b6`. Synthetic regressions cover the code paths described below; the retrospective annual sample has separate local readback evidence, while release certification remains separate.
 
 ## Responsibilities and Boundaries
 
@@ -148,6 +148,11 @@ asserts that model bytes, selected parameters and test scores stay identical.
 ## State and Data Contracts
 
 Each family is content-addressed and immutable: `<family>/generation=<id>/{manifest.json,data.parquet}` or the family-specific layout, with `generation_id` recomputed over the manifest minus itself and a manifest digest bound to the same payload. Publication takes a lock, writes a staging directory, reads the artifact back, and reconciles dtype/column/row/fingerprint against what the manifest declares before atomically renaming. An existing partition raises a conflict rather than being overwritten.
+
+The shared contract loader now dispatches backtest config/result v5 to separate
+schemas. The backtest owning stores retain their existing quality-decision
+binding families while validating the v5 account and tax-review fields; the
+portfolio subsystem owns the v5 tax calculation and result-ledger readback.
 
 Quality decisions are Ed25519-signed and bound to a subject generation; `bind_reviewed_quality_decision` refuses a decision that is not reviewed, not bound to this subject, or signed by a repository test-mode key while `UQ_RUNTIME_MODE=production` (`src/uq/runtime.py:34`).
 

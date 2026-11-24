@@ -1121,8 +1121,9 @@ class BacktestConfigStore:
     original single-generation ``price_source_binding``; 2 uses the partition-set
     form (cr.md 8.63); 3 binds raw prices and explicit pre-open execution facts,
     liquidity, cost and risk rules; 4 adds reviewed company-action events and
-    rights-issue coverage. The review binding type stays ``backtest_config_v1``
-    for all four variants because it names the reviewer's registered policy for
+    rights-issue coverage; 5 binds domestic-individual dividend-tax inputs.
+    The review binding type stays ``backtest_config_v1``
+    for all five variants because it names the reviewer's registered policy for
     this family rather than the manifest's shape.
     """
 
@@ -1159,7 +1160,7 @@ class BacktestConfigStore:
         contract_version = payload.get("contract_version")
         if contract_version in (None, 1):
             schema_name = "backtest_config"
-        elif contract_version in {2, 3, 4}:
+        elif contract_version in {2, 3, 4, 5}:
             schema_name = f"backtest_config_v{contract_version}"
         else:
             raise ContractError(
@@ -1238,7 +1239,7 @@ class BacktestConfigStore:
                 # manifest names its own `contract_version`, so validation follows
                 # it; hardcoding one schema made a published v2 config unreadable.
                 ModelContractLoader.validate(
-                    f"backtest_config_v{manifest['contract_version']}" if manifest.get("contract_version") in {2, 3, 4}
+                    f"backtest_config_v{manifest['contract_version']}" if manifest.get("contract_version") in {2, 3, 4, 5}
                     else "backtest_config",
                     manifest,
                 )
