@@ -1,4 +1,4 @@
-"""Build one reviewed v4 paper session for the separate v2 publication chain."""
+"""Build one reviewed action and tax session for separate v2/v3 paper chains."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from ..errors import ContractError
 from .corporate_action_book import PaperCorporateActionBook
 from .engine import PaperExecutionEngine
 from .planner import PaperOrderPlanner
+from .paper_tax_book import PaperDomesticIndividualTaxBook
 from .state import PaperPortfolioStateBuilder
 from .v4_valuation import PaperV4Valuation, value_paper_v4_close
 
@@ -40,6 +41,10 @@ class PaperV4SessionDraft:
     action_ledger: list[dict[str, Any]]
     valuation: PaperV4Valuation
     closing_cash: float
+    tax_snapshot: dict[str, Any] | None = None
+    tax_ledger: list[dict[str, Any]] | None = None
+    tax_payable_cny: float = 0.
+    total_dividend_tax_cny: float = 0.
 
     def state_manifest(self, published_result: Mapping[str, Any]) -> dict[str, Any]:
         if (published_result["execution_id"] != self.config["execution_id"]
@@ -52,12 +57,13 @@ class PaperV4SessionDraft:
         stock_claim_shares = sum(self.action_snapshot["stock_receivables"].values())
         holdings_value = self.valuation.holdings_value_cny
         stock_claim_value = self.valuation.stock_receivable_value_cny
-        nav = self.closing_cash + cash_claim + stock_claim_value + holdings_value
+        nav = (self.closing_cash + cash_claim + stock_claim_value + holdings_value
+               - self.tax_payable_cny)
         if not math.isclose(float(published_result["closing_portfolio_value"]), nav,
                             rel_tol=0.0, abs_tol=1e-6):
             raise ContractError("v4 paper state draft NAV differs from published result")
         manifest = {
-            "contract_version": 2,
+            "contract_version": self.config["contract_version"],
             "schema_version": "1.0.0",
             "execution_id": self.config["execution_id"],
             "state_date": self.config["execution_date"],
@@ -77,7 +83,7 @@ class PaperV4SessionDraft:
                 for key in ("family", "generation_id", "manifest_digest_sha256")
             },
             "execution_result_binding": {
-                "family": "execution_result_v2",
+                "family": f"execution_result_v{self.config['contract_version']}",
                 "generation_id": published_result["generation_id"],
                 "manifest_digest_sha256": published_result["manifest_digest_sha256"],
             },
@@ -102,6 +108,18 @@ class PaperV4SessionDraft:
             "manifest_digest_sha256": _ZERO_HASH,
             "generation_id": _ZERO_HASH,
         }
+        if self.config["contract_version"] == 3:
+            if self.tax_snapshot is None or self.tax_ledger is None:
+                raise ContractError("v3 paper state draft requires closed tax evidence")
+            manifest.update({
+                "dividend_tax_review_binding": dict(self.config["dividend_tax_review_binding"]),
+                "dividend_tax_account_model": dict(self.config["dividend_tax_account_model"]),
+                "dividend_tax_book_snapshot": self.tax_snapshot,
+                "dividend_tax_ledger": self.tax_ledger,
+                "dividend_tax_payable_cny": self.tax_payable_cny,
+                "total_dividend_tax_cny": self.total_dividend_tax_cny,
+                "spendable_cash_cny": self.closing_cash - self.tax_payable_cny,
+            })
         manifest["generation_id"], manifest["manifest_digest_sha256"] = paper_execution_identities(
             manifest, schema_name="paper_portfolio_state"
         )
@@ -120,6 +138,9 @@ class PaperV4Opening:
     settled_holdings: list[dict[str, Any]]
     settled_cash: float
     settlement_ledger: list[dict[str, Any]]
+    tax_book: PaperDomesticIndividualTaxBook | None = None
+    tax_ledger: list[dict[str, Any]] | None = None
+    tax_debited_cny: float = 0.
 
 
 def prepare_v4_paper_opening(
@@ -137,10 +158,12 @@ def prepare_v4_paper_opening(
     engine = PaperExecutionEngine()
     engine._validate_config(config)
     action = config["corporate_action_binding"]
-    if (config["contract_version"] != 2
+    if (config["contract_version"] not in {2, 3}
             or action_book.panel_generation_id != action["dataset_generation_id"]
             or action_book.panel_checksum_sha256 != action["data_checksum_sha256"]):
-        raise ContractError("v4 paper opening requires its bound v2 action panel")
+        raise ContractError("paper opening requires its bound action panel")
+    tax_book = (PaperDomesticIndividualTaxBook(action_book)
+                if config["contract_version"] == 3 else None)
     dates = action_book.trading_dates
     if (config["decision_date"] not in dates or config["execution_date"] not in dates
             or dates.index(config["execution_date"])
@@ -155,10 +178,16 @@ def prepare_v4_paper_opening(
         if config["decision_date"] != dates[0]:
             raise ContractError("initial v4 paper decision must start the action calendar")
         action_book.open_session(config["decision_date"])
+        if tax_book is not None:
+            tax_book.open_session(
+                config["decision_date"], prior_holdings={}, cash_cny=prior_cash,
+            )
         action_book.close_session(
             config["decision_date"],
             {str(row["instrument"]): int(row["quantity"]) for row in input_holdings},
         )
+        if tax_book is not None:
+            tax_book.close_session(config["decision_date"], closing_holdings={})
         if decision_prices is None:
             raise ContractError("initial v4 paper opening requires decision prices")
         opening_nav = engine._portfolio_value(
@@ -175,6 +204,10 @@ def prepare_v4_paper_opening(
                 or previous_state_manifest["state_date"] != config["decision_date"]
                 or action_book.snapshot() != previous_state_manifest["action_book_snapshot"]):
             raise ContractError("v4 paper prior state does not match the config binding")
+        if tax_book is not None:
+            tax_book = PaperDomesticIndividualTaxBook(
+                action_book, snapshot=previous_state_manifest["dividend_tax_book_snapshot"],
+            )
         input_holdings = previous_state_frame.to_dict(orient="records")
         prior_cash = float(previous_state_manifest["cash"])
         opening_nav = float(previous_state_manifest["portfolio_value_cny"])
@@ -185,12 +218,25 @@ def prepare_v4_paper_opening(
     opened = action_book.open_portfolio_session(
         config["execution_date"], input_holdings, prior_cash,
     )
+    tax_open = None
+    if tax_book is not None:
+        tax_open = tax_book.open_session(
+            config["execution_date"],
+            prior_holdings={str(row["instrument"]): int(row["quantity"])
+                            for row in input_holdings},
+            cash_cny=float(opened["available_cash_cny"]),
+        )
     return PaperV4Opening(
         input_holdings=input_holdings, opening_cash=prior_cash,
         opening_nav=opening_nav, previous_prices=previous_prices,
         settled_holdings=[dict(row) for row in opened["holdings"]],
-        settled_cash=float(opened["available_cash_cny"]),
+        settled_cash=(float(tax_open["cash_after_tax_debit_cny"])
+                      if tax_open is not None else float(opened["available_cash_cny"])),
         settlement_ledger=[dict(row) for row in opened["effects"]["ledger"]],
+        tax_book=tax_book,
+        tax_ledger=(list(tax_open["ledger"]) if tax_open is not None else None),
+        tax_debited_cny=(float(tax_open["tax_debited_cny"])
+                         if tax_open is not None else 0.),
     )
 
 
@@ -201,7 +247,7 @@ def build_v4_order_plan(
     previous_state_manifest: Mapping[str, Any] | None = None,
     previous_state_frame: pd.DataFrame | None = None,
 ) -> tuple[dict[str, Any], pd.DataFrame]:
-    """Plan against the bound execution-day settlement and build a v2 draft."""
+    """Plan against the bound execution-day action and tax settlement."""
     opening = prepare_v4_paper_opening(
         config, action_book, previous_state_manifest=previous_state_manifest,
         previous_state_frame=previous_state_frame, decision_prices=decision_prices,
@@ -214,7 +260,7 @@ def build_v4_order_plan(
         settled_holdings=opening.settled_holdings,
     )
     manifest = {
-        "contract_version": 2,
+        "contract_version": config["contract_version"],
         "schema_version": "1.0.0",
         "execution_id": config["execution_id"],
         "state_mode": config["state_mode"],
@@ -253,6 +299,12 @@ def build_v4_order_plan(
         "manifest_digest_sha256": _ZERO_HASH,
         "generation_id": _ZERO_HASH,
     }
+    if config["contract_version"] == 3:
+        manifest.update({
+            "dividend_tax_review_binding": dict(config["dividend_tax_review_binding"]),
+            "dividend_tax_account_model": dict(config["dividend_tax_account_model"]),
+            "opening_tax_debit_cny": opening.tax_debited_cny,
+        })
     manifest["generation_id"], manifest["manifest_digest_sha256"] = paper_execution_identities(
         manifest, schema_name="order_plan"
     )
@@ -273,13 +325,14 @@ def build_v4_paper_session(
 ) -> PaperV4SessionDraft:
     """Apply one next-session fill and close the reviewed entitlement book.
 
-    The owning v2 stores verify every bound input and independently replay the
-    resulting fills, settlement, prices and state transition on publication.
+    The owning v2/v3 stores verify every bound input and independently replay
+    fills, settlement, prices and state transition on publication.
     This builder never signs a quality decision or reads a vendor directly.
     """
     engine = PaperExecutionEngine()
-    if config["contract_version"] != 2 or plan_manifest["contract_version"] != 2:
-        raise ContractError("v4 paper session requires v2 config and plan")
+    if (config["contract_version"] not in {2, 3}
+            or plan_manifest["contract_version"] != config["contract_version"]):
+        raise ContractError("paper session requires matching v2 or v3 config and plan")
     engine._validate_target_weights(target_weights)
     opening = prepare_v4_paper_opening(
         config, action_book, previous_state_manifest=previous_state_manifest,
@@ -318,6 +371,12 @@ def build_v4_paper_session(
         config["execution_date"],
         {name: int(row["quantity"]) for name, row in holdings.items()},
     )
+    tax_close = None
+    if opening.tax_book is not None:
+        tax_close = opening.tax_book.close_session(
+            config["execution_date"],
+            closing_holdings={name: int(row["quantity"]) for name, row in holdings.items()},
+        )
     valuation = value_paper_v4_close(
         day=config["execution_date"], holdings=holdings, book=action_book,
         market=execution_market, facts=execution_facts,
@@ -342,9 +401,10 @@ def build_v4_paper_session(
     nav = (
         closing_cash + math.fsum(action_book.cash_receivables.values())
         + valuation.stock_receivable_value_cny + valuation.holdings_value_cny
+        - (float(tax_close["tax_payable_cny"]) if tax_close is not None else 0.)
     )
     result_manifest = {
-        "contract_version": 2,
+        "contract_version": config["contract_version"],
         "schema_version": "1.0.0",
         "execution_id": config["execution_id"],
         "state_mode": config["state_mode"],
@@ -386,6 +446,17 @@ def build_v4_paper_session(
         "manifest_digest_sha256": _ZERO_HASH,
         "generation_id": _ZERO_HASH,
     }
+    if tax_close is not None:
+        result_manifest.update({
+            "dividend_tax_review_binding": dict(config["dividend_tax_review_binding"]),
+            "dividend_tax_account_model": dict(config["dividend_tax_account_model"]),
+            "opening_tax_debit_cny": opening.tax_debited_cny,
+            "sale_day_tax_accrual_cny": math.fsum(
+                float(row["tax_cny"]) for row in tax_close["ledger"]
+            ),
+            "closing_tax_payable_cny": tax_close["tax_payable_cny"],
+            "total_dividend_tax_cny": tax_close["total_dividend_tax_cny"],
+        })
     result_manifest["generation_id"], result_manifest["manifest_digest_sha256"] = paper_execution_identities(
         result_manifest, schema_name="execution_result"
     )
@@ -396,4 +467,11 @@ def build_v4_paper_session(
         action_snapshot=close["snapshot"],
         action_ledger=opening.settlement_ledger + close["ledger"],
         valuation=valuation, closing_cash=closing_cash,
+        tax_snapshot=(tax_close["snapshot"] if tax_close is not None else None),
+        tax_ledger=(opening.tax_ledger + tax_close["ledger"]
+                    if tax_close is not None and opening.tax_ledger is not None else None),
+        tax_payable_cny=(float(tax_close["tax_payable_cny"])
+                         if tax_close is not None else 0.),
+        total_dividend_tax_cny=(float(tax_close["total_dividend_tax_cny"])
+                                if tax_close is not None else 0.),
     )

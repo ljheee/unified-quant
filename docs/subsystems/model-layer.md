@@ -1,6 +1,6 @@
 # Model Layer (Labels, Features, Dataset, Qlib, Training, Prediction)
 
-> Current behavior reference. Last checked: `2026-11-25` for paper contract dispatch against the worktree based on HEAD `5f6ad2401853949c00ecdcdc3306f3dbcdea8b54`. Earlier model paths retain their recorded verification; the retrospective annual sample has separate local readback evidence, while release certification remains separate.
+> Current behavior reference. Last checked: `2026-11-25` for paper contract dispatch and review policy against the worktree based on HEAD `02285886b62501c155bf415f14c476258b219c90`. Earlier model paths retain their recorded verification; the retrospective annual sample has separate local readback evidence, while release certification remains separate.
 
 ## Responsibilities and Boundaries
 
@@ -39,7 +39,7 @@ plan, result and state schemas alongside v1/v2. The v3 state contract checks
 issuer-review lineage, dividend-tax snapshot structure/checksum, payable,
 spendable cash and tax-adjusted NAV; the v4 paper template requires empty
 initial holdings because no reviewed acquisition-lot import exists. This is
-contract validation only: the paper v3 stores and research route are pending.
+the contract layer consumed by separate v3 owning stores. Research routing is pending.
 
 ## Primary Runtime Paths
 
@@ -164,10 +164,11 @@ portfolio subsystem owns the v5 tax calculation and result-ledger readback.
 Quality decisions are Ed25519-signed and bound to a subject generation; `bind_reviewed_quality_decision` refuses a decision that is not reviewed, not bound to this subject, or signed by a repository test-mode key while `UQ_RUNTIME_MODE=production` (`src/uq/runtime.py:34`).
 
 The model-quality registry includes passed-only review bindings for the four
-paper execution v2 families. The trust-anchor registry digest commits to these
-new policies while retaining the existing public test key; no v1 paper policy
-changes. `quality_decision.v1` and `model_quality_report.v2` accept the added
-binding names. The v2 paper stores enforce the exact check-name set and verify
+paper execution v2 families and four separate v3 tax-aware families. The
+trust-anchor registry digest commits to these policies while retaining the
+existing public test key; no v1 or v2 paper policy changes.
+`quality_decision.v1` and `model_quality_report.v2` accept the added v3 binding
+names. The v2 and v3 paper stores enforce each exact check-name set and verify
 the signed subject on publication and readback. Production mode rejects the
 repository test key.
 

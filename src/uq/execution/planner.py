@@ -56,11 +56,11 @@ class PaperOrderPlanner:
             raise ContractError("paper planner does not support partial fills")
         if board_lot <= 0 or int(quantity_policy["minimum_order_quantity"]) != board_lot or int(config["lot_size"]) != board_lot:
             raise ContractError("paper board lot settings must reconcile")
-        if config["contract_version"] == 2 and settled_holdings is None:
-            raise ContractError("v2 paper planner requires action-settled holdings")
+        if config["contract_version"] in {2, 3} and settled_holdings is None:
+            raise ContractError("reviewed paper planner requires action-settled holdings")
         if settled_holdings is not None:
-            if config["contract_version"] != 2:
-                raise ContractError("settled paper holdings require the v2 contract")
+            if config["contract_version"] not in {2, 3}:
+                raise ContractError("settled paper holdings require the v2 contract or v3 tax contract")
             if config["state_mode"] == "initial" and input_holdings is not None:
                 raise ContractError("initial v2 paper plan cannot name prior holdings")
             if config["state_mode"] == "continuation" and input_holdings is None:

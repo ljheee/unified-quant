@@ -53,7 +53,11 @@
         "execution_config_v2",
         "order_plan_v2",
         "execution_result_v2",
-        "paper_portfolio_state_v2"
+        "paper_portfolio_state_v2",
+        "execution_config_v3",
+        "order_plan_v3",
+        "execution_result_v3",
+        "paper_portfolio_state_v3"
       ]
     },
     "bound_generation_id": {

@@ -523,6 +523,11 @@ class _PaperV2ActionStore:
     action_root: Path
     market_root: Path
 
+    def _state_store(self):
+        return PaperPortfolioStateV2Store(
+            self.root, action_root=self.action_root, market_root=self.market_root,
+        )
+
     def _market_partitions(self, manifest: dict[str, Any], trading_dates: list[str]) -> None:
         from .market_dataset_publisher import MarketDatasetPublisher
         from .market_source import PublishedPaperMarketData, _BARS_COLUMNS
@@ -596,7 +601,12 @@ class _PaperV2ActionStore:
             calendar_generation_id=calendar["dataset_generation_id"],
             calendar_checksum_sha256=calendar["data_checksum_sha256"],
             start_date=bounds[0], end_date=bounds[1], snapshot=snapshot,
+            tax_review_path=getattr(self, "tax_review_path", None),
         )
+        if manifest.get("contract_version") == 3 and book.tax_review_binding != manifest[
+            "dividend_tax_review_binding"
+        ]:
+            raise ContractError("v3 paper tax review differs from owning issuer document")
         if manifest.get("execution_date", manifest.get("state_date")) not in book.trading_dates:
             raise ContractError("v2 paper execution date lies outside the bound action calendar")
         if manifest.get("decision_date") is not None and manifest["decision_date"] not in book.trading_dates:
@@ -633,9 +643,7 @@ class _PaperV2ActionStore:
         else:
             if config["state_mode"] != "continuation":
                 raise ContractError("v2 paper continuation transition requires a prior state")
-            prior_store = PaperPortfolioStateV2Store(
-                self.root, action_root=self.action_root, market_root=self.market_root,
-            )
+            prior_store = self._state_store()
             # The caller has already read the complete config ancestry. The
             # base reader checks the signed predecessor payload without
             # recursively traversing that ancestry a second time.
@@ -653,6 +661,7 @@ class _PaperV2ActionStore:
             panel_generation_id=source_book.panel_generation_id,
             panel_checksum_sha256=source_book.panel_checksum_sha256,
             snapshot=prior_snapshot,
+            tax_review=source_book.tax_review,
         )
         if prior_snapshot is None:
             book.open_session(decision_day)
@@ -661,12 +670,17 @@ class _PaperV2ActionStore:
                 {str(item["instrument"]): int(item["quantity"]) for item in base_holdings},
             )
         opening = book.open_portfolio_session(execution_day, base_holdings, base_cash)
+        opening["prior_state_manifest"] = prior_manifest if previous is not None else None
+        opening["prior_holdings"] = base_holdings
         return book, opening
 
     @staticmethod
     def _match_action_lineage(manifest: dict[str, Any], parent: dict[str, Any]) -> None:
-        for field in ("corporate_action_binding", "action_calendar_binding",
-                      "execution_facts_binding", "corporate_action_model"):
+        fields = ["corporate_action_binding", "action_calendar_binding",
+                  "execution_facts_binding", "corporate_action_model"]
+        if manifest["contract_version"] == 3:
+            fields.extend(("dividend_tax_review_binding", "dividend_tax_account_model"))
+        for field in fields:
             if manifest[field] != parent[field]:
                 raise ContractError(f"v2 paper {field} differs from published parent")
 
@@ -708,6 +722,76 @@ class _PaperV2ActionStore:
             raise ContractError("v2 paper payload logical fingerprint mismatch")
 
 
+class _PaperV3TaxStore(_PaperV2ActionStore):
+    """Replay issuer-reviewed cash and FIFO tax alongside the paper action book."""
+
+    tax_review_path: Path
+
+    def _state_store(self):
+        return PaperPortfolioStateV3Store(
+            self.root, action_root=self.action_root, market_root=self.market_root,
+            tax_review_path=self.tax_review_path,
+        )
+
+    def _settled_opening(self, config: dict[str, Any], source_book: Any):
+        from .corporate_action_book import PaperCorporateActionBook
+        from .paper_tax_book import PaperDomesticIndividualTaxBook
+
+        decision_day, execution_day = config["decision_date"], config["execution_date"]
+        dates = source_book.trading_dates
+        if (decision_day not in dates or execution_day not in dates
+                or dates.index(execution_day) != dates.index(decision_day) + 1):
+            raise ContractError("v3 paper transition must advance one governed session")
+        previous = config["input_state_binding"]
+        prior_action = prior_tax = None
+        if previous is None:
+            if config["state_mode"] != "initial" or decision_day != dates[0]:
+                raise ContractError("v3 initial paper decision must start the action calendar")
+            base_holdings = config["initial_state"]["holdings"]
+            base_cash = config["initial_state"]["cash"]
+            if base_holdings:
+                raise ContractError("v3 paper initial holdings lack reviewed acquisition lots")
+        else:
+            if config["state_mode"] != "continuation":
+                raise ContractError("v3 paper continuation requires a prior state")
+            prior_store = self._state_store()
+            prior_manifest, prior_frame = PaperPortfolioStateStore.read(
+                prior_store, previous["generation_id"]
+            )
+            if (prior_manifest["manifest_digest_sha256"] != previous["manifest_digest_sha256"]
+                    or prior_manifest["state_date"] != decision_day):
+                raise ContractError("v3 paper predecessor differs from the decision state")
+            base_holdings = prior_frame.to_dict(orient="records")
+            base_cash = prior_manifest["cash"]
+            prior_action = prior_manifest["action_book_snapshot"]
+            prior_tax = prior_manifest["dividend_tax_book_snapshot"]
+        book = PaperCorporateActionBook(
+            source_book.schedule, dates,
+            panel_generation_id=source_book.panel_generation_id,
+            panel_checksum_sha256=source_book.panel_checksum_sha256,
+            snapshot=prior_action, tax_review=source_book.tax_review,
+        )
+        tax_book = PaperDomesticIndividualTaxBook(book, snapshot=prior_tax)
+        if previous is None:
+            book.open_session(decision_day)
+            tax_book.open_session(decision_day, prior_holdings={}, cash_cny=base_cash)
+            book.close_session(decision_day, {})
+            tax_book.close_session(decision_day, closing_holdings={})
+        prior_quantities = {
+            str(row["instrument"]): int(row["quantity"]) for row in base_holdings
+        }
+        opened = book.open_portfolio_session(execution_day, base_holdings, base_cash)
+        tax_open = tax_book.open_session(
+            execution_day, prior_holdings=prior_quantities,
+            cash_cny=opened["available_cash_cny"],
+        )
+        opened["available_cash_cny"] = tax_open["cash_after_tax_debit_cny"]
+        opened["tax_book"] = tax_book
+        opened["tax_open"] = tax_open
+        opened["prior_holdings"] = base_holdings
+        return book, opened
+
+
 class ExecutionConfigV2Store(_PaperV2ActionStore, ExecutionConfigStore):
     """Own reviewed v2 paper config partitions with a complete action calendar."""
 
@@ -729,9 +813,7 @@ class ExecutionConfigV2Store(_PaperV2ActionStore, ExecutionConfigStore):
         self._market_partitions(manifest, book.trading_dates)
         if manifest["state_mode"] == "continuation":
             previous = manifest["input_state_binding"]
-            state, _ = PaperPortfolioStateV2Store(
-                self.root, action_root=self.action_root, market_root=self.market_root,
-            ).read(previous["generation_id"])
+            state, _ = self._state_store().read(previous["generation_id"])
             if (state["manifest_digest_sha256"] != previous["manifest_digest_sha256"]
                     or state["state_date"] != previous["as_of_date"]):
                 raise ContractError("v2 paper config input state binding mismatch")
@@ -747,9 +829,7 @@ class ExecutionConfigV2Store(_PaperV2ActionStore, ExecutionConfigStore):
         self._market_partitions(manifest, book.trading_dates)
         if manifest["state_mode"] == "continuation":
             previous = manifest["input_state_binding"]
-            state, _ = PaperPortfolioStateV2Store(
-                self.root, action_root=self.action_root, market_root=self.market_root,
-            ).read(previous["generation_id"])
+            state, _ = self._state_store().read(previous["generation_id"])
             if (state["manifest_digest_sha256"] != previous["manifest_digest_sha256"]
                     or state["state_date"] != previous["as_of_date"]):
                 raise ContractError("v2 paper config input state binding mismatch")
@@ -965,6 +1045,11 @@ class PaperPortfolioStateV2Store(_PaperV2ActionStore, PaperPortfolioStateStore):
             self.root, action_root=self.action_root, market_root=self.market_root,
         )
 
+    def _plan_store(self) -> OrderPlanV2Store:
+        return OrderPlanV2Store(
+            self.root, action_root=self.action_root, market_root=self.market_root,
+        )
+
     def _validate_state_actions(self, manifest: dict[str, Any]):
         book = self._action_book(manifest, snapshot=manifest["action_book_snapshot"])
         if book.snapshot() != manifest["action_book_snapshot"]:
@@ -1078,17 +1163,13 @@ class PaperPortfolioStateV2Store(_PaperV2ActionStore, PaperPortfolioStateStore):
 
     def _validate_state_transition(self, manifest: dict[str, Any], frame: Any,
                                    result: dict[str, Any], result_frame: Any,
-                                   closed_book: Any) -> None:
+                                   closed_book: Any) -> tuple[Any, dict[str, Any], dict[str, Any]]:
         """Rebuild the close from an independently verified opening state and fills."""
         from .engine import PaperExecutionEngine
 
-        plan_store = OrderPlanV2Store(
-            self.root, action_root=self.action_root, market_root=self.market_root,
-        )
+        plan_store = self._plan_store()
         _, plan = plan_store._read_manifest(result["order_plan_generation_id"])
-        config_store = ExecutionConfigV2Store(
-            self.root, action_root=self.action_root, market_root=self.market_root,
-        )
+        config_store = plan_store._config_store()
         _, config = config_store._read_manifest(plan["execution_config_generation_id"])
         execution_day = result["execution_date"]
         book, opening = self._settled_opening(config, closed_book)
@@ -1138,6 +1219,7 @@ class PaperPortfolioStateV2Store(_PaperV2ActionStore, PaperPortfolioStateStore):
                 or opening["effects"]["ledger"] + closed["ledger"]
                 != manifest["corporate_action_ledger"]):
             raise ContractError("v2 paper state action transition differs from published ledger")
+        return book, opening, closing
 
     def publish(self, manifest: dict[str, Any], frame: Any, *,
                 quality_decision: dict[str, Any]) -> Path:
@@ -1192,6 +1274,164 @@ class PaperPortfolioStateV2Store(_PaperV2ActionStore, PaperPortfolioStateStore):
         self._validate_previous_state(manifest, result)
         self._validate_state_transition(manifest, frame, result, result_frame, book)
         return manifest, frame
+
+
+class ExecutionConfigV3Store(_PaperV3TaxStore, ExecutionConfigV2Store):
+    """Publish reviewed gross-cash paper configs without changing v2 partitions."""
+
+    def __init__(self, root: Path | str, *, action_root: Path | str,
+                 market_root: Path | str, tax_review_path: Path | str) -> None:
+        _ImmutablePaperManifestStore.__init__(
+            self, root, family="execution_config", directory="execution-configs-v3",
+            contract_version=3,
+        )
+        self.action_root = Path(action_root)
+        self.market_root = Path(market_root)
+        self.tax_review_path = Path(tax_review_path)
+
+
+class OrderPlanV3Store(_PaperV3TaxStore, OrderPlanV2Store):
+    """Bind v3 paper plans to the tax-adjusted execution opening."""
+
+    def __init__(self, root: Path | str, *, action_root: Path | str,
+                 market_root: Path | str, tax_review_path: Path | str) -> None:
+        _ImmutablePaperManifestStore.__init__(
+            self, root, family="order_plan", directory="order-plans-v3",
+            contract_version=3,
+        )
+        self.action_root = Path(action_root)
+        self.market_root = Path(market_root)
+        self.tax_review_path = Path(tax_review_path)
+
+    def _config_store(self) -> ExecutionConfigV3Store:
+        return ExecutionConfigV3Store(
+            self.root, action_root=self.action_root, market_root=self.market_root,
+            tax_review_path=self.tax_review_path,
+        )
+
+    def _validate_config_lineage(self, manifest: dict[str, Any],
+                                 config: dict[str, Any]) -> None:
+        super()._validate_config_lineage(manifest, config)
+        _, opening = self._settled_opening(config, self._action_book(config))
+        if not math.isclose(
+            manifest["opening_tax_debit_cny"], opening["tax_open"]["tax_debited_cny"],
+            rel_tol=0.0, abs_tol=1e-6,
+        ):
+            raise ContractError("v3 paper plan tax debit differs from reviewed opening")
+
+
+class ExecutionResultV3Store(_PaperV3TaxStore, ExecutionResultV2Store):
+    """Replay v3 fills and sale tax from the reviewed prior account state."""
+
+    def __init__(self, root: Path | str, *, action_root: Path | str,
+                 market_root: Path | str, tax_review_path: Path | str) -> None:
+        _ImmutablePaperManifestStore.__init__(
+            self, root, family="execution_result", directory="execution-results-v3",
+            contract_version=3,
+        )
+        self.action_root = Path(action_root)
+        self.market_root = Path(market_root)
+        self.tax_review_path = Path(tax_review_path)
+
+    def _plan_store(self) -> OrderPlanV3Store:
+        return OrderPlanV3Store(
+            self.root, action_root=self.action_root, market_root=self.market_root,
+            tax_review_path=self.tax_review_path,
+        )
+
+    def _validate_bound_market_replay(self, manifest: dict[str, Any], frame: Any,
+                                      plan: dict[str, Any], plan_frame: Any) -> None:
+        from .engine import PaperExecutionEngine
+
+        super()._validate_bound_market_replay(manifest, frame, plan, plan_frame)
+        _, config = self._plan_store()._config_store()._read_manifest(
+            plan["execution_config_generation_id"]
+        )
+        book, opening = self._settled_opening(config, self._action_book(config))
+        engine = PaperExecutionEngine()
+        holdings = {str(row["instrument"]): row for row in opening["holdings"]}
+        closing = engine._closing_holdings(
+            holdings, frame.to_dict(orient="records"), same_session_prior_state=True,
+        )
+        quantities = {name: int(row["quantity"]) for name, row in closing.items()}
+        book.close_session(manifest["execution_date"], quantities)
+        tax_close = opening["tax_book"].close_session(
+            manifest["execution_date"], closing_holdings=quantities,
+        )
+        accrued = math.fsum(row["tax_cny"] for row in tax_close["ledger"])
+        if (not math.isclose(manifest["opening_tax_debit_cny"],
+                             opening["tax_open"]["tax_debited_cny"], rel_tol=0.0, abs_tol=1e-6)
+                or not math.isclose(manifest["opening_tax_debit_cny"],
+                                    plan["opening_tax_debit_cny"], rel_tol=0.0, abs_tol=1e-6)
+                or not math.isclose(manifest["sale_day_tax_accrual_cny"],
+                                    accrued, rel_tol=0.0, abs_tol=1e-6)
+                or not math.isclose(manifest["closing_tax_payable_cny"],
+                                    tax_close["tax_payable_cny"], rel_tol=0.0, abs_tol=1e-6)
+                or not math.isclose(manifest["total_dividend_tax_cny"],
+                                    tax_close["total_dividend_tax_cny"], rel_tol=0.0, abs_tol=1e-6)
+                or manifest["closing_cash"] + 1e-9 < tax_close["tax_payable_cny"]):
+            raise ContractError("v3 paper result tax debit or accrual differs from replay")
+
+
+class PaperPortfolioStateV3Store(_PaperV3TaxStore, PaperPortfolioStateV2Store):
+    """Sign and recheck v3 paper holdings, claims, tax lots and payable."""
+
+    def __init__(self, root: Path | str, *, action_root: Path | str,
+                 market_root: Path | str, tax_review_path: Path | str) -> None:
+        _ImmutablePaperManifestStore.__init__(
+            self, root, family="paper_portfolio_state", directory="paper-states-v3",
+            contract_version=3,
+        )
+        self.action_root = Path(action_root)
+        self.market_root = Path(market_root)
+        self.tax_review_path = Path(tax_review_path)
+
+    def _plan_store(self) -> OrderPlanV3Store:
+        return OrderPlanV3Store(
+            self.root, action_root=self.action_root, market_root=self.market_root,
+            tax_review_path=self.tax_review_path,
+        )
+
+    def _result_store(self) -> ExecutionResultV3Store:
+        return ExecutionResultV3Store(
+            self.root, action_root=self.action_root, market_root=self.market_root,
+            tax_review_path=self.tax_review_path,
+        )
+
+    def _validate_state_actions(self, manifest: dict[str, Any]):
+        from .paper_tax_book import PaperDomesticIndividualTaxBook
+
+        book = super()._validate_state_actions(manifest)
+        tax = PaperDomesticIndividualTaxBook(
+            book, snapshot=manifest["dividend_tax_book_snapshot"],
+        )
+        if tax.snapshot() != manifest["dividend_tax_book_snapshot"]:
+            raise ContractError("v3 paper tax snapshot differs from reviewed schedule")
+        return book
+
+    def _validate_state_transition(self, manifest: dict[str, Any], frame: Any,
+                                   result: dict[str, Any], result_frame: Any,
+                                   closed_book: Any) -> None:
+        book, opening, closing = super()._validate_state_transition(
+            manifest, frame, result, result_frame, closed_book,
+        )
+        day = result["execution_date"]
+        quantities = {name: int(row["quantity"]) for name, row in closing.items()}
+        tax_close = opening["tax_book"].close_session(day, closing_holdings=quantities)
+        expected_ledger = opening["tax_open"]["ledger"] + tax_close["ledger"]
+        if (tax_close["snapshot"] != manifest["dividend_tax_book_snapshot"]
+                or expected_ledger != manifest["dividend_tax_ledger"]
+                or not math.isclose(tax_close["tax_payable_cny"],
+                                    manifest["dividend_tax_payable_cny"], rel_tol=0.0, abs_tol=1e-6)
+                or not math.isclose(tax_close["total_dividend_tax_cny"],
+                                    manifest["total_dividend_tax_cny"], rel_tol=0.0, abs_tol=1e-6)
+                or not math.isclose(manifest["cash"] - tax_close["tax_payable_cny"],
+                                    manifest["spendable_cash_cny"], rel_tol=0.0, abs_tol=1e-6)
+                or not math.isclose(result["closing_tax_payable_cny"],
+                                    tax_close["tax_payable_cny"], rel_tol=0.0, abs_tol=1e-6)
+                or not math.isclose(result["total_dividend_tax_cny"],
+                                    tax_close["total_dividend_tax_cny"], rel_tol=0.0, abs_tol=1e-6)):
+            raise ContractError("v3 paper tax state differs from replayed fills and issuer review")
 
 
 def _require_paper_runtime() -> None:

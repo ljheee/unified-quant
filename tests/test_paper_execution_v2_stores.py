@@ -64,9 +64,9 @@ def _review(family: str, generation_id: str) -> dict:
     )
 
 
-def _facts(root: Path, days: list[str]) -> dict:
+def _facts(root: Path, days: list[str], instrument: str = '000001.XSHE') -> dict:
     frame = pd.DataFrame([{
-        'date': day, 'instrument': '000001.XSHE',
+        'date': day, 'instrument': instrument,
         'visible_at': day + 'T01:00:00+00:00',
         'board': 'main', 'is_st': False, 'suspended': False,
         'has_price_limit': True, 'limit_up': 11.0, 'limit_down': 9.0,
@@ -102,7 +102,7 @@ def _actions(root: Path, dividend_event: dict | None = None,
     return calendar, actions, facts
 
 
-def _market(root: Path, days: list[str]) -> PublishedPaperMarketData:
+def _market(root: Path, days: list[str], instrument: str = '000001.XSHE') -> PublishedPaperMarketData:
     publisher = MarketDatasetPublisher(root)
     publisher.publish_calendar_snapshot(
         partition_date=date.fromisoformat(days[-1]),
@@ -121,7 +121,7 @@ def _market(root: Path, days: list[str]) -> PublishedPaperMarketData:
     source = root.parent / 'paper-v2-source-bars.parquet'
     for day in days:
         frame = pd.DataFrame([{
-            'date': day, 'instrument': '000001.XSHE',
+            'date': day, 'instrument': instrument,
             'open': 10.0, 'high': 10.5, 'low': 9.5, 'close': 10.0,
             'volume': 100000.0, 'status': 'trading',
             'limit_up': 11.0, 'limit_down': 9.0,
