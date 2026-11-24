@@ -1,4 +1,4 @@
-"""Publish a PIT benchmark replay through the reviewed v3/v4 engine."""
+"""Publish a PIT benchmark replay through the reviewed v3/v4/v5 engine."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from typing import Any
 import pandas as pd
 
 from ..backtest.engine import BacktestEngine, BacktestResultStore
+from ..backtest.dividend_tax_review import load_domestic_individual_tax_review
 from ..backtest.execution_facts import ExecutionFactsStore, RawExecutionPriceStore, facts_binding
 from ..contracts.artifacts import UniverseSnapshotStore
 from ..contracts.index_membership import IndexMembershipStore
@@ -49,8 +50,10 @@ def _terminal_liquidation_completed(
     if equity.empty:
         return None
     fields = ['holdings_value']
-    if config['contract_version'] == 4:
+    if config['contract_version'] in {4, 5}:
         fields.extend(('cash_receivable', 'share_receivable_value'))
+    if config['contract_version'] == 5:
+        fields.append('dividend_tax_payable')
     if any(field not in equity for field in fields):
         raise ContractError('benchmark terminal account is missing holdings or receivables')
     values = [float(equity[field].iloc[-1]) for field in fields]
@@ -70,10 +73,11 @@ def publish_benchmark_backtest(
     exposure_root: Path | str | None = None,
     exposure_generation_id: str | None = None,
     walk_forward_root: Path | str | None = None,
+    tax_review_path: Path | str | None = None,
 ) -> dict[str, Any]:
     """Build, immutably publish and execute a benchmark on a strategy's schedule.
 
-    The strategy result supplies the reviewed v3/v4 config and rebalance dates. The
+    The strategy result supplies the reviewed v3/v4/v5 config and rebalance dates. The
     benchmark membership must be the same named universe and every benchmark
     constituent must also belong to the strategy's configured universe. All
     execution inputs are re-read through their owning stores before the common
@@ -81,9 +85,17 @@ def publish_benchmark_backtest(
     """
     root = Path(data_root)
     strategy, config, strategy_frames = _verified_result(root, strategy_result_generation_id)
-    if (strategy.get("contract_version") not in {3, 4}
+    if (strategy.get("contract_version") not in {3, 4, 5}
             or config.get("contract_version") != strategy.get("contract_version")):
-        raise ContractError("benchmark publication requires a reviewed v3/v4 strategy result and config")
+        raise ContractError("benchmark publication requires a reviewed v3/v4/v5 strategy result and config")
+    if (config['contract_version'] == 5) != (tax_review_path is not None):
+        raise ContractError('v5 benchmark requires its tax review; older versions reject it')
+    if config['contract_version'] == 5:
+        review_path = Path(tax_review_path).absolute()
+        review = load_domestic_individual_tax_review(root, review_path)
+        binding = {key: review.get(key) for key in config['dividend_tax_review_binding']}
+        if binding != config['dividend_tax_review_binding']:
+            raise ContractError('benchmark tax review differs from strategy config binding')
     if strategy["backtest_config_generation_id"] != config["generation_id"]:
         raise ContractError("strategy result config binding is inconsistent")
     terminal_liquidation = _terminal_liquidation_mode(
@@ -150,7 +162,7 @@ def publish_benchmark_backtest(
         required_columns={"date", "instrument", "suspended"},
     )
     corporate_action_events = None
-    if config["contract_version"] == 4:
+    if config["contract_version"] in {4, 5}:
         from ..backtest.corporate_actions import ACTION_EVENT_COLUMNS, normalize_action_events
 
         corporate = market_store.read_frame(
@@ -295,6 +307,7 @@ def publish_benchmark_backtest(
         suspension_dates=suspension_dates,
         corporate_action_instruments=(corporate_action_instruments if config['contract_version'] == 3 else set()),
         corporate_action_events=corporate_action_events,
+        tax_review_path=review_path if config['contract_version'] == 5 else None,
         terminal_liquidation=terminal_liquidation,
         scheduled_decision_dates=scheduled_decisions,
     )
@@ -325,8 +338,10 @@ def publish_benchmark_backtest(
             raise ContractError("existing benchmark result differs from retry") from exc
         try:
             names = ("equity_curve", "daily_metrics", "fills")
-            if config['contract_version'] == 4:
+            if config['contract_version'] in {4, 5}:
                 names += ("corporate_actions",)
+            if config['contract_version'] == 5:
+                names += ("dividend_tax_ledger",)
             for name in names:
                 pd.testing.assert_frame_equal(
                     existing_frames[name].reset_index(drop=True),

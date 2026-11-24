@@ -33,12 +33,14 @@ order gate. This is additional evidence, not a production approval.
   `BenchmarkWeightStore` publishes immutable panels bound to PIT membership,
   exposure, config and strategy rebalance-schedule inputs.
 - `scripts/run_benchmark_backtest.py`, `evaluation/benchmark_backtest.py`:
-  publish a benchmark backtest on a reviewed strategy result's v3/v4 config and
+  publish a benchmark backtest on a reviewed strategy result's v3/v4/v5 config and
   rebalance dates (including a continuous walk-forward result), re-reading raw
   prices, calendar, execution facts and market guards through their owning stores.
   The v3 exclusion set uses only company-action rows inside the reviewed window;
-  the v4 rights/special-exclusion set filters constituents but is carried by the reviewed
-  event panel, not passed as a separate v3 exclusion argument to the engine.
+  the v4/v5 rights/special-exclusion set filters constituents but is carried by the reviewed
+  event panel, not passed as a separate v3 exclusion argument to the engine. V5
+  also requires the same issuer tax review as the strategy config and verifies
+  tax-ledger bytes on an immutable result retry.
 - `config/schemas/contracts/research_evaluation.v1.json`: new diagnostic
   contract. Existing backtest, dataset and prediction contracts are unchanged.
 - `scripts/run_walk_forward.py`, `walk_forward.py`, `walk_forward_runner.py`:
@@ -258,15 +260,18 @@ set before returning rows, and retains snapshot generations, manifest digests,
 and member checksums. The store declares `monthly_approximation` precision; the
 reader preserves and does not strengthen that limitation. `BenchmarkWeightStore`
 adds immutable content/readback identity for the derived panel. The benchmark
-publisher reuses the strategy's approved v3 or v4 config and rebalance dates,
+publisher reuses the strategy's approved v3, v4 or v5 config and rebalance dates,
 requires the benchmark constituents to fit the same configured universe, applies
-the same period-wide corporate-action exclusions for v3; v4 applies the reviewed
-dividend event ledger and excludes only rights-issue instruments. It executes
+the same period-wide corporate-action exclusions for v3; v4/v5 apply the reviewed
+dividend event ledger and exclude only rights-issue instruments. V5 additionally
+requires `--tax-review-json` matching the strategy config and passes that issuer
+review to the benchmark account. It executes
 through `BacktestEngine` before publishing a reviewed result of the matching
 version. For a continuous walk-forward result, `--walk-forward-root` verifies
 the matching receipt and replays its terminal-liquidation attempt under the same
-engine guard. The benchmark's v4 completion flag also requires zero terminal
-cash and stock receivables; a v4 retry compares the corporate-action ledger.
+engine guard. The benchmark's v4/v5 completion flag also requires zero terminal
+cash and stock receivables, and v5 requires zero tax payable. A v4/v5 retry
+compares the corporate-action ledger; v5 also compares the tax ledger.
 
 Example for an already published strategy result and reviewed execution inputs:
 
@@ -281,8 +286,9 @@ Example for an already published strategy result and reviewed execution inputs:
 For a continuous walk-forward result, also pass
 `--walk-forward-root <continuous-receipt-store>`. Market-cap and industry-neutral schemes additionally
 require `--exposure-root` and `--exposure-generation` for a reviewed PIT exposure
-panel. The command publishes a weight panel and a separate reviewed
-`backtest_result.v3`; neither publication establishes historical source completeness.
+panel. A v5 strategy additionally needs `--tax-review-json <reviewed-issuer-tax-input.json>`.
+The command publishes a weight panel and a separate reviewed backtest result
+of the matching version; neither publication establishes historical source completeness.
 
 The returned `{decision_date: [instrument, weight]}` frames can be passed to
 `BacktestEngine.run`; the CLI performs that replay under the same reviewed config,

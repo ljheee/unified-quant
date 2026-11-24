@@ -476,7 +476,10 @@ def test_benchmark_backtest_reuses_strategy_schedule_config_and_result_publisher
     assert walk_forward_report["terminal_liquidation_completed"] is True
 
 
-def test_v4_benchmark_passes_complete_event_panel_to_common_engine(tmp_path, monkeypatch):
+@pytest.mark.parametrize('account_version', [4, 5])
+def test_v4_v5_benchmark_passes_complete_event_panel_to_common_engine(
+    tmp_path, monkeypatch, account_version,
+):
     import uq.evaluation.benchmark_backtest as runner
     from uq.contracts.model_layer import sha256_json
     from tests.test_backtest_v3 import DAYS, NAME
@@ -485,7 +488,7 @@ def test_v4_benchmark_passes_complete_event_panel_to_common_engine(tmp_path, mon
     )
 
     config = {
-        "contract_version": 4, "generation_id": "a" * 64,
+        "contract_version": account_version, "generation_id": "a" * 64,
         "manifest_digest_sha256": "b" * 64, "start_date": DAYS[0], "end_date": DAYS[-1],
         "execution_model": {"rebalance_every_n_sessions": 1},
         "calendar_binding": {"generation_id": "c" * 64, "checksum_sha256": "d" * 64},
@@ -499,7 +502,7 @@ def test_v4_benchmark_passes_complete_event_panel_to_common_engine(tmp_path, mon
         "execution_facts_binding": {"generation_id": "4" * 64},
     }
     strategy = {
-        "contract_version": 4, "generation_id": "5" * 64,
+        "contract_version": account_version, "generation_id": "5" * 64,
         "manifest_digest_sha256": "6" * 64,
         "backtest_config_generation_id": config["generation_id"],
         "target_weight_bindings": [
@@ -542,6 +545,12 @@ def test_v4_benchmark_passes_complete_event_panel_to_common_engine(tmp_path, mon
         "snapshots": [{"snapshot_date": "2025-01-01"}],
     }
     membership_set["set_digest_sha256"] = sha256_json(membership_set)
+    tax_review_path = tmp_path / 'tax-review.json' if account_version == 5 else None
+    if account_version == 5:
+        config['dividend_tax_review_binding'] = {'review_sha256': 'a' * 64}
+        config['dividend_tax_account_model'] = {'account_class': 'domestic_individual_a_share'}
+        monkeypatch.setattr(runner, 'load_domestic_individual_tax_review',
+                            lambda _root, _path: config['dividend_tax_review_binding'])
     monkeypatch.setattr(runner, "_verified_result", lambda *_: (strategy, config, {}))
     monkeypatch.setattr(runner, "read_pit_benchmark_membership",
                         lambda *_args, **_kwargs: (membership.copy(), membership_set))
@@ -591,18 +600,23 @@ def test_v4_benchmark_passes_complete_event_panel_to_common_engine(tmp_path, mon
             pass
 
         def run(self, **kwargs):
-            assert kwargs["config"]["contract_version"] == 4
+            assert kwargs["config"]["contract_version"] == account_version
+            assert kwargs['tax_review_path'] == tax_review_path
             pd.testing.assert_frame_equal(kwargs["corporate_action_events"], events)
             assert kwargs["corporate_action_instruments"] == set()
             assert kwargs["weight_partitions"].keys() == set(DAYS)
             return {"generation_id": "a" * 64, "manifest_digest_sha256": "b" * 64}, {
                 "equity_curve": pd.DataFrame({
-                    "holdings_value": [0.], "cash_receivable": [10.],
+                    "holdings_value": [0.],
+                    "cash_receivable": [0. if account_version == 5 else 10.],
                     "share_receivable_value": [0.],
+                    **({'dividend_tax_payable': [8.]} if account_version == 5 else {}),
                 }),
                 "daily_metrics": pd.DataFrame({"date": DAYS, "daily_return": [0.] * len(DAYS)}),
                 "fills": pd.DataFrame({"date": [DAYS[-1]], "filled_shares": [0]}),
                 "corporate_actions": pd.DataFrame({"event": ["ex_date_receivable"]}),
+                **({'dividend_tax_ledger': pd.DataFrame({'tax_cny': [8.]})}
+                   if account_version == 5 else {}),
             }
 
     class ResultStore:
@@ -624,7 +638,10 @@ def test_v4_benchmark_passes_complete_event_panel_to_common_engine(tmp_path, mon
         def read(self, _generation):
             frames = dict(type(self).frames)
             if type(self).tamper_ledger:
-                frames["corporate_actions"] = pd.DataFrame({"event": ["cash_paid"]})
+                if account_version == 5:
+                    frames['dividend_tax_ledger'] = pd.DataFrame({'tax_cny': [9.]})
+                else:
+                    frames["corporate_actions"] = pd.DataFrame({"event": ["cash_paid"]})
             return type(self).manifest, frames
 
     monkeypatch.setattr(runner, "BacktestMarketDatasetStore", MarketStore)
@@ -635,10 +652,40 @@ def test_v4_benchmark_passes_complete_event_panel_to_common_engine(tmp_path, mon
     monkeypatch.setattr(runner, "BacktestEngine", Engine)
     monkeypatch.setattr(runner, "BacktestResultStore", ResultStore)
 
+    if account_version == 5:
+        with pytest.raises(ContractError, match='requires its tax review'):
+            runner.publish_benchmark_backtest(
+                data_root=tmp_path / 'data', benchmark_root=tmp_path / 'benchmark',
+                membership_root=tmp_path / 'membership',
+                strategy_result_generation_id=strategy['generation_id'],
+                scheme='equal_weight', quality_decision={'external': 'review'},
+            )
+        with monkeypatch.context() as changed_review:
+            changed_review.setattr(runner, 'load_domestic_individual_tax_review',
+                                   lambda _root, _path: {'review_sha256': 'b' * 64})
+            with pytest.raises(ContractError, match='tax review differs'):
+                runner.publish_benchmark_backtest(
+                    data_root=tmp_path / 'data', benchmark_root=tmp_path / 'benchmark',
+                    membership_root=tmp_path / 'membership',
+                    strategy_result_generation_id=strategy['generation_id'],
+                    scheme='equal_weight', quality_decision={'external': 'review'},
+                    tax_review_path=tax_review_path,
+                )
+    else:
+        with pytest.raises(ContractError, match='older versions reject it'):
+            runner.publish_benchmark_backtest(
+                data_root=tmp_path / 'data', benchmark_root=tmp_path / 'benchmark',
+                membership_root=tmp_path / 'membership',
+                strategy_result_generation_id=strategy['generation_id'],
+                scheme='equal_weight', quality_decision={'external': 'review'},
+                tax_review_path=tmp_path / 'unexpected-tax-review.json',
+            )
+
     report = runner.publish_benchmark_backtest(
         data_root=tmp_path / "data", benchmark_root=tmp_path / "benchmark",
         membership_root=tmp_path / "membership", strategy_result_generation_id=strategy["generation_id"],
         scheme="equal_weight", quality_decision={"external": "review"},
+        tax_review_path=tax_review_path,
     )
     assert report["scheme"] == "equal_weight"
     assert report["backtest_result_generation_id"] == "a" * 64
@@ -663,6 +710,7 @@ def test_v4_benchmark_passes_complete_event_panel_to_common_engine(tmp_path, mon
         membership_root=tmp_path / "membership", strategy_result_generation_id=strategy["generation_id"],
         scheme="equal_weight", quality_decision={"external": "review"},
         walk_forward_root=tmp_path / "walk-forward",
+        tax_review_path=tax_review_path,
     )
     assert walk_forward_report["terminal_liquidation_attempted"] is True
     assert walk_forward_report["terminal_liquidation_completed"] is False
@@ -674,4 +722,5 @@ def test_v4_benchmark_passes_complete_event_panel_to_common_engine(tmp_path, mon
             membership_root=tmp_path / "membership", strategy_result_generation_id=strategy["generation_id"],
             scheme="equal_weight", quality_decision={"external": "review"},
             walk_forward_root=tmp_path / "walk-forward",
+            tax_review_path=tax_review_path,
         )

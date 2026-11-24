@@ -201,8 +201,9 @@ The shared-capital walk-forward adapter can now execute and verify one v5
 account across folds using the same issuer tax review. Its version 4 receipt
 binds the reviewed tax input and terminal tax-book hash; an unpaid final-session
 sale tax keeps terminal liquidation incomplete. This path has synthetic
-regression coverage, while benchmark execution and paper reconciliation still
-require v5 support before an annual tax-aware comparison is possible.
+regression coverage. The v5 benchmark now reuses the strategy's tax review and
+reports terminal tax payable in its liquidation check; paper reconciliation
+still requires v5 support before an annual tax-aware comparison is possible.
 
 `scripts/publish_backtest_market_data.py --contract-version 5` requires a
 complete-window company-action review v4 and publishes a separate event-panel

@@ -93,6 +93,10 @@
 
 本阶段 `.venv/bin/python -m pytest tests/test_evaluation_report.py tests/test_walk_forward_continuous.py tests/test_backtest_v5_domestic_individual_tax.py -q --tb=short` 通过；最终 `.venv/bin/python -m pytest --tb=short` → **1,965 passed、43 skipped、389 warnings**（201.19 秒）。未运行 Qlib 全套、真实服务、真实年度回放或发布认证矩阵；Qlib 行为未改动。
 
+随后在已提交 HEAD `2d14becfcccf286ea73f9fc3b8ff8265216044c7` 上补 v5 基准回放：命令接受与策略配置逐字节绑定的发行人税务评审，基准沿用相同 v5 公司行为面板与税务账户口径；连续结果的基准清仓判定同时检查应收和应付税，幂等重发对照税务流水。合成边界回归通过，仍未运行真实年度基准或取得独立质量决定。
+
+本阶段 `.venv/bin/python -m pytest tests/test_evaluation_benchmark.py tests/test_trading_grade_source_pins.py -q --tb=short` → **21 passed**；`.venv/bin/python -m pytest --tb=short` → **1,966 passed、43 skipped、389 warnings**（210.77 秒）。Qlib 行为未改，未运行 Qlib 全套、真实服务、真实年度基准或发布认证矩阵。
+
 本轮验证：只读审计初次 `.venv/bin/python -m pytest --tb=short` → **1,935 passed、43 skipped、389 warnings**；修正股票空分项分类后重跑同命令 → **1,936 passed、43 skipped、389 warnings**；税务评审读取阶段同命令 → **1,945 passed、43 skipped、389 warnings**。定向 `tests/test_dividend_tax_review.py` → **9 passed**，与 `tests/test_trading_grade_source_pins.py` 合跑 → **10 passed**。市场源只执行本地 owning 读取和生成 gitignored 诊断报告；没有调用真实服务、运行 Qlib 全套或认证矩阵，也没有执行年度账户比较。
 
 **执行事实仍为诊断口径。** 两份已绑定的执行事实表分别有 2,376,821 行和 3,085,133 行，`is_st` 全为 false、行业全为空；各有 38 行前收恰为 `1.0`。经受治理原始价格和带摘要的原始 Tushare 日线核查，38 行均有上一笔真实收盘 `1.0`，其中 37 行的同日源 `pre_close` 也是 `1.0`，停牌缺行的一行仍有上一日收盘可追溯。真正的时点缺口是 474 个首次出现行使用当日收盘作为 09:00 已知前收，其中 470 行与源 `pre_close` 不同。两份事实表各有 9,645 / 13,317 行与同日源 `pre_close` 不同，四份回测的全部 17,355 条成交/拒单记录则均有同日源值且一致；全表差异还需按公司行为等口径解释。[Tushare 日线文档](https://tushare.pro/document/2?doc_id=27)说明 `daily.pre_close` 是除权昨收且日线在收盘后入库，不能直接用它证明当日 09:00 的来源可见性。2026-10-31 回溯取得的 Tushare 行业成员快照仅提供候选分类，尚不能证明 OOS 当时的可见性，详见[M1 审计](trading-grade-m1-execution-fact-audit.md)。公司行为面板只覆盖已接入的除权除息事件，未证明配股完整。

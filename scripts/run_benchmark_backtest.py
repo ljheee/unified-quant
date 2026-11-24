@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Publish PIT benchmark weights and replay them under a reviewed v3/v4 config."""
+"""Publish PIT benchmark weights and replay them under a reviewed v3/v4/v5 config."""
 
 from __future__ import annotations
 
@@ -20,7 +20,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--membership-root", type=Path, required=True,
                         help="owning point-in-time index membership store")
     parser.add_argument("--strategy-result-generation", required=True,
-                        help="reviewed v3/v4 result whose config and rebalance schedule are reused")
+                        help="reviewed v3/v4/v5 result whose config and rebalance schedule are reused")
+    parser.add_argument("--tax-review-json", type=Path,
+                        help="issuer tax review required for a v5 strategy and benchmark account")
     parser.add_argument("--walk-forward-root", type=Path,
                         help="continuous walk-forward receipt store; enables its terminal-liquidation replay")
     parser.add_argument("--scheme", required=True,
@@ -48,6 +50,7 @@ def main(argv: list[str] | None = None) -> int:
             exposure_root=args.exposure_root,
             exposure_generation_id=args.exposure_generation,
             walk_forward_root=args.walk_forward_root,
+            tax_review_path=args.tax_review_json,
         )
     except (ContractError, OSError, ValueError) as exc:
         print(json.dumps({"status": "publication_rejected", "error": str(exc)}, ensure_ascii=False))
