@@ -88,11 +88,11 @@ def _environment(root):
         config['initial_state']
     )
     _reidentify_paper(config, 'execution_config')
-    return config, paper_root, action_root, market_root, review_path
+    return config, paper_root, action_root, market_root, review_path, v5
 
 
 def test_v3_config_store_requires_issuer_review_and_isolated_version(tmp_path):
-    config, paper_root, action_root, market_root, review_path = _environment(tmp_path)
+    config, paper_root, action_root, market_root, review_path, _ = _environment(tmp_path)
     risk = _risk(config)
     store = ExecutionConfigV3Store(
         paper_root, action_root=action_root, market_root=market_root,
@@ -196,7 +196,7 @@ def _publish_session(config, risk, weight, paper_root, action_root, market_root,
 
 
 def test_v3_paper_chain_accrues_sale_tax_then_debits_next_session(tmp_path):
-    config, paper_root, action_root, market_root, review_path = _environment(tmp_path)
+    config, paper_root, action_root, market_root, review_path, _ = _environment(tmp_path)
     prior = None
     results = []
     states = []

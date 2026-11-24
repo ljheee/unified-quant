@@ -16,8 +16,10 @@ from ..contracts.model_layer import model_manifest_identities
 from ..errors import ContractError
 from ..execution.stores import (
     ExecutionConfigV2Store, ExecutionResultV2Store, OrderPlanV2Store,
-    PaperPortfolioStateV2Store,
+    PaperPortfolioStateV2Store, ExecutionConfigV3Store, ExecutionResultV3Store,
+    OrderPlanV3Store, PaperPortfolioStateV3Store,
 )
+from ..execution.market_dataset_publisher import MarketDatasetPublisher
 from ..portfolio.builder import TargetWeightStore
 from ..research_chain.owning_contracts import BacktestMarketDatasetStore
 from .metrics import session_dates
@@ -32,12 +34,23 @@ _ACCOUNT_FIELDS = {
     "holdings_value_cny": ("holdings_value", "holdings_value_cny"),
     "portfolio_value_cny": ("portfolio_value", "portfolio_value_cny"),
 }
+_V5_ACCOUNT_FIELDS = {
+    **_ACCOUNT_FIELDS,
+    "dividend_tax_payable_cny": ("dividend_tax_payable", "dividend_tax_payable_cny"),
+    "spendable_cash_cny": ("spendable_cash", "spendable_cash_cny"),
+    "total_dividend_tax_cny": ("__cumulative_tax__", "total_dividend_tax_cny"),
+    "opening_tax_debit_cny": ("__opening_tax_debit__", "opening_tax_debit_cny"),
+    "sale_day_tax_accrual_cny": ("__sale_day_tax_accrual__", "sale_day_tax_accrual_cny"),
+}
 
 
-def _account_budget(values: dict) -> dict[str, float]:
-    expected = {f"maximum_{name}_gap" for name in _ACCOUNT_FIELDS}
+def _account_budget(values: dict, *, fields: dict = _ACCOUNT_FIELDS) -> dict[str, float]:
+    expected = {f"maximum_{name}_gap" for name in fields}
     if not isinstance(values, dict) or set(values) != expected:
-        raise ContractError("v4 paper reconciliation requires five account budgets")
+        raise ContractError(
+            "v4 paper reconciliation requires five account budgets"
+            if len(fields) == 5 else "v5 paper reconciliation requires ten account budgets"
+        )
     output = {}
     for name, value in values.items():
         try:
@@ -67,6 +80,7 @@ def _event_rows(frame: pd.DataFrame, *, start: str, end: str) -> tuple[list[dict
         "dividend_coverage", "rights_issue_coverage", "rights_issue_exclusion",
         "special_action_coverage", "special_action_exclusion",
         "dividend_resolution_coverage",
+        "pure_share_cash_coverage",
     })]
     reviewed = review_rows[ACTION_EVENT_COLUMNS].astype(object).where(
         pd.notna(review_rows[ACTION_EVENT_COLUMNS]), None,
@@ -90,12 +104,13 @@ def _same_action_inputs(
         raise ContractError("v4 paper and backtest corporate-action inputs differ")
 
 
-def compare_published_v4_paper_backtest_window(
+def _compare_published_paper_backtest_window(
     *, backtest_root: Path, backtest_generation: str,
     paper_root: Path, paper_pairs: list[dict[str, str]],
     paper_action_root: Path, paper_market_root: Path,
     fill_budget: dict, account_budget: dict,
     target_root: Path | None = None,
+    backtest_version: int = 4, tax_review_path: Path | None = None,
 ) -> dict:
     """Compare one continuous paper result/state pair per backtest decision.
 
@@ -106,10 +121,14 @@ def compare_published_v4_paper_backtest_window(
     backtest_root, paper_root = Path(backtest_root), Path(paper_root)
     action_root, market_root = Path(paper_action_root), Path(paper_market_root)
     target_root = Path(target_root or backtest_root)
-    fills_policy, account_policy = _budget(fill_budget), _account_budget(account_budget)
+    account_fields = _V5_ACCOUNT_FIELDS if backtest_version == 5 else _ACCOUNT_FIELDS
+    fills_policy = _budget(fill_budget)
+    account_policy = _account_budget(account_budget, fields=account_fields)
     backtest, config, artifacts = _verified_result(backtest_root, backtest_generation)
-    if backtest["contract_version"] != 4:
-        raise ContractError("v4 paper reconciliation requires a v4 backtest")
+    if backtest["contract_version"] != backtest_version:
+        raise ContractError(
+            f"paper reconciliation requires a v{backtest_version} backtest"
+        )
     calendar_binding = config["calendar_binding"]
     calendar = BacktestMarketDatasetStore(backtest_root).read_frame(
         calendar_binding["generation_id"], calendar_binding["checksum_sha256"],
@@ -133,15 +152,51 @@ def compare_published_v4_paper_backtest_window(
         if decision not in sessions or sessions.index(decision) + 1 >= len(sessions):
             raise ContractError("v4 backtest decision has no following execution session")
         expected_pairs.add((sessions[sessions.index(decision) + 1], decision))
-    results = ExecutionResultV2Store(paper_root, action_root=action_root, market_root=market_root)
-    plans = OrderPlanV2Store(paper_root, action_root=action_root, market_root=market_root)
-    configs = ExecutionConfigV2Store(paper_root, action_root=action_root, market_root=market_root)
-    states = PaperPortfolioStateV2Store(paper_root, action_root=action_root, market_root=market_root)
+    if backtest_version == 5:
+        if tax_review_path is None:
+            raise ContractError("v5 paper reconciliation requires issuer tax review")
+        common = dict(
+            action_root=action_root, market_root=market_root,
+            tax_review_path=Path(tax_review_path),
+        )
+        results = ExecutionResultV3Store(paper_root, **common)
+        plans = OrderPlanV3Store(paper_root, **common)
+        configs = ExecutionConfigV3Store(paper_root, **common)
+        states = PaperPortfolioStateV3Store(paper_root, **common)
+    else:
+        common = dict(action_root=action_root, market_root=market_root)
+        results = ExecutionResultV2Store(paper_root, **common)
+        plans = OrderPlanV2Store(paper_root, **common)
+        configs = ExecutionConfigV2Store(paper_root, **common)
+        states = PaperPortfolioStateV2Store(paper_root, **common)
     equity = artifacts["equity_curve"].copy()
     equity_dates = session_dates(equity["date"].tolist(), label="v4 backtest equity")
     if equity_dates != sessions:
         raise ContractError("v4 backtest equity does not cover its governed calendar")
     equity.index = equity_dates
+    cumulative_tax: dict[str, float] = {}
+    tax_flows: dict[str, dict[str, float]] = {}
+    if backtest_version == 5:
+        ledger = artifacts["dividend_tax_ledger"]
+        if list(ledger.columns) != [
+            "date", "instrument", "event", "tax_cny", "cash_delta_cny",
+            "payable_after_cny",
+        ]:
+            raise ContractError("v5 backtest tax ledger has invalid columns")
+        accrued = ledger.loc[ledger["event"].eq("sale_day_tax_accrual")]
+        accrued_by_day = accrued.groupby("date")["tax_cny"].sum().to_dict()
+        debit = ledger.loc[ledger["event"].eq("prior_session_tax_debit")]
+        debit_by_day = debit.groupby("date")["cash_delta_cny"].sum().to_dict()
+        running = 0.
+        for day in sessions:
+            running = round(running + float(accrued_by_day.get(day, 0.)), 2)
+            cumulative_tax[day] = running
+            tax_flows[day] = {
+                "opening_tax_debit_cny": -float(debit_by_day.get(day, 0.)),
+                "sale_day_tax_accrual_cny": float(accrued_by_day.get(day, 0.)),
+            }
+        if abs(running - float(backtest["summary_metrics"]["total_dividend_tax_cny"])) > 1e-6:
+            raise ContractError("v5 backtest cumulative tax differs from summary")
     fills = artifacts["fills"].reset_index(drop=True)
     fill_pairs = set(zip(
         session_dates(fills["date"].tolist(), label="v4 backtest fill date"),
@@ -190,8 +245,20 @@ def compare_published_v4_paper_backtest_window(
                 or state["execution_result_binding"]["manifest_digest_sha256"]
                 != result["manifest_digest_sha256"]):
             raise ContractError("v4 paper state does not bind its execution result")
-        if paper_config["corporate_action_model"] != config["corporate_action_model"]:
+        paper_model = dict(paper_config["corporate_action_model"])
+        if backtest_version == 5:
+            if paper_model.pop("cash_amount_basis", None) != "issuer_reviewed_gross":
+                raise ContractError("v5 paper cash basis is not issuer-reviewed gross")
+        if paper_model != config["corporate_action_model"]:
             raise ContractError("v4 paper and backtest corporate-action models differ")
+        if backtest_version == 5:
+            if (paper_config["dividend_tax_review_binding"]
+                    != config["dividend_tax_review_binding"]
+                    or paper_config["dividend_tax_account_model"]
+                    != config["dividend_tax_account_model"]
+                    or paper_config["execution_facts_binding"]
+                    != config["execution_facts_binding"]):
+                raise ContractError("v5 paper and backtest tax review or facts differ")
         if decision == expected[0]:
             first_config = paper_config
         if first_action is None:
@@ -203,10 +270,19 @@ def compare_published_v4_paper_backtest_window(
             budget=fills_policy,
         )
         account = {}
-        for name, (back_field, paper_field) in _ACCOUNT_FIELDS.items():
+        for name, (back_field, paper_field) in account_fields.items():
             try:
-                back_value = float(equity.loc[execution, back_field])
-                paper_value = float(state[paper_field])
+                if back_field == "__cumulative_tax__":
+                    back_value = cumulative_tax[execution]
+                elif back_field in {"__opening_tax_debit__", "__sale_day_tax_accrual__"}:
+                    back_value = tax_flows[execution][name]
+                else:
+                    back_value = float(equity.loc[execution, back_field])
+                paper_value = float(
+                    result[paper_field] if back_field in {
+                        "__opening_tax_debit__", "__sale_day_tax_accrual__",
+                    } else state[paper_field]
+                )
             except (KeyError, TypeError, ValueError) as exc:
                 raise ContractError(f"v4 paper account field {name} is missing or invalid") from exc
             if not math.isfinite(back_value) or not math.isfinite(paper_value):
@@ -242,7 +318,7 @@ def compare_published_v4_paper_backtest_window(
         prior = previous["source_bindings"]["paper_portfolio_state"]
         if (current["paper_state_mode"] != "continuation"
                 or current["source_bindings"]["previous_paper_state"] != {
-                    "family": "paper_portfolio_state_v2",
+                    "family": f"paper_portfolio_state_v{3 if backtest_version == 5 else 2}",
                     "generation_id": prior["generation_id"],
                     "manifest_digest_sha256": prior["manifest_digest_sha256"],
                 }):
@@ -256,6 +332,16 @@ def compare_published_v4_paper_backtest_window(
             or abs(float(first_equity["cash_receivable"])) > 1e-6
             or abs(float(first_equity["share_receivable_value"])) > 1e-6):
         raise ContractError("v4 paper and backtest opening accounts are not comparable")
+    if backtest_version == 5:
+        first_equity_tax = float(first_equity["dividend_tax_payable"])
+        if first_equity_tax != 0.:
+            raise ContractError("v5 paper comparison must start without tax payable")
+        price_binding = MarketDatasetPublisher(market_root).build_set_binding(
+            "bars_daily_v2", window_start=pd.Timestamp(sessions[0]).date(),
+            window_end=pd.Timestamp(sessions[-1]).date(),
+        )
+        if config["price_source_binding"] != price_binding:
+            raise ContractError("v5 paper and backtest price sources differ")
     _same_action_inputs(
         backtest_root, action_root, config["corporate_action_binding"], first_action,
         start=expected[0], end=daily[-1]["execution_date"],
@@ -271,7 +357,7 @@ def compare_published_v4_paper_backtest_window(
     }
     account_metrics = {
         name: max(item["account"][name]["absolute_gap"] for item in daily)
-        for name in _ACCOUNT_FIELDS
+        for name in account_fields
     }
     within = (
         fill_metrics["unmatched_orders"] <= fills_policy["maximum_unmatched_orders"]
@@ -281,10 +367,10 @@ def compare_published_v4_paper_backtest_window(
         <= fills_policy["maximum_execution_price_gap_bps"]
         and fill_metrics["fee_gap_cny"] <= fills_policy["maximum_fee_gap_cny"]
         and all(account_metrics[name] <= account_policy[f"maximum_{name}_gap"]
-                for name in _ACCOUNT_FIELDS)
+                for name in account_fields)
     )
     return {
-        "profile": "paper_backtest_v4_account_difference_v1",
+        "profile": f"paper_backtest_v{backtest_version}_account_difference_v1",
         "scope": "deterministic_simulation_difference_only",
         "backtest": {"generation_id": backtest_generation,
                      "manifest_digest_sha256": backtest["manifest_digest_sha256"]},
@@ -295,3 +381,39 @@ def compare_published_v4_paper_backtest_window(
         "budget_status": "within_declared_budget" if within else "exceeds_declared_budget",
         "daily": daily,
     }
+
+
+def compare_published_v4_paper_backtest_window(
+    *, backtest_root: Path, backtest_generation: str,
+    paper_root: Path, paper_pairs: list[dict[str, str]],
+    paper_action_root: Path, paper_market_root: Path,
+    fill_budget: dict, account_budget: dict,
+    target_root: Path | None = None,
+) -> dict:
+    """Compare a reviewed v4 backtest with its continuous v2 paper account."""
+    return _compare_published_paper_backtest_window(
+        backtest_root=backtest_root, backtest_generation=backtest_generation,
+        paper_root=paper_root, paper_pairs=paper_pairs,
+        paper_action_root=paper_action_root, paper_market_root=paper_market_root,
+        fill_budget=fill_budget, account_budget=account_budget,
+        target_root=target_root,
+    )
+
+
+def compare_published_v5_paper_backtest_window(
+    *, backtest_root: Path, backtest_generation: str,
+    paper_root: Path, paper_pairs: list[dict[str, str]],
+    paper_action_root: Path, paper_market_root: Path,
+    tax_review_path: Path,
+    fill_budget: dict, account_budget: dict,
+    target_root: Path | None = None,
+) -> dict:
+    """Compare v5 and v3 accounts with the same reviewed tax and fact inputs."""
+    return _compare_published_paper_backtest_window(
+        backtest_root=backtest_root, backtest_generation=backtest_generation,
+        paper_root=paper_root, paper_pairs=paper_pairs,
+        paper_action_root=paper_action_root, paper_market_root=paper_market_root,
+        fill_budget=fill_budget, account_budget=account_budget,
+        target_root=target_root, backtest_version=5,
+        tax_review_path=tax_review_path,
+    )

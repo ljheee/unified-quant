@@ -1,6 +1,6 @@
 # Training Evaluation Diagnostics
 
-> Current behavior reference. Last checked: `2026-11-24` against the worktree based on HEAD `09338f6edbd238a4e94454d81e007d530b45724e`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-25` for v5 paper/backtest reconciliation against the worktree based on HEAD `ad54efe12236e0713cde948266c6a9698469b693`. Earlier paths retain their recorded verification; live-source and release certification remain separate.
 
 This subsystem adds recomputable research diagnostics and a fixed walk-forward
 protocol for the trading-grade training plan. Its metric readers consume
@@ -67,9 +67,17 @@ order gate. This is additional evidence, not a production approval.
   the multi-fold reader does not re-execute the upstream research runs.
 - `scripts/run_backtest_stress.py`, `evaluation/stress.py`: externally reviewed
   v3 cost/capital replays and recomputable `backtest_stress.v1` diagnostics.
-- `scripts/reconcile_paper_backtest.py`, `evaluation/paper_reconciliation.py`:
-  one-session or complete-window paper/v3 fill differences under an explicit
-  five-part budget.
+- `scripts/reconcile_paper_backtest.py`, `evaluation/paper_reconciliation.py`,
+  `evaluation/paper_v4_reconciliation.py`: one-session or complete-window
+  paper/v3 fill differences under an explicit five-part budget; v2-paper/v4
+  and v3-paper/v5 backtest account differences use owning readers and separate
+  five- or ten-field balance budgets. The v5 report additionally compares
+  sale-day tax accrual, next-session debit, tax payable, spendable cash and cumulative tax against the verified
+  backtest tax ledger. It requires the same issuer review, execution facts,
+  governed bars, event terms and target weights, and rechecks consecutive
+  paper state bindings. `--account-version 5` and
+  `--paper-tax-review-json` select this route; the v4 CLI default is retained.
+  Differences are deterministic simulation diagnostics, not quality approval.
 - `scripts/evaluate_portfolio_exposures.py`, `evaluation/exposures.py`:
   read-only actual-holdings concentration, industry and prior-turnover
   diagnostics for a reviewed v3/v4/v5 backtest. V5 subtracts unpaid dividend
@@ -608,6 +616,14 @@ symlink guard protects report paths, artifacts and lock; a symlinked ancestor or
 store-root alias is supported.
 
 ## Verification and Remaining Scope
+
+For the v5 backtest/v3 paper account comparison, the worktree based on
+`ad54efe12236e0713cde948266c6a9698469b693` passed
+`.venv/bin/python -m pytest tests/test_paper_v5_reconciliation.py tests/test_paper_v4_reconciliation.py -q --tb=short`
+with 7 passed, and `.venv/bin/python -m pytest` with 1,989 passed,
+43 skipped and 389 warnings (371.90 seconds). These checks use synthetic
+owning-store artifacts and test review keys. They do not establish a real
+annual account comparison or release certification.
 
 The factor screening CLI reads one published factor partition per trading
 session, a published label generation and a whole-window published calendar.

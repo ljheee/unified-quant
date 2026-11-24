@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare reviewed v1/v3 fills or v2/v4 paper accounts and backtests."""
+"""Compare reviewed fills or v2/v4 and v3/v5 paper/backtest accounts."""
 from __future__ import annotations
 
 import argparse
@@ -10,7 +10,10 @@ from uq.errors import ContractError
 from uq.evaluation.paper_reconciliation import (
     compare_published_execution, compare_published_execution_window,
 )
-from uq.evaluation.paper_v4_reconciliation import compare_published_v4_paper_backtest_window
+from uq.evaluation.paper_v4_reconciliation import (
+    compare_published_v4_paper_backtest_window,
+    compare_published_v5_paper_backtest_window,
+)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -29,7 +32,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--paper-action-root', type=Path, help='v4 paper action and facts store')
     parser.add_argument('--paper-market-root', type=Path, help='v4 paper market store')
     parser.add_argument('--account-budget-json', type=Path,
-                        help='five explicit account-balance gap budgets for v4')
+                        help='five v4 or ten v5 explicit account gap budgets')
+    parser.add_argument('--account-version', type=int, choices=(4, 5), default=4,
+                        help='account comparison version for --paper-pairs-json')
+    parser.add_argument('--paper-tax-review-json', type=Path,
+                        help='issuer review document required for v5 account comparison')
     args = parser.parse_args(argv)
     try:
         budget = json.loads(args.budget_json.read_text(encoding='utf-8'))
@@ -43,7 +50,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ContractError('v4 comparison requires paper action/market roots and account budget')
             pairs = json.loads(args.paper_pairs_json.read_text(encoding='utf-8'))
             account_budget = json.loads(args.account_budget_json.read_text(encoding='utf-8'))
-            report = compare_published_v4_paper_backtest_window(
+            account_inputs = dict(
                 backtest_root=args.backtest_root,
                 backtest_generation=args.backtest_generation,
                 paper_root=args.paper_root, paper_pairs=pairs,
@@ -52,6 +59,14 @@ def main(argv: list[str] | None = None) -> int:
                 target_root=args.target_root, fill_budget=budget,
                 account_budget=account_budget,
             )
+            if args.account_version == 5:
+                if args.paper_tax_review_json is None:
+                    raise ContractError('v5 comparison requires --paper-tax-review-json')
+                report = compare_published_v5_paper_backtest_window(
+                    **account_inputs, tax_review_path=args.paper_tax_review_json,
+                )
+            else:
+                report = compare_published_v4_paper_backtest_window(**account_inputs)
         elif args.paper_generations_json is not None:
             generations = json.loads(args.paper_generations_json.read_text(encoding='utf-8'))
             report = compare_published_execution_window(

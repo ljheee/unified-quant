@@ -31,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _stage(root):
-    config, paper_root, action_root, market_root, review_path = _environment(root)
+    config, paper_root, action_root, market_root, review_path, backtest_config = _environment(root)
     action = config['corporate_action_binding']
     calendar = config['action_calendar_binding']
     market = PublishedPaperV5MarketData(
@@ -109,7 +109,7 @@ def _stage(root):
             'paper_portfolio_state',
         )
     }
-    return adapter, portfolio, qualities
+    return adapter, portfolio, qualities, backtest_config, review_path
 
 
 def _run(adapter, portfolio, qualities, root):
@@ -130,7 +130,7 @@ def _run(adapter, portfolio, qualities, root):
 
 
 def test_v5_stage_publishes_continuous_tax_chain_and_retries(tmp_path):
-    adapter, portfolio, qualities = _stage(tmp_path)
+    adapter, portfolio, qualities, _, _ = _stage(tmp_path)
     result = _run(adapter, portfolio, qualities, tmp_path)
     assert len(result.bindings) == 20
     assert all('-v3/' in row['physical_path'] for row in result.bindings)
@@ -146,7 +146,7 @@ def test_v5_stage_publishes_continuous_tax_chain_and_retries(tmp_path):
 
 
 def test_v5_stage_rejects_wrong_review_before_publication(tmp_path):
-    adapter, portfolio, qualities = _stage(tmp_path)
+    adapter, portfolio, qualities, _, _ = _stage(tmp_path)
     adapter.template['dividend_tax_review_binding']['review_sha256'] = 'f' * 64
     with pytest.raises(ContractError, match='issuer review differs'):
         _run(adapter, portfolio, qualities, tmp_path)
