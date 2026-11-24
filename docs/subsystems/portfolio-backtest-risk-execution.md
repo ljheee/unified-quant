@@ -1,6 +1,6 @@
 # Portfolio, Backtest, Risk Control Plane, and Paper Execution
 
-> Current behavior reference. Last checked: `2026-11-24` against the worktree based on HEAD `0bc863c4540fdabd3385f4b8db3495df9ff67a69`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-25` against the worktree based on HEAD `5f6ad2401853949c00ecdcdc3306f3dbcdea8b54`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
 
 ## Responsibilities and Boundaries
 
@@ -323,6 +323,13 @@ cover gross-cash claims, cross-session sale tax, next-session debit, listing,
 insufficient cash and rehashed input rejection. This component is a session
 building block; the four v3 paper publishers, signed state chain, and v5
 paper/backtest reconciliation are still to be implemented.
+The separate `execution_config`, `order_plan`, `execution_result` and
+`paper_portfolio_state` v3 schemas now reserve issuer-review binding, gross
+cash semantics, tax debit/accrual and a tax-adjusted NAV. Contract validation
+checks review/panel identity, a zero-holding initial account, tax snapshot
+checksums, payable/cash arithmetic and preservation of v1/v2 reads. The v4
+paper template schema declares the same account model. These contracts have
+no v3 owning publisher or research request route yet; v9/v10 still publish v2.
 `open_portfolio_session` applies those deltas to spendable cash and day-open
 holdings: prior-session buy locks expire, newly listed bonus shares have zero
 incremental acquisition cost, and their shares are locked for the listing

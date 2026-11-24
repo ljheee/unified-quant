@@ -1,6 +1,6 @@
 # Model Layer (Labels, Features, Dataset, Qlib, Training, Prediction)
 
-> Current behavior reference. Last checked: `2026-11-24` against the uncommitted worktree based on HEAD `0eb72499c23082e6081f869fdc2fe166691521b6`. Synthetic regressions cover the code paths described below; the retrospective annual sample has separate local readback evidence, while release certification remains separate.
+> Current behavior reference. Last checked: `2026-11-25` for paper contract dispatch against the worktree based on HEAD `5f6ad2401853949c00ecdcdc3306f3dbcdea8b54`. Earlier model paths retain their recorded verification; the retrospective annual sample has separate local readback evidence, while release certification remains separate.
 
 ## Responsibilities and Boundaries
 
@@ -33,6 +33,13 @@ accepted-model family and cannot replace the quality decisions above.
 | Accepted-factor index (read side) | `src/uq/models/accepted_store.py:14` `AcceptedFactorIndexRuntime` |
 
 Contract schemas live in `config/schemas/contracts/*.json`; manifests for canonical-v2 and factor manifest v1/v2 live in `config/schemas/manifests/`.
+
+Paper manifest dispatch in `contracts/model_layer.py` now accepts v3 config,
+plan, result and state schemas alongside v1/v2. The v3 state contract checks
+issuer-review lineage, dividend-tax snapshot structure/checksum, payable,
+spendable cash and tax-adjusted NAV; the v4 paper template requires empty
+initial holdings because no reviewed acquisition-lot import exists. This is
+contract validation only: the paper v3 stores and research route are pending.
 
 ## Primary Runtime Paths
 

@@ -128,3 +128,11 @@ def test_paper_tax_direct_review_rejects_malformed_bonus_terms(tmp_path):
                 panel_checksum_sha256=action.panel_checksum_sha256,
                 tax_review=review,
             )
+
+
+def test_paper_tax_snapshot_does_not_expose_mutable_review_binding(tmp_path):
+    action, tax, _kwargs = _bound_books(tmp_path)
+    _close_pair(action, tax, DAYS[0], before={}, after={}, cash=10000.)
+    snapshot = tax.snapshot()
+    snapshot['dividend_tax_review_binding']['review_sha256'] = 'f' * 64
+    assert tax.snapshot()['dividend_tax_review_binding'] == action.tax_review_binding

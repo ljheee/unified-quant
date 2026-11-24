@@ -78,7 +78,10 @@ _QUALITY_BOUND_FIELDS = {
     "qlib_init_receipt": {"quality_report_checksum_sha256", "resolved_provider_uri_sha256", "cache_root"},
     "prediction_set": {"quality_report_checksum_sha256"},
 }
-_MODEL_CONTRACT_FAMILIES = {*_SCHEMA_NAMES, "model_quality_report", "paper_execution_template_v2", "paper_execution_template_v3"}
+_MODEL_CONTRACT_FAMILIES = {
+    *_SCHEMA_NAMES, "model_quality_report", "paper_execution_template_v2",
+    "paper_execution_template_v3", "paper_execution_template_v4",
+}
 _RESEARCH_SCHEMA_NAMES = {
     "research_run_request",
     "research_run_request_v2",
@@ -242,8 +245,8 @@ def initial_state_provenance_sha256(initial_state: Mapping[str, Any]) -> str:
 
 def _validate_paper_execution_bindings(payload: dict[str, Any], *, schema_name: str) -> None:
     version = payload.get("contract_version")
-    state_family = "paper_portfolio_state_v2" if version == 2 else "paper_portfolio_state_v1"
-    result_family = "execution_result_v2" if version == 2 else "execution_result_v1"
+    state_family = f"paper_portfolio_state_v{version}"
+    result_family = f"execution_result_v{version}"
     required_families = {
         "target_weights_binding": "target_weights_v1",
         "risk_decision_binding": "risk_decision_v1",
@@ -266,6 +269,13 @@ def _validate_paper_execution_bindings(payload: dict[str, Any], *, schema_name: 
     result = payload.get("execution_result_binding")
     if isinstance(result, dict) and result.get("family") != result_family:
         raise ContractError(f"paper execution result must bind {result_family}")
+    if version == 3:
+        review = payload["dividend_tax_review_binding"]
+        panel = payload["corporate_action_binding"]
+        if (review["event_panel_generation_id"] != panel["dataset_generation_id"]
+                or review["event_panel_checksum_sha256"] != panel["data_checksum_sha256"]
+                or review["account_class"] != payload["dividend_tax_account_model"]["account_class"]):
+            raise ContractError("paper v3 tax review differs from action panel or account class")
     if schema_name == "execution_config" and payload.get("state_mode") == "initial":
         # cr.md U13: recompute the provenance from the declared initial state
         # content so the hash is a commitment, not an existence-only claim.
@@ -276,41 +286,86 @@ def _validate_paper_execution_bindings(payload: dict[str, Any], *, schema_name: 
             )
 
 
-def _validate_paper_v2_state_accounting(payload: dict[str, Any]) -> None:
+def _validate_paper_state_accounting(payload: dict[str, Any]) -> None:
+    version = payload["contract_version"]
     snapshot = payload["action_book_snapshot"]
     panel = payload["corporate_action_binding"]
     if (snapshot["event_panel_generation_id"] != panel["dataset_generation_id"]
             or snapshot["event_panel_checksum_sha256"] != panel["data_checksum_sha256"]
             or snapshot["last_closed_session"] != payload["state_date"]):
-        raise ContractError("paper v2 state action book does not bind its panel and state date")
+        raise ContractError(f"paper v{version} state action book does not bind its panel and state date")
     snapshot_payload = {key: value for key, value in snapshot.items() if key != "checksum_sha256"}
     if snapshot["checksum_sha256"] != sha256_json(snapshot_payload):
-        raise ContractError("paper v2 state action book checksum mismatch")
+        raise ContractError(f"paper v{version} state action book checksum mismatch")
     for event in payload["corporate_action_ledger"]:
         if (event["date"] != payload["state_date"]
                 or snapshot["record_shares"].get(event["event_id"])
                 != event["eligible_record_shares"]):
-            raise ContractError("paper v2 state action ledger does not match closed entitlements")
+            raise ContractError(f"paper v{version} state action ledger does not match closed entitlements")
     if not math.isclose(
         sum(snapshot["cash_receivables"].values()), payload["cash_receivable_cny"],
         rel_tol=0.0, abs_tol=1e-6,
     ):
-        raise ContractError("paper v2 state cash receivables do not reconcile")
+        raise ContractError(f"paper v{version} state cash receivables do not reconcile")
     if sum(snapshot["stock_receivables"].values()) != payload["stock_receivable_shares"]:
-        raise ContractError("paper v2 state stock receivables do not reconcile")
+        raise ContractError(f"paper v{version} state stock receivables do not reconcile")
     stock_shares = payload["stock_receivable_shares"]
     stock_value = payload["stock_receivable_value_cny"]
     if (stock_shares == 0 and stock_value != 0) or (stock_shares > 0 and stock_value <= 0):
-        raise ContractError("paper v2 state stock receivable value is inconsistent with shares")
+        raise ContractError(f"paper v{version} state stock receivable value is inconsistent with shares")
     if payload["row_count"] == 0 and payload["holdings_value_cny"] != 0:
-        raise ContractError("paper v2 state empty holdings have nonzero market value")
+        raise ContractError(f"paper v{version} state empty holdings have nonzero market value")
+    tax_payable = 0.0
+    if payload["contract_version"] == 3:
+        from ..backtest.dividend_tax import DomesticIndividualDividendTaxBook
+
+        tax = payload["dividend_tax_book_snapshot"]
+        review = payload["dividend_tax_review_binding"]
+        if (snapshot["dividend_tax_review_binding"] != review
+                or tax["dividend_tax_review_binding"] != review
+                or tax["event_panel_generation_id"] != panel["dataset_generation_id"]
+                or tax["event_panel_checksum_sha256"] != panel["data_checksum_sha256"]
+                or tax["last_closed_session"] != payload["state_date"]):
+            raise ContractError("paper v3 tax state does not bind review, panel and date")
+        tax_payload = {key: value for key, value in tax.items() if key != "checksum_sha256"}
+        if tax["checksum_sha256"] != sha256_json(tax_payload):
+            raise ContractError("paper v3 tax state checksum mismatch")
+        tax_book = DomesticIndividualDividendTaxBook.from_snapshot(
+            tax["dividend_tax_book_state"]
+        )
+        tax_state = tax_book.snapshot()
+        if (tax_state["state_version"] != 3
+                or tax_state["last_day"] is not None
+                and tax_state["last_day"] > payload["state_date"]):
+            raise ContractError("paper v3 tax lots are newer than state or use an old version")
+        tax_payable = payload["dividend_tax_payable_cny"]
+        if (tax_payable > payload["total_dividend_tax_cny"] + 1e-8
+                or not math.isclose(tax_payable, tax["payable_cny"], rel_tol=0.0, abs_tol=1e-6)
+                or not math.isclose(payload["total_dividend_tax_cny"], tax["total_tax_cny"],
+                                    rel_tol=0.0, abs_tol=1e-6)
+                or not math.isclose(payload["spendable_cash_cny"], payload["cash"] - tax_payable,
+                                    rel_tol=0.0, abs_tol=1e-6)
+                or payload["spendable_cash_cny"] < 0):
+            raise ContractError("paper v3 tax cash and payable do not reconcile")
+        for row in payload["dividend_tax_ledger"]:
+            if row["date"] != payload["state_date"]:
+                raise ContractError("paper v3 tax ledger date differs from state")
+            if row["event"] == "prior_session_tax_debit":
+                if (row["instrument"] != "" or row["tax_cny"] != 0
+                        or row["cash_delta_cny"] >= 0
+                        or row["payable_after_cny"] != 0):
+                    raise ContractError("paper v3 tax debit ledger is invalid")
+            elif (row["instrument"] == "" or row["tax_cny"] <= 0
+                  or row["cash_delta_cny"] != 0):
+                raise ContractError("paper v3 tax accrual ledger is invalid")
     accounted_value = (
         payload["cash"] + payload["cash_receivable_cny"]
         + payload["stock_receivable_value_cny"] + payload["holdings_value_cny"]
+        - tax_payable
     )
     if not math.isclose(accounted_value, payload["portfolio_value_cny"],
                         rel_tol=0.0, abs_tol=1e-6):
-        raise ContractError("paper v2 state NAV does not reconcile")
+        raise ContractError(f"paper v{version} state NAV does not reconcile")
 
 
 def _validate_paper_execution_state_transition(payload: dict[str, Any]) -> None:
@@ -413,7 +468,8 @@ def validate_model_contract(schema_name: str, payload: dict[str, Any]) -> None:
         return
     if schema_name == "model_quality_report":
         validate_contract("model_quality_report.v2.json", payload)
-    elif schema_name in {"paper_execution_template_v2", "paper_execution_template_v3"}:
+    elif schema_name in {"paper_execution_template_v2", "paper_execution_template_v3",
+                         "paper_execution_template_v4"}:
         validate_contract(f"{schema_name}.json", payload)
     elif schema_name == "backtest_config_v2":
         validate_contract("backtest_config.v2.json", payload)
@@ -430,8 +486,8 @@ def validate_model_contract(schema_name: str, payload: dict[str, Any]) -> None:
         validate_contract("benchmark_weight_panel.v1.json", payload)
     elif schema_name == "feature_preprocessing_v2":
         validate_contract("feature_preprocessing.v2.json", payload)
-    elif schema_name in _PAPER_EXECUTION_FAMILIES and payload.get("contract_version") == 2:
-        validate_contract(f"{schema_name}.v2.json", payload)
+    elif schema_name in _PAPER_EXECUTION_FAMILIES and payload.get("contract_version") in {2, 3}:
+        validate_contract(f"{schema_name}.v{payload['contract_version']}.json", payload)
     elif schema_name in _SCHEMA_NAMES:
         validate_contract(f"{schema_name}.v1.json", payload)
     else:
@@ -832,6 +888,7 @@ class ModelContractLoader:
                     "research_run_request_v8", "research_run_request_v9",
                     "research_run_request_v10",
                     "paper_execution_template_v2", "paper_execution_template_v3",
+                    "paper_execution_template_v4",
                 }
                 else f"{schema_name}.v1.json"
             )
@@ -920,7 +977,16 @@ class ModelContractLoader:
             raise ContractError(f"unknown model contract family: {schema_name}")
         _reject_non_finite(payload)
         validate_model_contract(schema_name, payload)
-        if schema_name in {"paper_execution_template_v2", "paper_execution_template_v3"}:
+        if schema_name in {"paper_execution_template_v2", "paper_execution_template_v3",
+                           "paper_execution_template_v4"}:
+            if schema_name == "paper_execution_template_v4":
+                review = payload["dividend_tax_review_binding"]
+                panel = payload["corporate_action_binding"]
+                if (review["event_panel_generation_id"] != panel["dataset_generation_id"]
+                        or review["event_panel_checksum_sha256"] != panel["data_checksum_sha256"]
+                        or review["account_class"]
+                        != payload["dividend_tax_account_model"]["account_class"]):
+                    raise ContractError("paper v4 template tax review differs from action panel")
             return
         if schema_name in _PAPER_EXECUTION_FAMILIES:
             expected_generation, expected_digest = paper_execution_identities(
@@ -939,8 +1005,8 @@ class ModelContractLoader:
                 _validate_paper_execution_transition_mode(payload)
             if schema_name == "paper_portfolio_state":
                 _validate_paper_execution_state_transition(payload)
-                if payload.get("contract_version") == 2:
-                    _validate_paper_v2_state_accounting(payload)
+                if payload.get("contract_version") in {2, 3}:
+                    _validate_paper_state_accounting(payload)
             return
         if schema_name in {"accepted_factor_index_query", "accepted_factor_index_response", "model_quality_report"}:
             if schema_name == "model_quality_report":

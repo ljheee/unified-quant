@@ -234,7 +234,7 @@ class PaperDomesticIndividualTaxBook:
             'record_version': 1, 'kind': 'paper_v5_domestic_individual_tax_book',
             'event_panel_generation_id': action.panel_generation_id,
             'event_panel_checksum_sha256': action.panel_checksum_sha256,
-            'dividend_tax_review_binding': action.tax_review_binding,
+            'dividend_tax_review_binding': dict(action.tax_review_binding),
             'last_closed_session': self.last_closed_session,
             'dividend_tax_book_state': self.book.snapshot(),
             'payable_cny': self.payable_cny, 'total_tax_cny': self.total_tax_cny,

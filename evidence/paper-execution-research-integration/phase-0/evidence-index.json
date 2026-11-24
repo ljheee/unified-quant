@@ -172,7 +172,7 @@
     },
     {
       "path": "src/uq/contracts/model_layer.py",
-      "sha256": "862c6f0dc3327d4ce28c3e8790573ae1f38c6f959db0f2276e316fefdf369350"
+      "sha256": "5780d202f90a4ba431d191efbcca1db85c2c2c7176eb8c2955a88d73847f2ce2"
     },
     {
       "path": "src/uq/research_chain/contracts.py",

@@ -65,6 +65,9 @@ an external test-key decision-provider command, observed checkout fingerprints,
 the real resolver, and a reviewed risk policy (`tests/test_research_v9_full_execute.py`).
 Historical-input execution and independent production quality authorization
 remain unverified.
+The separate paper template v4 schema now defines the domestic-individual tax
+account and issuer-reviewed gross cash binding. No research request selects it
+yet; v9/v10 continue to require template v3 and v2 paper stores.
 `tests/test_paper_v4_stage_adapter.py`
 covers direct publication, cross-session settlement, immutable retry and early gap refusal.
 
