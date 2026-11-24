@@ -1,6 +1,6 @@
 {
   "captured_on": "2026-11-24",
-  "git_head_at_capture": "2d14becfcccf286ea73f9fc3b8ff8265216044c7",
+  "git_head_at_capture": "09338f6edbd238a4e94454d81e007d530b45724e",
   "historical_record_note": "Historical records document earlier uncommitted worktrees; their source hashes remain historical. This snapshot verifies current source bytes for every path named by those records.",
   "kind": "trading_grade_current_source_pins",
   "record_version": 1,
@@ -67,7 +67,7 @@
     },
     {
       "path": "docs/subsystems/README.md",
-      "sha256": "70a21233a6d452d5120e696848818886262b1c8a649eedff06e9ff30da471aea"
+      "sha256": "b4ed996aa6a1b437f9d0786705bf7f2eccf29428e69d543781a40ba12c1e01fe"
     },
     {
       "path": "docs/subsystems/model-layer.md",
@@ -75,7 +75,7 @@
     },
     {
       "path": "docs/subsystems/portfolio-backtest-risk-execution.md",
-      "sha256": "16db642b9f1c517096a38d310b7e0840e7fb5e10006a2499e0e9d72dd9676fb3"
+      "sha256": "5580daa3c83b10bb53e5b34a2647df298335bee3b618461a95e5167f144e1851"
     },
     {
       "path": "docs/subsystems/research-chain.md",
@@ -83,15 +83,15 @@
     },
     {
       "path": "docs/subsystems/training-evaluation.md",
-      "sha256": "31e54bc719a2c272d568937fbd6c8de22bf288d2e7c214511818f4c0fb530d41"
+      "sha256": "1b52ef5214b89f98b3d520fa4be7d95adcd189244f41f0904bb2a0a9e915e877"
     },
     {
       "path": "docs/trading-grade-progress.md",
-      "sha256": "40322143dd1c9704c6b0685481e2df5cf213443b3dcd0da224a367025e6644d9"
+      "sha256": "963f0dd7f8610360aa47d7de88b81b8315dafb33f1dfa79b435410cd336a611a"
     },
     {
       "path": "docs/trading-grade-training-plan.md",
-      "sha256": "359a540b6fbbf864c45088ba17947760215828b673b5b557e974eced9b1563f0"
+      "sha256": "1eb2386a0532e4e4674b5ba8949e331eb65639ceb511eefc7cf52d403673b54f"
     },
     {
       "path": "docs/user-guide.md",
@@ -191,7 +191,7 @@
     },
     {
       "path": "src/uq/evaluation/exposures.py",
-      "sha256": "3219987c1efc9c6b4bd050093b71f2b03503070d5e308b3a7f1c968f3cb4e406"
+      "sha256": "83f93773b73b1b2a54464d42d38e09afaa4ee60bd9fd38a560e521eb58e188ea"
     },
     {
       "path": "src/uq/evaluation/factor_screening.py",
@@ -339,7 +339,7 @@
     },
     {
       "path": "tests/test_portfolio_exposures.py",
-      "sha256": "e2a9ccd3c2150bbd6bd873f77070e6846d5ca32f46e71dc6028d5cf7acaa4d55"
+      "sha256": "e21bacf66271ce93b604cf25b7c331b80cfe60f9cf1157195466eaa1272b36df"
     },
     {
       "path": "tests/test_portfolio_layer.py",

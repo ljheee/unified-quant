@@ -12,6 +12,7 @@ import pytest
 from tests.test_backtest_stress import baseline
 from tests.test_backtest_v3 import DAYS as V3_DAYS, NAME as V3_NAME, inputs as v3_inputs, run as v3_run
 from tests.test_backtest_v4_corporate_action_engine import DAYS, NAME, _inputs
+from tests.test_backtest_v5_domestic_individual_tax import _run as run_v5, _v5_inputs
 from uq.backtest.engine import BacktestEngine
 from uq.backtest.execution_facts import ExecutionFactsStore, RawExecutionPriceStore
 from uq.errors import ContractError
@@ -104,6 +105,42 @@ def test_v4_dividend_claims_and_settlement_transfer_without_phantom_profit(tmp_p
     assert paydate['cash_claim_ending_cny'] == pytest.approx(0.)
     assert paydate['stock_claim_ending_cny'] == pytest.approx(0.)
     assert paydate['nav_change_cny'] == pytest.approx(0.)
+
+
+def test_v5_dividend_tax_accrual_and_next_session_cash_debit_reconcile(tmp_path):
+    config, prices, facts, events, review_path = _v5_inputs(tmp_path)
+    manifest, frames = run_v5(tmp_path, config, prices, facts, events, review_path)
+    inputs = dict(
+        config=config, equity=frames['equity_curve'], fills=frames['fills'],
+        raw_prices=prices.reset_index().rename(columns={'date': 'session_date'}),
+        execution_facts=facts, corporate_actions=frames['corporate_actions'],
+        tax_ledger=frames['dividend_tax_ledger'], daily_metrics=frames['daily_metrics'],
+    )
+    report = calculate_nav_attribution(**inputs)
+    assert report['profile'] == 'backtest_nav_attribution_v2'
+    assert report['summary']['dividend_tax_cny'] == pytest.approx(8.)
+    assert report['summary']['terminal_dividend_tax_payable_cny'] == 0.
+    assert report['summary']['nav_change_cny'] == pytest.approx(
+        frames['equity_curve']['portfolio_value'].iloc[-1] - config['initial_capital']
+    )
+    assert report['daily'][3]['dividend_tax_accrued_cny'] == pytest.approx(8.)
+    assert report['daily'][3]['dividend_tax_payable_ending_cny'] == pytest.approx(8.)
+    assert report['daily'][4]['dividend_tax_cash_debited_cny'] == pytest.approx(8.)
+    assert report['daily'][4]['dividend_tax_payable_ending_cny'] == 0.
+    assert sum(day['gross_price_and_entitlement_pnl_cny']
+               + day['execution_and_fee_drag_cny']
+               - day['dividend_tax_accrued_cny'] for day in report['daily']) == pytest.approx(
+        report['summary']['nav_change_cny']
+    )
+
+    changed = frames['dividend_tax_ledger'].copy()
+    changed.loc[0, 'payable_after_cny'] = 0.
+    with pytest.raises(ContractError, match='tax ledger payable does not reconcile'):
+        calculate_nav_attribution(**{**inputs, 'tax_ledger': changed})
+    changed = frames['dividend_tax_ledger'].copy()
+    changed.loc[1, 'cash_delta_cny'] = 0.
+    with pytest.raises(ContractError, match='prior-session tax debit is invalid'):
+        calculate_nav_attribution(**{**inputs, 'tax_ledger': changed})
 
 
 def test_realized_price_gain_is_separate_from_execution_and_fee_drag(tmp_path):

@@ -1,4 +1,4 @@
-"""Reconstruct actual v3 holdings and report point-in-time exposure diagnostics."""
+"""Reconstruct actual v3/v4/v5 holdings and report exposure diagnostics."""
 from __future__ import annotations
 
 import math
@@ -40,14 +40,16 @@ def calculate_position_exposures(
             or {'date', 'instrument', 'industry', 'suspended'} - set(execution_facts)):
         raise ContractError('exposure inputs have incomplete columns')
     version = config.get('contract_version', 1)
-    if version == 4:
+    if version in {4, 5}:
         if (corporate_actions is None
                 or {'date', 'event_id', 'instrument', 'event', 'eligible_record_shares',
                     'cash_receivable_cny', 'stock_receivable_shares'} - set(corporate_actions)
                 or {'cash_receivable', 'share_receivable_value'} - set(equity)):
-            raise ContractError('v4 exposure inputs lack company-action receivable evidence')
+            raise ContractError('v4/v5 exposure inputs lack company-action receivable evidence')
         if 'limit_reference_price' not in execution_facts:
-            raise ContractError('v4 exposure facts lack the ex-date valuation reference')
+            raise ContractError('v4/v5 exposure facts lack the ex-date valuation reference')
+    if version == 5 and {'dividend_tax_payable', 'spendable_cash'} - set(equity):
+        raise ContractError('v5 exposure equity lacks dividend-tax account values')
     days = session_dates(equity['date'].tolist(), label='exposure equity dates')
     if (not days or days != sorted(set(days))
             or days[0] != config['start_date'] or days[-1] != config['end_date']):
@@ -165,7 +167,7 @@ def calculate_position_exposures(
         cash = _number(equity_row['cash'], label='cash')
         recorded_holdings = _number(equity_row['holdings_value'], label='holdings value')
         cash_claim = float(sum(cash_claims.values()))
-        if version == 4:
+        if version in {4, 5}:
             recorded_cash_claim = _number(equity_row['cash_receivable'], label='cash receivable')
             if abs(cash_claim - recorded_cash_claim) > 0.011:
                 raise ContractError('exposure cash receivables do not reproduce the reviewed ledger')
@@ -182,7 +184,8 @@ def calculate_position_exposures(
                     item['event'] == 'ex_date_receivable' and item['instrument'] == instrument
                     for item in action_events[day]
                 )
-                if (version == 4 and exdate_instrument and suspended.get((day, instrument), False)):
+                if (version in {4, 5} and exdate_instrument
+                        and suspended.get((day, instrument), False)):
                     close = _number(facts_lookup[(day, instrument)]['limit_reference_price'],
                                     label='ex-date reference', positive=True)
                 elif current is not None:
@@ -214,13 +217,23 @@ def calculate_position_exposures(
                 else:
                     raise ContractError('share receivable has no visible valuation close')
             share_claim_values[instrument] = share_claim_values.get(instrument, 0.) + quantity * close
-        if version == 4:
+        if version in {4, 5}:
             recorded_share_claim = _number(equity_row['share_receivable_value'], label='share receivable')
             if abs(sum(share_claim_values.values()) - recorded_share_claim) > 0.011:
                 raise ContractError('exposure stock receivables do not reproduce the reviewed ledger')
-            if abs(nav - cash - cash_claim - recorded_holdings - recorded_share_claim) > 0.011:
-                raise ContractError('v4 exposure equity accounting does not reconcile')
+            tax_payable = (_number(equity_row['dividend_tax_payable'], label='dividend tax payable')
+                           if version == 5 else 0.)
+            spendable_cash = cash - tax_payable
+            if (tax_payable < 0 or spendable_cash < -0.011
+                    or version == 5 and abs(
+                        spendable_cash - _number(equity_row['spendable_cash'], label='spendable cash')
+                    ) > 0.011
+                    or abs(nav - spendable_cash - cash_claim - recorded_holdings
+                           - recorded_share_claim) > 0.011):
+                raise ContractError('v4/v5 exposure equity accounting does not reconcile')
         else:
+            tax_payable = 0.
+            spendable_cash = cash
             recorded_share_claim = 0.
             if abs(nav - cash - recorded_holdings) > 0.011:
                 raise ContractError('exposure equity accounting does not reconcile')
@@ -259,7 +272,7 @@ def calculate_position_exposures(
                 unknown_liquidity += weight
             else:
                 liquidity_ratios.append(economic_values[instrument] / (prior[0] * prior[1]))
-        cash_weight = cash / nav
+        cash_weight = spendable_cash / nav
         cash_receivable_weight = cash_claim / nav
         if (not math.isfinite(cash_weight) or
                 any(not math.isfinite(value) for value in
@@ -267,7 +280,9 @@ def calculate_position_exposures(
             raise ContractError('exposure arithmetic is not finite')
         daily.append({
             'date': day, 'portfolio_value_cny': nav, 'cash_weight': cash_weight,
-            **({'cash_receivable_weight': cash_receivable_weight} if version == 4 else {}),
+            **({'cash_receivable_weight': cash_receivable_weight} if version in {4, 5} else {}),
+            **({'gross_cash_weight': cash / nav,
+                'dividend_tax_payable_weight': tax_payable / nav} if version == 5 else {}),
             'max_single_weight': max(weights.values(), default=0.),
             'single_name_hhi': sum(weight * weight for weight in weights.values()),
             'industry_weights': dict(sorted(by_industry.items())),
@@ -279,7 +294,7 @@ def calculate_position_exposures(
         })
         last_close.update({instrument: close for instrument, (close, _) in current_prices.items()
                            if close is not None})
-        if version == 4:
+        if version in {4, 5}:
             claim_names = {instrument for instrument, _shares in share_claims.values()}
             for action in action_events[day]:
                 instrument = str(action['instrument'])
@@ -294,7 +309,8 @@ def calculate_position_exposures(
                     )
         previous_liquidity = current_prices
     report = {
-        'profile': 'actual_v4_position_exposures_v1' if version == 4 else 'actual_v3_position_exposures_v1',
+        'profile': (f'actual_v{version}_position_exposures_v1'
+                    if version in {4, 5} else 'actual_v3_position_exposures_v1'),
         'scope': 'diagnostic_only_no_quality_authorization',
         'daily': daily,
         'summary': {
@@ -306,7 +322,9 @@ def calculate_position_exposures(
             'max_unknown_liquidity_weight': max(row['unknown_liquidity_weight'] for row in daily),
             'market_cap_exposure_status': 'unavailable_without_governed_market_cap_source',
             **({'max_cash_receivable_weight': max(row['cash_receivable_weight'] for row in daily)}
-               if version == 4 else {}),
+               if version in {4, 5} else {}),
+            **({'max_dividend_tax_payable_weight': max(
+                row['dividend_tax_payable_weight'] for row in daily)} if version == 5 else {}),
         },
     }
     if include_position_snapshots:
@@ -315,18 +333,18 @@ def calculate_position_exposures(
 
 
 def evaluate_published_exposures(*, backtest_root: Path, backtest_generation: str) -> dict:
-    """Read reviewed v3/v4 inputs and recompute actual positions, never target-only weights."""
+    """Read reviewed v3/v4/v5 inputs and recompute actual positions."""
     root = Path(backtest_root)
     backtest, config, artifacts = _verified_result(root, backtest_generation)
-    if backtest['contract_version'] not in {3, 4}:
-        raise ContractError('actual exposure evaluation requires a v3 or v4 backtest')
+    if backtest['contract_version'] not in {3, 4, 5}:
+        raise ContractError('actual exposure evaluation requires a v3/v4/v5 backtest')
     raw_binding, raw = RawExecutionPriceStore(root).read_window(
         config['start_date'], config['end_date'], config['price_source_binding'])
     facts_manifest, facts = ExecutionFactsStore(root).read(
         config['execution_facts_binding']['generation_id'])
     if facts_binding(facts_manifest) != config['execution_facts_binding']:
         raise ContractError('exposure execution facts binding differs from reviewed config')
-    action_ledger = artifacts.get('corporate_actions') if backtest['contract_version'] == 4 else None
+    action_ledger = artifacts.get('corporate_actions') if backtest['contract_version'] in {4, 5} else None
     report = calculate_position_exposures(
         config=config, equity=artifacts['equity_curve'], fills=artifacts['fills'],
         raw_prices=raw, execution_facts=facts, corporate_actions=action_ledger,
@@ -339,6 +357,8 @@ def evaluate_published_exposures(*, backtest_root: Path, backtest_generation: st
         'execution_facts': config['execution_facts_binding'],
         'raw_prices': raw_binding,
     }
-    if backtest['contract_version'] == 4:
+    if backtest['contract_version'] in {4, 5}:
         report['source_bindings']['corporate_action'] = config['corporate_action_binding']
+    if backtest['contract_version'] == 5:
+        report['source_bindings']['dividend_tax_review'] = config['dividend_tax_review_binding']
     return report

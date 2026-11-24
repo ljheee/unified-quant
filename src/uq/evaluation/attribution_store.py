@@ -18,7 +18,8 @@ from ..research_chain.provenance import capture_environment
 from .attribution import evaluate_published_attribution
 
 
-_SCHEMA = "backtest_nav_attribution.v1.json"
+_SCHEMAS = {1: "backtest_nav_attribution.v1.json",
+            2: "backtest_nav_attribution.v2.json"}
 _FAMILY = "backtest_nav_attributions"
 
 
@@ -46,7 +47,10 @@ class NavAttributionStore:
             manifest = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise ContractError("NAV attribution manifest is unavailable or malformed") from exc
-        validate_contract(_SCHEMA, manifest)
+        version = manifest.get('record_version') if isinstance(manifest, dict) else None
+        if type(version) is not int or version not in _SCHEMAS:
+            raise ContractError('unsupported NAV attribution report version')
+        validate_contract(_SCHEMAS[version], manifest)
         if (manifest["generation_id"] != generation
                 or sha256_json({key: value for key, value in manifest.items()
                                 if key != "generation_id"}) != generation):
@@ -62,7 +66,7 @@ class NavAttributionStore:
         self, *, backtest_root: Path | str, backtest_generation: str,
         project_root: Path | str,
     ) -> dict[str, Any]:
-        """Recompute a reviewed v3/v4 result, then atomically publish its report."""
+        """Recompute a reviewed v3/v4/v5 result, then atomically publish its report."""
         _generation(backtest_generation)
         report = evaluate_published_attribution(
             backtest_root=Path(backtest_root), backtest_generation=backtest_generation,
@@ -70,7 +74,7 @@ class NavAttributionStore:
         environment = capture_environment(project_root)
         daily = report["daily"]
         manifest: dict[str, Any] = {
-            "record_version": 1,
+            "record_version": 2 if report['profile'] == 'backtest_nav_attribution_v2' else 1,
             "kind": "backtest_nav_attribution",
             "publication_scope": "diagnostic_only_no_quality_authorization",
             "calculator_profile": report["profile"],
@@ -89,7 +93,7 @@ class NavAttributionStore:
         }
         generation = sha256_json(manifest)
         manifest["generation_id"] = generation
-        validate_contract(_SCHEMA, manifest)
+        validate_contract(_SCHEMAS[manifest['record_version']], manifest)
         family = self.root / _FAMILY
         reject_symlinks_within(self.root, family, label="NAV attribution store")
         family.mkdir(parents=True, exist_ok=True)

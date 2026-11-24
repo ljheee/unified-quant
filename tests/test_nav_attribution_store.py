@@ -14,6 +14,9 @@ from tests.test_backtest_stress import baseline
 from tests.test_backtest_execution_facts import governed_inputs
 from tests.test_backtest_v3 import DAYS, NAME
 from tests.test_backtest_v4_corporate_action_engine import MODEL
+from tests.test_backtest_v5_domestic_individual_tax import (
+    DAYS as V5_DAYS, _run as run_v5, _v5_inputs,
+)
 from tests.test_research_chain_phase4 import _config_decision, _result_decision
 from uq.backtest.corporate_actions import (
     ACTION_EVENT_COLUMNS, dividend_coverage_row, rights_issue_coverage_row,
@@ -22,6 +25,7 @@ from uq.backtest.engine import BacktestEngine, BacktestResultStore
 from uq.contracts.gate_contracts import sha256_json
 from uq.errors import ContractError
 from uq.evaluation.attribution_store import NavAttributionStore
+from uq.evaluation.exposures import evaluate_published_exposures
 from uq.research_chain.owning_contracts import BacktestConfigStore, BacktestMarketDatasetStore
 
 
@@ -124,6 +128,44 @@ def test_v4_attribution_recomputes_published_event_coverage(tmp_path):
     )
     assert "corporate_action" in report["source_bindings"]
     assert store.read(report["generation_id"], backtest_root=tmp_path) == report
+
+
+def test_v5_tax_attribution_v2_round_trip_and_forged_tax_rejected(tmp_path):
+    config, prices, facts, events, review_path = _v5_inputs(tmp_path)
+    manifest, frames = run_v5(tmp_path, config, prices, facts, events, review_path)
+    BacktestResultStore(tmp_path).publish(
+        manifest, frames, quality_decision=_result_decision(),
+        target_weight_generations=[{
+            'decision_date': day, 'generation_id': '7' * 64,
+            'manifest_digest_sha256': '8' * 64,
+        } for day in (V5_DAYS[0], V5_DAYS[2], V5_DAYS[3], V5_DAYS[4])],
+    )
+    store = NavAttributionStore(tmp_path / 'reports')
+    report = store.publish(
+        backtest_root=tmp_path, backtest_generation=manifest['generation_id'],
+        project_root=ROOT,
+    )
+    assert report['record_version'] == 2
+    assert report['summary']['dividend_tax_cny'] == pytest.approx(8.)
+    assert report['source_bindings']['dividend_tax_review'] == config['dividend_tax_review_binding']
+    assert store.read(report['generation_id'], backtest_root=tmp_path) == report
+    exposure = evaluate_published_exposures(
+        backtest_root=tmp_path, backtest_generation=manifest['generation_id'],
+    )
+    assert exposure['profile'] == 'actual_v5_position_exposures_v1'
+    assert exposure['source_bindings']['dividend_tax_review'] == config['dividend_tax_review_binding']
+
+    changed = json.loads(json.dumps(report))
+    changed['summary']['dividend_tax_cny'] = 0.
+    changed['generation_id'] = sha256_json({
+        key: value for key, value in changed.items() if key != 'generation_id'
+    })
+    directory = (tmp_path / 'reports' / 'backtest_nav_attributions'
+                 / f"generation={changed['generation_id']}")
+    directory.mkdir()
+    (directory / 'manifest.json').write_text(json.dumps(changed), encoding='utf-8')
+    with pytest.raises(ContractError, match='does not recompute'):
+        store.read(changed['generation_id'], backtest_root=tmp_path)
 
 
 def test_attribution_store_refuses_symlinked_generation(tmp_path):

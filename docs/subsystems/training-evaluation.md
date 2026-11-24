@@ -1,6 +1,6 @@
 # Training Evaluation Diagnostics
 
-> Current behavior reference. Last checked: `2026-11-24` against the worktree based on HEAD `ee15c00377f4272dc62c501975dd0ab93cc5f919`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-24` against the worktree based on HEAD `09338f6edbd238a4e94454d81e007d530b45724e`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
 
 This subsystem adds recomputable research diagnostics and a fixed walk-forward
 protocol for the trading-grade training plan. Its metric readers consume
@@ -72,12 +72,14 @@ order gate. This is additional evidence, not a production approval.
   five-part budget.
 - `scripts/evaluate_portfolio_exposures.py`, `evaluation/exposures.py`:
   read-only actual-holdings concentration, industry and prior-turnover
-  diagnostics for a reviewed v3/v4 backtest.
+  diagnostics for a reviewed v3/v4/v5 backtest. V5 subtracts unpaid dividend
+  tax from spendable cash and reports its weight separately.
 - `scripts/evaluate_return_attribution.py`, `evaluation/attribution.py`:
   read-only security, industry and execution-cost attribution from a reviewed
-  v3/v4 backtest, reconciled to each day's NAV change.
+  v3/v4/v5 backtest, reconciled to each day's NAV change. V5 separates tax
+  accrual from the following session's cash debit.
 - `scripts/publish_nav_attribution.py`, `evaluation/attribution_store.py`, and
-  `backtest_nav_attribution.v1.json`: immutable content-addressed diagnostic
+  `backtest_nav_attribution.v1.json` / `.v2.json`: immutable content-addressed diagnostic
   report of the same accounting attribution; reads re-evaluate the reviewed
   source result and reject any changed or unreconcilable input.
 - `scripts/screen_factors.py`, `evaluation/factor_screening.py`, and
@@ -353,7 +355,7 @@ statistic; publication is not proof of a passing trading experiment.
 
 ## Actual portfolio exposures
 
-`evaluate_portfolio_exposures.py` reads a reviewed v3/v4 backtest/config and its
+`evaluate_portfolio_exposures.py` reads a reviewed v3/v4/v5 backtest/config and its
 checksum-verified fills/equity, raw `bars_daily/v2` partition set and bound
 pre-open execution facts. It reconstructs shares from actual fills, carries the
 last close over a missing suspended bar, and requires daily marked positions to
@@ -371,6 +373,11 @@ actual end-of-day holdings, not target-only allocations. Market-cap exposure
 remains explicitly unavailable until a governed historical market-cap source
 exists. Industry facts themselves still need historical-source approval and
 the report is diagnostic, not an exposure-limit approval.
+For v5, the reader also verifies gross cash minus the terminal sale-day tax
+payable equals spendable cash and that NAV includes the tax liability once.
+Its `cash_weight` uses spendable cash; `gross_cash_weight` and
+`dividend_tax_payable_weight` retain the separate components. The v5 report
+binds the issuer tax review through the reviewed backtest config.
 For valuation, an unusable or absent current close may carry forward the prior
 close only when the bound execution facts mark that instrument suspended; an
 unusable close for a tradable holding is rejected. This matches the v3 engine's
@@ -380,12 +387,12 @@ the reviewed fill table, while still checking full session coverage.
 
 ```sh
 .venv/bin/python scripts/evaluate_portfolio_exposures.py \
-  --backtest-root <reviewed-v3-or-v4-store> --backtest-generation <result-id>
+  --backtest-root <reviewed-v3-v4-or-v5-store> --backtest-generation <result-id>
 ```
 
 ## NAV attribution
 
-`evaluate_return_attribution.py` reads the reviewed v3/v4 result and config,
+`evaluate_return_attribution.py` reads the reviewed v3/v4/v5 result and config,
 checksum-verified raw prices, and bound execution facts through their owning
 stores. It reconstructs actual end-of-day shares and v4 cash/stock receivables
 from the reviewed fills and company-action ledger. Every session checks the
@@ -395,6 +402,11 @@ the industry split, and the published daily return. The published result's
 commission, stamp-duty, slippage and impact totals are checked as well. Cash
 payment transfers value from a receivable to available cash; stock listing
 transfers value from a claim to shares, without creating a second profit.
+For v5, a bound tax ledger records sale-day accrual by security and the next
+session's cash debit. NAV and security PnL include the accrual once; the debit
+is checked against the prior payable and creates no additional loss. A missing,
+reordered or inconsistent tax event fails closed. The reader checks total tax
+and terminal payable against the reviewed result summary.
 
 The report gives per-session and whole-window security PnL, industry PnL,
 unclassified industry PnL, cash settlement and ending claim values, and a cost
@@ -405,7 +417,9 @@ historical market-cap/style attribution yet. The existing evaluation CLI is
 read-only. The separate publisher writes a versioned, content-addressed
 diagnostic manifest under `backtest_nav_attributions/generation=<id>` after
 recomputing the reviewed input. It binds the backtest, config, raw prices,
-execution facts, v4 action panel if applicable, code fingerprint and lockfile.
+execution facts, v4/v5 action panel if applicable, v5 issuer tax review, code
+fingerprint and lockfile. V5 uses attribution record version 2 with explicit
+tax fields; existing v1 reports remain readable with their original semantics.
 Publication checks the staged manifest before atomic rename; the CLI does not
 re-run the full source calculation immediately afterward. A repeated
 publication with the same identity returns the existing manifest. The reader
@@ -416,14 +430,14 @@ Missing, tampered or unreconcilable inputs are rejected with exit status 2.
 
 ```sh
 .venv/bin/python scripts/evaluate_return_attribution.py \
-  --backtest-root <reviewed-v3-or-v4-store> --backtest-generation <result-id>
+  --backtest-root <reviewed-v3-v4-or-v5-store> --backtest-generation <result-id>
 
 .venv/bin/python scripts/publish_nav_attribution.py \
-  --backtest-root <reviewed-v3-or-v4-store> --backtest-generation <result-id> \
+  --backtest-root <reviewed-v3-v4-or-v5-store> --backtest-generation <result-id> \
   --report-root <diagnostic-report-store> --project-root <repository-root>
 ```
 
-`tests/test_nav_attribution_store.py` uses actual published v3/v4 stores to
+`tests/test_nav_attribution_store.py` uses actual published v3/v4/v5 stores to
 verify idempotent publication, CLI publication, source recomputation, changed
 report content, corrupted source bytes and governed symlink handling. It does
 not certify historical PIT industry, a full-year run or a live paper account.

@@ -204,6 +204,10 @@ sale tax keeps terminal liquidation incomplete. This path has synthetic
 regression coverage. The v5 benchmark now reuses the strategy's tax review and
 reports terminal tax payable in its liquidation check; paper reconciliation
 still requires v5 support before an annual tax-aware comparison is possible.
+The evaluation read path now reconstructs v5 holdings and receivables from
+published fills and checks spendable cash after tax. Its version 2 NAV
+attribution report binds the tax review and separates sale-day tax expense
+from next-session cash collection, preserving the result's NAV identity.
 
 `scripts/publish_backtest_market_data.py --contract-version 5` requires a
 complete-window company-action review v4 and publishes a separate event-panel

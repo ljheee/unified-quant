@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 
 from uq.backtest.engine import BacktestEngine, BacktestResultStore
+from uq.backtest.execution_facts import RawExecutionPriceStore
 from uq.backtest.corporate_actions import (
     ACTION_EVENT_COLUMNS, special_action_coverage_row,
     dividend_resolution_coverage_row, pure_share_cash_coverage_row,
@@ -33,6 +34,9 @@ TAX_MODEL = {
 
 def _v5_inputs(root):
     v4, prices, facts, events = _inputs(root)
+    from tests.test_backtest_execution_facts import publish_raw
+
+    publish_raw(root, prices)
     events = pd.concat([events, pd.DataFrame([
         special_action_coverage_row(
             start_date=DAYS[0], end_date=DAYS[-1], source_approval_ref="test-special"),
@@ -95,6 +99,7 @@ def _v5_inputs(root):
             "generation_id": published_calendar["generation_id"],
             "checksum_sha256": published_calendar["data_checksum_sha256"],
         },
+        "price_source_binding": RawExecutionPriceStore(root).read_window(DAYS[0], DAYS[-1])[0],
     })
     v5["generation_id"] = "0" * 64
     v5["manifest_digest_sha256"] = "0" * 64

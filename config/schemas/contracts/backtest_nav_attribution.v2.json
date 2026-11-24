@@ -1,0 +1,307 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unified-quant.local/schemas/contracts/backtest_nav_attribution.v2.json",
+  "title": "Immutable domestic-individual tax-aware NAV attribution v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record_version",
+    "kind",
+    "publication_scope",
+    "calculator_profile",
+    "source_bindings",
+    "environment_binding",
+    "window",
+    "daily",
+    "summary",
+    "generation_id"
+  ],
+  "properties": {
+    "record_version": {
+      "const": 2
+    },
+    "kind": {
+      "const": "backtest_nav_attribution"
+    },
+    "publication_scope": {
+      "const": "diagnostic_only_no_quality_authorization"
+    },
+    "calculator_profile": {
+      "const": "backtest_nav_attribution_v2"
+    },
+    "source_bindings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "backtest",
+        "config",
+        "raw_prices",
+        "execution_facts",
+        "corporate_action",
+        "dividend_tax_review"
+      ],
+      "properties": {
+        "backtest": {
+          "$ref": "#/$defs/generation_binding"
+        },
+        "config": {
+          "$ref": "#/$defs/generation_binding"
+        },
+        "raw_prices": {
+          "type": "object"
+        },
+        "execution_facts": {
+          "type": "object"
+        },
+        "corporate_action": {
+          "type": "object"
+        },
+        "dividend_tax_review": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "account_class",
+            "review_version",
+            "review_sha256",
+            "event_panel_generation_id",
+            "event_panel_checksum_sha256"
+          ],
+          "properties": {
+            "account_class": {
+              "const": "domestic_individual_ordinary_a_share"
+            },
+            "review_version": {
+              "const": 1
+            },
+            "review_sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "event_panel_generation_id": {
+              "$ref": "#/$defs/sha256"
+            },
+            "event_panel_checksum_sha256": {
+              "$ref": "#/$defs/sha256"
+            }
+          }
+        }
+      }
+    },
+    "environment_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "git_head",
+        "code_fingerprint",
+        "environment_lock_digest_sha256"
+      ],
+      "properties": {
+        "git_head": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "code_fingerprint": {
+          "$ref": "#/$defs/sha256"
+        },
+        "environment_lock_digest_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "window": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "start_date",
+        "end_date",
+        "session_count"
+      ],
+      "properties": {
+        "start_date": {
+          "$ref": "#/$defs/date"
+        },
+        "end_date": {
+          "$ref": "#/$defs/date"
+        },
+        "session_count": {
+          "type": "integer",
+          "minimum": 1
+        }
+      }
+    },
+    "daily": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "opening_nav_cny",
+          "closing_nav_cny",
+          "nav_change_cny",
+          "gross_price_and_entitlement_pnl_cny",
+          "execution_and_fee_drag_cny",
+          "costs_cny",
+          "cash_settled_cny",
+          "cash_claim_ending_cny",
+          "stock_claim_ending_cny",
+          "security_pnl_cny",
+          "industry_pnl_cny",
+          "unclassified_industry_pnl_cny",
+          "dividend_tax_accrued_cny",
+          "dividend_tax_cash_debited_cny",
+          "dividend_tax_payable_ending_cny"
+        ],
+        "properties": {
+          "date": {
+            "$ref": "#/$defs/date"
+          },
+          "opening_nav_cny": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "closing_nav_cny": {
+            "type": "number",
+            "minimum": 0
+          },
+          "nav_change_cny": {
+            "type": "number"
+          },
+          "gross_price_and_entitlement_pnl_cny": {
+            "type": "number"
+          },
+          "execution_and_fee_drag_cny": {
+            "type": "number"
+          },
+          "costs_cny": {
+            "$ref": "#/$defs/money_map"
+          },
+          "cash_settled_cny": {
+            "type": "number",
+            "minimum": 0
+          },
+          "cash_claim_ending_cny": {
+            "type": "number",
+            "minimum": 0
+          },
+          "stock_claim_ending_cny": {
+            "type": "number",
+            "minimum": 0
+          },
+          "security_pnl_cny": {
+            "$ref": "#/$defs/money_map"
+          },
+          "industry_pnl_cny": {
+            "$ref": "#/$defs/money_map"
+          },
+          "unclassified_industry_pnl_cny": {
+            "type": "number"
+          },
+          "dividend_tax_accrued_cny": {
+            "type": "number",
+            "minimum": 0
+          },
+          "dividend_tax_cash_debited_cny": {
+            "type": "number",
+            "minimum": 0
+          },
+          "dividend_tax_payable_ending_cny": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "initial_nav_cny",
+        "final_nav_cny",
+        "nav_change_cny",
+        "by_security_pnl_cny",
+        "by_industry_pnl_cny",
+        "unclassified_industry_pnl_cny",
+        "costs_cny",
+        "industry_source_status",
+        "market_cap_and_style_attribution_status",
+        "dividend_tax_cny",
+        "terminal_dividend_tax_payable_cny"
+      ],
+      "properties": {
+        "initial_nav_cny": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "final_nav_cny": {
+          "type": "number",
+          "minimum": 0
+        },
+        "nav_change_cny": {
+          "type": "number"
+        },
+        "by_security_pnl_cny": {
+          "$ref": "#/$defs/money_map"
+        },
+        "by_industry_pnl_cny": {
+          "$ref": "#/$defs/money_map"
+        },
+        "unclassified_industry_pnl_cny": {
+          "type": "number"
+        },
+        "costs_cny": {
+          "$ref": "#/$defs/money_map"
+        },
+        "industry_source_status": {
+          "const": "source_declared_not_historical_pit_verified"
+        },
+        "market_cap_and_style_attribution_status": {
+          "const": "unavailable_without_governed_exposures"
+        },
+        "dividend_tax_cny": {
+          "type": "number",
+          "minimum": 0
+        },
+        "terminal_dividend_tax_payable_cny": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    },
+    "generation_id": {
+      "$ref": "#/$defs/sha256"
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "date": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "generation_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "generation_id",
+        "manifest_digest_sha256"
+      ],
+      "properties": {
+        "generation_id": {
+          "$ref": "#/$defs/sha256"
+        },
+        "manifest_digest_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "money_map": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "number"
+      }
+    }
+  }
+}

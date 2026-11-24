@@ -12,6 +12,7 @@ import pytest
 from uq.errors import ContractError
 from uq.evaluation.exposures import calculate_position_exposures, evaluate_published_exposures
 from tests.test_backtest_stress import baseline
+from tests.test_backtest_v5_domestic_individual_tax import _run as run_v5, _v5_inputs
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -132,3 +133,25 @@ def test_reviewed_v3_sources_and_cli_are_read_and_raw_tamper_rejected(tmp_path):
     with pytest.raises(ContractError, match='checksum'):
         evaluate_published_exposures(backtest_root=tmp_path,
                                      backtest_generation=backtest['generation_id'])
+
+
+def test_v5_exposure_reserves_unpaid_dividend_tax_in_nav_and_cash_weight(tmp_path):
+    config, prices, facts, events, review_path = _v5_inputs(tmp_path)
+    _manifest, frames = run_v5(tmp_path, config, prices, facts, events, review_path)
+    inputs = dict(
+        config=config, equity=frames['equity_curve'], fills=frames['fills'],
+        raw_prices=prices.reset_index().rename(columns={'date': 'session_date'}),
+        execution_facts=facts, corporate_actions=frames['corporate_actions'],
+    )
+    report = calculate_position_exposures(**inputs)
+    accrual = report['daily'][3]
+    assert report['profile'] == 'actual_v5_position_exposures_v1'
+    assert accrual['dividend_tax_payable_weight'] == pytest.approx(8 / 10002)
+    assert accrual['cash_weight'] == pytest.approx(9652 / 10002)
+    assert accrual['gross_cash_weight'] == pytest.approx(9660 / 10002)
+    assert report['daily'][4]['dividend_tax_payable_weight'] == 0.
+
+    changed = frames['equity_curve'].copy()
+    changed.loc[3, 'dividend_tax_payable'] = 0.
+    with pytest.raises(ContractError, match='equity accounting does not reconcile'):
+        calculate_position_exposures(**{**inputs, 'equity': changed})
