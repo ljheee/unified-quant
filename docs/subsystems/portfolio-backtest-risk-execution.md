@@ -1,6 +1,6 @@
 # Portfolio, Backtest, Risk Control Plane, and Paper Execution
 
-> Current behavior reference. Last checked: `2026-11-23` against the uncommitted worktree based on HEAD `e30c26b45e7077364f2789d9fd93758236115660`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-24` against the uncommitted worktree based on HEAD `68dce49f9f58e5cf74f58bd7aca09cdcbd368758`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
 
 ## Responsibilities and Boundaries
 
@@ -112,18 +112,30 @@ to the record-date shares, and computes sale-time tax by FIFO acquisition lots.
 Its input for each instrument is one end-of-day **net** share change, so an
 intraday sale offset by a buy is not treated as a taxable transfer. Holding
 periods use natural months/years: up to one month 20%, over one month through
-one year 10%, over one year 0%; the tax is rounded once per net sale. The
+one year 10%, over one year 0%. For each event and holding-rate bucket,
+cash-dividend tax and stock-dividend tax are rounded separately to cents;
+the component sums those rounded amounts for the net sale. The
 component tracks ex-date activation, bonus-share listing with T+1, and a
-versioned JSON-safe snapshot for restart. It rejects missing entitlement,
+version 2 JSON-safe snapshot for restart. Version 1 snapshots remain readable
+with their original combined-income rounding; new entitlements use the split
+version 2 calculation. It rejects missing entitlement,
 duplicate daily settlement, oversale, early sale and malformed snapshots.
 The rates and net-change/FIFO rule follow [财税〔2015〕101号](https://shanghai.chinatax.gov.cn/zcfw/zcfgk/grsds/201509/t418999.html)
-and [深圳证监局的中国结算政策问答](https://www.csrc.gov.cn/shenzhen/c105614/c1575308/content.shtml);
+and [深圳证监局的中国结算政策问答](https://www.csrc.gov.cn/shenzhen/c105614/c1575308/content.shtml).
+[中国结算上海分公司业务指南](https://www.chinaclear.cn/zdjs/dsh/202503/48f86699863d4b47bed4aa200ccae43e/files/%E4%B8%AD%E5%9B%BD%E8%AF%81%E5%88%B8%E7%99%BB%E8%AE%B0%E7%BB%93%E7%AE%97%E6%9C%89%E9%99%90%E8%B4%A3%E4%BB%BB%E5%85%AC%E5%8F%B8%E4%B8%8A%E6%B5%B7%E5%88%86%E5%85%AC%E5%8F%B8%E8%AF%81%E5%88%B8%E5%8F%91%E8%A1%8C%E4%BA%BA%E4%B8%9A%E5%8A%A1%E6%8C%87%E5%8D%97.pdf)
+specifies separate cash/stock tax formulas and cent rounding; [Tushare's
+dividend fields](https://tushare.pro/document/2?doc_id=103) distinguish
+`cash_div_tax` (gross) from `cash_div` (after tax), but the new account path
+still needs an issuer-reviewed gross amount rather than inferring it from a
+vendor field alone. [国家税务总局的北交所政策说明](https://www.chinatax.gov.cn/chinatax/c101835/c5176319/content.html)
+documents the same holding-period rates for domestic individual BSE holdings;
 the [688466 implementation notice](https://static.cninfo.com.cn/finalpage/2023-07-11/1217263906.PDF)
 states a 1 CNY face value for each issued bonus share. The component is not
 yet bound to the publisher, v4 account or v2 paper account: those paths still
 have only after-tax cash, no reviewed gross income/bonus-face field or
 persistent tax-lot state. Positive bonus-share events therefore remain
-blocked by the v4 publisher. Exact broker/CSDC rounding, restricted shares,
+blocked by the v4 publisher. Broker/CSDC allocation below the documented
+event/rate rounding level, restricted shares,
 other account types and non-trade transfers are outside this component's
 declared scope; it is a simulation input until a new event/state version and
 account reconciliation bind the reviewed facts.

@@ -69,7 +69,10 @@ def _rate(acquired: date, sold: date) -> Decimal:
 class _Lot:
     acquired: date
     shares: int
+    # v1 snapshots contain only a combined taxable-income amount per event.
     income_per_share: dict[str, Decimal] = field(default_factory=dict)
+    cash_income_per_share: dict[str, Decimal] = field(default_factory=dict)
+    bonus_income_per_share: dict[str, Decimal] = field(default_factory=dict)
 
 
 @dataclass
@@ -115,7 +118,7 @@ class DomesticIndividualDividendTaxBook:
     def snapshot(self) -> dict[str, Any]:
         """Return a JSON-safe account state for a later governed result version."""
         return {
-            "state_version": 1,
+            "state_version": 2,
             "last_day": self._last_day.isoformat() if self._last_day else None,
             "settled": [
                 {"day": day.isoformat(), "instrument": instrument}
@@ -125,7 +128,11 @@ class DomesticIndividualDividendTaxBook:
                 {"instrument": instrument, "acquired_on": lot.acquired.isoformat(),
                  "shares": lot.shares,
                  "income_per_share": {key: str(value) for key, value in
-                                      sorted(lot.income_per_share.items())}}
+                                      sorted(lot.income_per_share.items())},
+                 "cash_income_per_share": {key: str(value) for key, value in
+                                           sorted(lot.cash_income_per_share.items())},
+                 "bonus_income_per_share": {key: str(value) for key, value in
+                                            sorted(lot.bonus_income_per_share.items())}}
                 for instrument, lots in sorted(self._lots.items()) for lot in lots
             ],
             "events": [
@@ -139,13 +146,15 @@ class DomesticIndividualDividendTaxBook:
 
     @classmethod
     def from_snapshot(cls, snapshot: Any) -> DomesticIndividualDividendTaxBook:
-        """Restore only a complete v1 state; reject malformed restart inputs."""
+        """Restore a complete v1/v2 state; retain v1's combined rounding."""
         if (not isinstance(snapshot, dict)
                 or set(snapshot) != {"state_version", "last_day", "settled", "lots", "events"}
-                or type(snapshot["state_version"]) is not int or snapshot["state_version"] != 1
+                or type(snapshot["state_version"]) is not int
+                or snapshot["state_version"] not in {1, 2}
                 or not all(isinstance(snapshot[key], list)
                            for key in ("settled", "lots", "events"))):
-            raise ContractError("invalid dividend tax snapshot v1")
+            raise ContractError("invalid dividend tax snapshot version")
+        state_version = snapshot["state_version"]
         last_day = snapshot["last_day"]
         if last_day is not None:
             last_day = _day(last_day)
@@ -175,31 +184,44 @@ class DomesticIndividualDividendTaxBook:
                 row["active"], row["delivered"],
             )
         for row in snapshot["lots"]:
+            expected_lot_keys = {"instrument", "acquired_on", "shares", "income_per_share"}
+            if state_version == 2:
+                expected_lot_keys |= {"cash_income_per_share", "bonus_income_per_share"}
             if (not isinstance(row, dict)
-                    or set(row) != {"instrument", "acquired_on", "shares", "income_per_share"}
+                    or set(row) != expected_lot_keys
                     or not isinstance(row["instrument"], str) or not row["instrument"]
                     or type(row["shares"]) is not int or row["shares"] <= 0
-                    or not isinstance(row["income_per_share"], dict)):
+                    or any(not isinstance(row[key], dict) for key in
+                           expected_lot_keys & {"income_per_share", "cash_income_per_share",
+                                                "bonus_income_per_share"})):
                 raise ContractError("invalid dividend tax lot snapshot")
             acquired = _day(row["acquired_on"])
             if last_day is None or acquired > last_day:
                 raise ContractError("dividend tax lot is newer than snapshot")
-            income: dict[str, Decimal] = {}
-            for event_id, value in row["income_per_share"].items():
-                event = book._events.get(event_id)
-                if (event is None or event.instrument != row["instrument"]
-                        or acquired > event.record_date
-                        or not isinstance(value, str)):
-                    raise ContractError("invalid dividend tax lot income binding")
-                try:
-                    amount = Decimal(value)
-                except ArithmeticError as exc:
-                    raise ContractError("invalid dividend tax lot income") from exc
-                if not amount.is_finite() or amount < 0:
-                    raise ContractError("invalid dividend tax lot income")
-                income[event_id] = amount
+            incomes: dict[str, dict[str, Decimal]] = {}
+            for key in ("income_per_share", "cash_income_per_share", "bonus_income_per_share"):
+                parsed: dict[str, Decimal] = {}
+                for event_id, value in row.get(key, {}).items():
+                    event = book._events.get(event_id)
+                    if (event is None or event.instrument != row["instrument"]
+                            or acquired > event.record_date
+                            or not isinstance(value, str)):
+                        raise ContractError("invalid dividend tax lot income binding")
+                    try:
+                        amount = Decimal(value)
+                    except ArithmeticError as exc:
+                        raise ContractError("invalid dividend tax lot income") from exc
+                    if not amount.is_finite() or amount < 0:
+                        raise ContractError("invalid dividend tax lot income")
+                    parsed[event_id] = amount
+                incomes[key] = parsed
+            if (set(incomes["income_per_share"])
+                    & (set(incomes["cash_income_per_share"])
+                       | set(incomes["bonus_income_per_share"]))):
+                raise ContractError("dividend tax snapshot mixes legacy and split income")
             book._lots.setdefault(row["instrument"], []).append(
-                _Lot(acquired, row["shares"], income)
+                _Lot(acquired, row["shares"], incomes["income_per_share"],
+                     incomes["cash_income_per_share"], incomes["bonus_income_per_share"])
             )
         for row in snapshot["settled"]:
             if (not isinstance(row, dict) or set(row) != {"day", "instrument"}
@@ -254,11 +276,11 @@ class DomesticIndividualDividendTaxBook:
             raise ContractError("dividend tax record shares do not match settled holdings")
         if eligible_shares == 0 and bonus_shares:
             raise ContractError("dividend tax bonus shares require a record-date holding")
-        taxable = gross * eligible_shares + face * bonus_shares
         if eligible_shares:
-            per_share = taxable / eligible_shares
+            bonus_per_share = face * bonus_shares / eligible_shares
             for lot in lots:
-                lot.income_per_share[event_id] = per_share
+                lot.cash_income_per_share[event_id] = gross
+                lot.bonus_income_per_share[event_id] = bonus_per_share
         self._events[event_id] = _Entitlement(instrument, recorded, ex, bonus_shares)
         self._finish(recorded)
 
@@ -285,7 +307,8 @@ class DomesticIndividualDividendTaxBook:
             raise ContractError("dividend tax sell exceeds settled whole shares")
         remaining = shares
         income = Decimal(0)
-        unrounded_tax = Decimal(0)
+        legacy_unrounded_tax = Decimal(0)
+        tax_buckets: dict[tuple[str, str, Decimal], Decimal] = {}
         portions = []
         # Validate the whole sale before mutating any lot.
         for lot in self._lots[instrument]:
@@ -294,12 +317,22 @@ class DomesticIndividualDividendTaxBook:
             taken = min(remaining, lot.shares)
             if sold <= lot.acquired:
                 raise ContractError("dividend tax sale violates T+1")
-            if any(not self._events[event_id].active for event_id in lot.income_per_share):
+            entitlement_ids = (set(lot.income_per_share)
+                               | set(lot.cash_income_per_share)
+                               | set(lot.bonus_income_per_share))
+            if any(not self._events[event_id].active for event_id in entitlement_ids):
                 raise ContractError("dividend tax sale precedes an entitled ex date")
-            taxable = sum(lot.income_per_share.values(), Decimal(0)) * taken
+            taxable = sum((sum(values.values(), Decimal(0)) for values in
+                           (lot.income_per_share, lot.cash_income_per_share,
+                            lot.bonus_income_per_share)), Decimal(0)) * taken
             rate = _rate(lot.acquired, sold)
             income += taxable
-            unrounded_tax += taxable * rate
+            legacy_unrounded_tax += sum(lot.income_per_share.values(), Decimal(0)) * taken * rate
+            for kind, amounts in (("cash", lot.cash_income_per_share),
+                                  ("bonus", lot.bonus_income_per_share)):
+                for event_id, amount in amounts.items():
+                    key = (event_id, kind, rate)
+                    tax_buckets[key] = tax_buckets.get(key, Decimal(0)) + amount * taken * rate
             portions.append((lot, taken, taxable, rate))
             remaining -= taken
         if remaining:
@@ -307,7 +340,11 @@ class DomesticIndividualDividendTaxBook:
         for lot, taken, _, _ in portions:
             lot.shares -= taken
         self._lots[instrument] = [lot for lot in self._lots[instrument] if lot.shares]
-        tax = unrounded_tax.quantize(_CENT, rounding=ROUND_HALF_UP)
+        # ChinaClear's issuer guide rounds cash and stock dividend tax
+        # separately. Group one event/rate's shares before that rounding.
+        tax = legacy_unrounded_tax.quantize(_CENT, rounding=ROUND_HALF_UP)
+        tax += sum((value.quantize(_CENT, rounding=ROUND_HALF_UP)
+                    for value in tax_buckets.values()), Decimal(0))
         return {
             "instrument": instrument, "date": sold.isoformat(), "sold_shares": shares,
             "taxable_income_cny": float(income), "tax_cny": float(tax),

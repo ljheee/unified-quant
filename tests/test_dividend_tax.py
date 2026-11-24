@@ -104,7 +104,7 @@ def test_pending_claim_and_invalid_inputs_fail_before_lot_mutation():
     assert book.shares("688466.XSHG") == 120
 
 
-def test_tax_rounds_once_per_sale_and_rejects_non_numeric_income():
+def test_single_cash_tax_component_rounds_and_rejects_non_numeric_income():
     book = DomesticIndividualDividendTaxBook()
     book.apply_daily_net_change(day="2023-07-12", instrument="600000.XSHG", shares=3)
     with pytest.raises(ContractError, match="numeric"):
@@ -122,6 +122,39 @@ def test_tax_rounds_once_per_sale_and_rejects_non_numeric_income():
     assert book.apply_daily_net_change(
         day="2023-07-18", instrument="600000.XSHG", shares=-3,
     )["tax_cny"] == .02
+
+
+def test_cash_and_bonus_tax_round_separately_and_v1_snapshot_keeps_old_semantics():
+    book = DomesticIndividualDividendTaxBook()
+    book.apply_daily_net_change(day="2023-07-12", instrument="688466.XSHG", shares=40)
+    book.record_entitlement(
+        day="2023-07-14", ex_date="2023-07-17", event_id=EVENT,
+        instrument="688466.XSHG", eligible_shares=40,
+        gross_cash_per_share=.025, bonus_shares=1, bonus_face_value_cny=1,
+    )
+    modern = DomesticIndividualDividendTaxBook.from_snapshot(book.snapshot())
+    assert modern.snapshot()["state_version"] == 2
+    modern.activate(day="2023-07-17", event_id=EVENT)
+    modern.deliver_bonus(day="2023-07-17", event_id=EVENT)
+    modern_sale = modern.apply_daily_net_change(
+        day="2023-07-18", instrument="688466.XSHG", shares=-1,
+    )
+    assert modern_sale["taxable_income_cny"] == .05
+    assert modern_sale["tax_cny"] == .02  # 0.005 cash + 0.005 bonus, each rounded
+
+    legacy_snapshot = book.snapshot()
+    legacy_snapshot["state_version"] = 1
+    lot = legacy_snapshot["lots"][0]
+    lot["income_per_share"] = {EVENT: "0.05"}
+    del lot["cash_income_per_share"]
+    del lot["bonus_income_per_share"]
+    legacy = DomesticIndividualDividendTaxBook.from_snapshot(legacy_snapshot)
+    legacy.activate(day="2023-07-17", event_id=EVENT)
+    legacy.deliver_bonus(day="2023-07-17", event_id=EVENT)
+    assert legacy.apply_daily_net_change(
+        day="2023-07-18", instrument="688466.XSHG", shares=-1,
+    )["tax_cny"] == .01
+    assert legacy.snapshot()["state_version"] == 2
 
 
 def test_intraday_offset_has_zero_net_change_and_cannot_be_settled_twice():
