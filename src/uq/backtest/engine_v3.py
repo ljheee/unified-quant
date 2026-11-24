@@ -626,7 +626,8 @@ def _run_versioned(
                         gross_cash_per_share=reviewed['gross_cash_per_share'],
                         bonus_shares=bonus_shares,
                         capitalization_shares=issued_shares - bonus_shares,
-                        bonus_face_value_cny=reviewed['bonus_face_value_cny'],
+                        bonus_face_value_cny=(reviewed['bonus_face_value_cny']
+                                              if bonus_shares else 0),
                     )
                 action_ledger.append({
                     'date': day, 'event_id': event['event_id'], 'instrument': event['instrument'],

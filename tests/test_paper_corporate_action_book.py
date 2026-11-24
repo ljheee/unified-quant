@@ -17,6 +17,7 @@ from uq.errors import ContractError
 from uq.execution.corporate_action_book import PaperCorporateActionBook
 from uq.execution.market_source import PublishedPaperV4MarketData
 from uq.research_chain.owning_contracts import BacktestMarketDatasetStore
+from tests.test_backtest_v5_domestic_individual_tax import DAYS as V5_DAYS, _v5_inputs
 
 DAYS = ['2025-01-02', '2025-01-03', '2025-01-06', '2025-01-07', '2025-01-08']
 EVENT_ID = 'a' * 64
@@ -72,6 +73,49 @@ def test_paper_book_reads_bound_event_and_calendar_panels(tmp_path):
     with pytest.raises(ContractError, match='checksum'):
         PaperCorporateActionBook.from_bound_panels(
             tmp_path, **{**kwargs, 'action_checksum_sha256': 'f' * 64})
+
+
+def test_v5_paper_action_book_uses_reviewed_gross_cash_and_binds_tax_input(tmp_path):
+    config, _prices, _facts, _events, review_path = _v5_inputs(tmp_path)
+    action = config['corporate_action_binding']
+    calendar = config['calendar_binding']
+    kwargs = {
+        'action_generation_id': action['dataset_generation_id'],
+        'action_checksum_sha256': action['data_checksum_sha256'],
+        'calendar_generation_id': calendar['generation_id'],
+        'calendar_checksum_sha256': calendar['checksum_sha256'],
+        'start_date': V5_DAYS[0], 'end_date': V5_DAYS[-1],
+    }
+    with pytest.raises(ContractError, match='requires its issuer tax review'):
+        PaperCorporateActionBook.from_bound_panels(tmp_path, **kwargs)
+    book = PaperCorporateActionBook.from_bound_panels(
+        tmp_path, **kwargs, tax_review_path=review_path,
+    )
+    assert book.open_session(V5_DAYS[0])['pending_cash_receivable_cny'] == 0.
+    book.close_session(V5_DAYS[0], {'600000.XSHG': 100})
+    book.open_session(V5_DAYS[1])
+    book.close_session(V5_DAYS[1], {'600000.XSHG': 100})
+    ex = book.open_session(V5_DAYS[2])
+    assert ex['pending_cash_receivable_cny'] == 20.
+    assert ex['pending_stock_receivable_shares'] == 50
+    snapshot = book.close_session(V5_DAYS[2], {'600000.XSHG': 100})['snapshot']
+    assert snapshot['record_version'] == 2
+    assert snapshot['dividend_tax_review_binding'] == config['dividend_tax_review_binding']
+    assert book.expected_closed_ledger()[0]['cash_receivable_cny'] == 20.
+    restored = PaperCorporateActionBook.from_bound_panels(
+        tmp_path, **kwargs, tax_review_path=review_path, snapshot=snapshot,
+    )
+    assert restored.open_session(V5_DAYS[3])['pending_cash_receivable_cny'] == 20.
+
+    forged = copy.deepcopy(snapshot)
+    forged['dividend_tax_review_binding']['review_sha256'] = 'f' * 64
+    forged['checksum_sha256'] = sha256_json({
+        key: value for key, value in forged.items() if key != 'checksum_sha256'
+    })
+    with pytest.raises(ContractError, match='snapshot version or panel binding mismatch'):
+        PaperCorporateActionBook.from_bound_panels(
+            tmp_path, **kwargs, tax_review_path=review_path, snapshot=forged,
+        )
 
 
 def test_v4_paper_market_source_uses_rights_exclusions_and_refuses_v1_binding(tmp_path):

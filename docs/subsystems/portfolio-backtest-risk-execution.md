@@ -1,6 +1,6 @@
 # Portfolio, Backtest, Risk Control Plane, and Paper Execution
 
-> Current behavior reference. Last checked: `2026-11-24` against the uncommitted worktree based on HEAD `3a8c520f2edbcdbeedddb246ea7c74b41f623741`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-24` against the worktree based on HEAD `0bc863c4540fdabd3385f4b8db3495df9ff67a69`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
 
 ## Responsibilities and Boundaries
 
@@ -22,6 +22,7 @@ The Risk Control Plane is deliberately **not** a pipeline stage: it has no indep
 | Weight construction and constraints | `src/uq/portfolio/builder.py:33` `PortfolioBuilder.build` |
 | Backtest execution, guards, cost model | `src/uq/backtest/engine.py:50` `BacktestEngine.run` |
 | Domestic individual dividend tax accounting component | `src/uq/backtest/dividend_tax.py` `DomesticIndividualDividendTaxBook` |
+| Paper domestic individual dividend-tax session book | `src/uq/execution/paper_tax_book.py` `PaperDomesticIndividualTaxBook` |
 | Versioned issuer tax-input review reader | `src/uq/backtest/dividend_tax_review.py` `load_domestic_individual_tax_review`, `config/schemas/contracts/corporate_action_tax_review.v1.json` |
 | Retrospective tax-input source audit | `src/uq/backtest/dividend_tax_input_audit.py` `audit_dividend_tax_inputs`; its report is diagnostic and is not an issuer decision |
 | Risk decision engine and rule taxonomy | `src/uq/risk/engine.py`, `src/uq/risk/engine.py:41` `_SUPPORTED_METRICS`, `src/uq/risk/engine.py:57` `_ORDER_RULE_SCOPES` |
@@ -129,20 +130,22 @@ and [深圳证监局的中国结算政策问答](https://www.csrc.gov.cn/shenzhe
 [中国结算上海分公司业务指南](https://www.chinaclear.cn/zdjs/dsh/202503/48f86699863d4b47bed4aa200ccae43e/files/%E4%B8%AD%E5%9B%BD%E8%AF%81%E5%88%B8%E7%99%BB%E8%AE%B0%E7%BB%93%E7%AE%97%E6%9C%89%E9%99%90%E8%B4%A3%E4%BB%BB%E5%85%AC%E5%8F%B8%E4%B8%8A%E6%B5%B7%E5%88%86%E5%85%AC%E5%8F%B8%E8%AF%81%E5%88%B8%E5%8F%91%E8%A1%8C%E4%BA%BA%E4%B8%9A%E5%8A%A1%E6%8C%87%E5%8D%97.pdf)
 specifies separate cash/stock tax formulas and cent rounding; [Tushare's
 dividend fields](https://tushare.pro/document/2?doc_id=103) distinguish
-`cash_div_tax` (gross) from `cash_div` (after tax), but the new account path
-still needs an issuer-reviewed gross amount rather than inferring it from a
+`cash_div_tax` (gross) from `cash_div` (after tax); the new account path
+uses an issuer-reviewed gross amount rather than inferring it from a
 vendor field alone. [国家税务总局的北交所政策说明](https://www.chinatax.gov.cn/chinatax/c101835/c5176319/content.html)
 documents the same holding-period rates for domestic individual BSE holdings;
 the [688466 implementation notice](https://static.cninfo.com.cn/finalpage/2023-07-11/1217263906.PDF)
-states a 1 CNY face value for each issued bonus share. The component is not
-yet bound to the publisher, v4 account or v2 paper account: those paths still
-have only after-tax cash, no reviewed gross income/bonus-face field or
-persistent tax-lot state. Positive bonus-share events therefore remain
-blocked by the v4 publisher. Broker/CSDC allocation below the documented
+states a 1 CNY face value for each issued bonus share. The v5 backtest binds
+this component to the v6 event panel and issuer review; the separate paper
+session component uses the same reviewed amounts. The v4 backtest and v2 paper
+account retain their after-tax semantics, and positive bonus-share events
+remain blocked by the v4 publisher. An account holding no shares on record
+date records zero bonus income even when the issuer review specifies a
+positive face value. Broker/CSDC allocation below the documented
 event/rate rounding level, restricted shares,
 other account types and non-trade transfers are outside this component's
-declared scope; it is a simulation input until a new event/state version and
-account reconciliation bind the reviewed facts.
+declared scope; paper publication still requires a new event/state version
+and account reconciliation to bind the reviewed facts.
 
 The standalone tax book computes a sale-date liability but does not debit
 account cash. [ChinaClear Shanghai's settlement guide, §3.10.1](https://www.chinaclear.cn/zdjs/qsh/202503/4eca829ef75347e497cd104359030e6e/files/%E4%B8%AD%E5%9B%BD%E8%AF%81%E5%88%B8%E7%99%BB%E8%AE%B0%E7%BB%93%E7%AE%97%E6%9C%89%E9%99%90%E8%B4%A3%E4%BB%BB%E5%85%AC%E5%8F%B8%E4%B8%8A%E6%B5%B7%E5%88%86%E5%85%AC%E5%8F%B8%E7%BB%93%E7%AE%97%E8%B4%A6%E6%88%B7%E7%AE%A1%E7%90%86%E5%8F%8A%E8%B5%84%E9%87%91%E7%BB%93%E7%AE%97%E4%B8%9A%E5%8A%A1%E6%8C%87%E5%8D%97.pdf)
@@ -297,6 +300,29 @@ cash is released on the first governed pay-date session, while listed shares
 are returned as a T+1-locked inventory delta. Sessions must advance in the
 governed calendar, and fractional shares fail before state mutation. This
 component shares v4 backtest cent rounding and event timing.
+When supplied with a v5 issuer tax review, `PaperCorporateActionBook` reads the
+v6 event panel and review through owning readers, uses reviewed **gross** cash
+per share for ex-date claims and settlement, and emits a distinct version 2
+closed snapshot binding the tax review. A v6 panel without its review is
+rejected; a v4 book retains its version 1 snapshot and after-tax cash. Snapshot
+restoration rechecks the review identity and expected cash claims.
+
+`PaperDomesticIndividualTaxBook` advances beside that tax-aware action book.
+On the first governed session it requires empty initial holdings; existing
+shares need independently reviewed acquisition lots, which average cost cannot
+reconstruct. Each later open checks FIFO lot shares against the previous
+holdings, debits the prior session's payable before orders, activates ex-date
+entitlements and delivers listed shares. After the caller closes action-book
+holdings, the tax book applies each instrument's net share change, accrues
+sale-day tax, records reviewed cash/bonus income at record date, and emits a
+checksum-bound closed snapshot with review, lots, payable and cumulative tax.
+Restoration checks event identity, dates, issued-share components and remaining
+lot income against the reviewed issuer terms. The separate tests
+`tests/test_paper_corporate_action_book.py` and `tests/test_paper_tax_book.py`
+cover gross-cash claims, cross-session sale tax, next-session debit, listing,
+insufficient cash and rehashed input rejection. This component is a session
+building block; the four v3 paper publishers, signed state chain, and v5
+paper/backtest reconciliation are still to be implemented.
 `open_portfolio_session` applies those deltas to spendable cash and day-open
 holdings: prior-session buy locks expire, newly listed bonus shares have zero
 incremental acquisition cost, and their shares are locked for the listing

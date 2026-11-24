@@ -116,6 +116,13 @@ class DomesticIndividualDividendTaxBook:
     def shares(self, instrument: str) -> int:
         return sum(lot.shares for lot in self._lots.get(instrument, []))
 
+    def is_stock_listed(self, event_id: str) -> bool:
+        """Report whether the issued-share lot entered inventory on its listing session."""
+        event = self._events.get(event_id)
+        if event is None:
+            raise ContractError("dividend tax stock event is unknown")
+        return event.delivered
+
     def snapshot(self) -> dict[str, Any]:
         """Return a JSON-safe account state for a later governed result version."""
         return {
@@ -305,6 +312,10 @@ class DomesticIndividualDividendTaxBook:
 
     def deliver_bonus(self, *, day: str, event_id: str) -> None:
         """Compatibility alias for stock delivery, including capitalization."""
+        self.deliver_stock(day=day, event_id=event_id)
+
+    def issue_listed_stock(self, *, day: str, event_id: str) -> None:
+        """Apply the issued-share lot when the governed listing session opens."""
         self.deliver_stock(day=day, event_id=event_id)
 
     def deliver_stock(self, *, day: str, event_id: str) -> None:

@@ -187,6 +187,19 @@ def test_v5_final_session_sale_keeps_payable_in_terminal_nav(tmp_path):
     assert frames["dividend_tax_ledger"]["event"].tolist() == ["sale_day_tax_accrual"]
 
 
+def test_v5_unheld_bonus_event_does_not_create_taxable_income(tmp_path):
+    config, prices, facts, events, review_path = _v5_inputs(tmp_path)
+    manifest, frames = BacktestEngine(tmp_path).run(
+        config=config, portfolio_definition={"generation_id": "b" * 64},
+        weight_partitions={DAYS[0]: pd.DataFrame({"instrument": [NAME], "weight": [0.]})},
+        price_panel=prices, execution_facts=facts, corporate_action_events=events,
+        tax_review_path=review_path,
+    )
+    assert manifest["summary_metrics"]["total_dividend_tax_cny"] == 0.
+    assert manifest["terminal_dividend_tax_book_state"]["events"][0]["bonus_shares"] == 0
+    assert frames["equity_curve"]["dividend_tax_payable"].eq(0).all()
+
+
 def test_v4_account_cannot_consume_bonus_tax_panel_v6(tmp_path):
     config, prices, facts, events, _review_path = _v5_inputs(tmp_path)
     legacy = copy.deepcopy(config)

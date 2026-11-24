@@ -5,6 +5,7 @@ returned as a T+1-locked inventory delta; the caller owns cost-basis policy.
 """
 from __future__ import annotations
 
+import copy
 import math
 import re
 from collections.abc import Mapping, Sequence
@@ -21,6 +22,20 @@ _FIELDS = {
     'last_closed_session', 'record_shares', 'cash_receivables', 'stock_receivables',
     'checksum_sha256',
 }
+_TAX_BINDING_FIELDS = (
+    'account_class', 'review_version', 'review_sha256',
+    'event_panel_generation_id', 'event_panel_checksum_sha256',
+)
+
+
+def _review_amount(value: Any) -> float | None:
+    if type(value) not in {int, float}:
+        return None
+    try:
+        amount = float(value)
+    except OverflowError:
+        return None
+    return amount if math.isfinite(amount) and amount >= 0 else None
 
 
 class PaperCorporateActionBook:
@@ -34,7 +49,8 @@ class PaperCorporateActionBook:
     """
 
     def __init__(self, schedule: Mapping[str, Any], trading_dates: list[str], *, panel_generation_id: str,
-                 panel_checksum_sha256: str, snapshot: Mapping[str, Any] | None = None) -> None:
+                 panel_checksum_sha256: str, snapshot: Mapping[str, Any] | None = None,
+                 tax_review: Mapping[str, Any] | None = None) -> None:
         if (not isinstance(panel_generation_id, str) or not _HASH.fullmatch(panel_generation_id)
                 or not isinstance(panel_checksum_sha256, str)
                 or not _HASH.fullmatch(panel_checksum_sha256)):
@@ -48,6 +64,39 @@ class PaperCorporateActionBook:
             raise ContractError('paper action book requires an ordered governed calendar')
         self.trading_dates = list(trading_dates)
         self.events = {event['event_id']: event for event in schedule['dividend_events']}
+        self.tax_review: dict[str, Any] | None = None
+        self.tax_review_binding: dict[str, Any] | None = None
+        if tax_review is not None:
+            if not isinstance(tax_review, Mapping):
+                raise ContractError('paper tax review must be a reviewed mapping')
+            reviewed = tax_review.get('events')
+            if (tax_review.get('account_class') != 'domestic_individual_ordinary_a_share'
+                    or tax_review.get('review_version') != 1
+                    or not isinstance(tax_review.get('review_sha256'), str)
+                    or not _HASH.fullmatch(tax_review['review_sha256'])
+                    or tax_review.get('event_panel_generation_id') != panel_generation_id
+                    or tax_review.get('event_panel_checksum_sha256') != panel_checksum_sha256
+                    or not isinstance(reviewed, Mapping)
+                    or set(reviewed) != set(self.events)):
+                raise ContractError('paper tax review differs from its event panel')
+            for event_id, event in self.events.items():
+                decision = reviewed[event_id]
+                if (not isinstance(decision, Mapping)
+                        or any(decision.get(key) != event[key]
+                               for key in ('event_id', 'instrument', 'record_date', 'ex_date'))):
+                    raise ContractError('paper tax review event differs from its panel')
+                gross = _review_amount(decision.get('gross_cash_per_share'))
+                bonus = _review_amount(decision.get('bonus_shares_per_share'))
+                face = _review_amount(decision.get('bonus_face_value_cny'))
+                panel_cash = _review_amount(event['cash_div_after_tax'])
+                panel_stock = _review_amount(event['stock_div_per_share'])
+                if (None in {gross, bonus, face, panel_cash, panel_stock}
+                        or gross + 1e-12 < panel_cash
+                        or bonus > panel_stock + 1e-12
+                        or (bonus > 0) != (face > 0)):
+                    raise ContractError('paper tax review income differs from its panel')
+            self.tax_review = copy.deepcopy(dict(tax_review))
+            self.tax_review_binding = {key: self.tax_review.get(key) for key in _TAX_BINDING_FIELDS}
         self.panel_generation_id = panel_generation_id
         self.panel_checksum_sha256 = panel_checksum_sha256
         self.last_closed_session: str | None = None
@@ -64,6 +113,7 @@ class PaperCorporateActionBook:
         calendar_generation_id: str, calendar_checksum_sha256: str,
         start_date: str, end_date: str,
         snapshot: Mapping[str, Any] | None = None,
+        tax_review_path: Path | str | None = None,
     ) -> PaperCorporateActionBook:
         """Read both owning datasets before deriving a paper event schedule."""
         from ..backtest.corporate_actions import ACTION_EVENT_COLUMNS, normalize_action_events
@@ -79,18 +129,38 @@ class PaperCorporateActionBook:
             action_generation_id, action_checksum_sha256,
             dataset_type='corporate_action_events', required_columns=set(ACTION_EVENT_COLUMNS),
         )
+        event_manifest = store.read_manifest_by(
+            action_generation_id, dataset_type='corporate_action_events',
+        )
+        if (event_manifest['dataset_version'] == '6.0.0') != (tax_review_path is not None):
+            raise ContractError('paper v5 event panel requires its issuer tax review')
         schedule = normalize_action_events(
             events, start_date=start_date, end_date=end_date, trading_dates=trading_dates,
         )
+        if tax_review_path is not None:
+            from ..backtest.dividend_tax_review import load_domestic_individual_tax_review
+
+            tax_review = load_domestic_individual_tax_review(root, tax_review_path)
+        else:
+            tax_review = None
         return cls(schedule, trading_dates, panel_generation_id=action_generation_id,
-                   panel_checksum_sha256=action_checksum_sha256, snapshot=snapshot)
+                   panel_checksum_sha256=action_checksum_sha256, snapshot=snapshot,
+                   tax_review=tax_review)
+
+    def _cash_rate(self, event: Mapping[str, Any]) -> float:
+        return (self.tax_review['events'][event['event_id']]['gross_cash_per_share']
+                if self.tax_review is not None else event['cash_div_after_tax'])
 
     def _restore(self, snapshot: Mapping[str, Any]) -> None:
-        if (not isinstance(snapshot, Mapping) or set(snapshot) != _FIELDS
-                or snapshot.get('record_version') != 1
-                or snapshot.get('kind') != 'paper_v4_action_book'
+        tax_aware = self.tax_review is not None
+        if (not isinstance(snapshot, Mapping)
+                or set(snapshot) != (_FIELDS | {'dividend_tax_review_binding'} if tax_aware else _FIELDS)
+                or snapshot.get('record_version') != (2 if tax_aware else 1)
+                or snapshot.get('kind') != ('paper_v5_action_book' if tax_aware else 'paper_v4_action_book')
                 or snapshot.get('event_panel_generation_id') != self.panel_generation_id
-                or snapshot.get('event_panel_checksum_sha256') != self.panel_checksum_sha256):
+                or snapshot.get('event_panel_checksum_sha256') != self.panel_checksum_sha256
+                or (tax_aware and snapshot.get('dividend_tax_review_binding')
+                    != self.tax_review_binding)):
             raise ContractError('paper action book snapshot version or panel binding mismatch')
         payload = {key: value for key, value in snapshot.items() if key != 'checksum_sha256'}
         try:
@@ -132,7 +202,7 @@ class PaperCorporateActionBook:
             if event['ex_date'] > day:
                 continue
             shares = maps[0][event_id]
-            cash = _cent(shares * event['cash_div_after_tax'])
+            cash = _cent(shares * self._cash_rate(event))
             raw_stock = shares * event['stock_div_per_share']
             whole_stock = round(raw_stock)
             if abs(raw_stock - whole_stock) > 1e-9:
@@ -164,7 +234,7 @@ class PaperCorporateActionBook:
             if event_id not in self.record_shares:
                 raise ContractError('paper dividend ex date has no record-date entitlement')
             shares = self.record_shares[event_id]
-            cash = _cent(shares * event['cash_div_after_tax'])
+            cash = _cent(shares * self._cash_rate(event))
             raw_stock = shares * event['stock_div_per_share']
             whole_stock = round(raw_stock)
             if abs(raw_stock - whole_stock) > 1e-9:
@@ -320,7 +390,8 @@ class PaperCorporateActionBook:
         if self.open_day is not None or self.last_closed_session is None:
             raise ContractError('paper action book can snapshot only a closed session')
         payload = {
-            'record_version': 1, 'kind': 'paper_v4_action_book',
+            'record_version': 2 if self.tax_review is not None else 1,
+            'kind': 'paper_v5_action_book' if self.tax_review is not None else 'paper_v4_action_book',
             'event_panel_generation_id': self.panel_generation_id,
             'event_panel_checksum_sha256': self.panel_checksum_sha256,
             'last_closed_session': self.last_closed_session,
@@ -328,6 +399,8 @@ class PaperCorporateActionBook:
             'cash_receivables': dict(sorted(self.cash_receivables.items())),
             'stock_receivables': dict(sorted(self.stock_receivables.items())),
         }
+        if self.tax_review_binding is not None:
+            payload['dividend_tax_review_binding'] = dict(self.tax_review_binding)
         payload['checksum_sha256'] = sha256_json(payload)
         return payload
 
@@ -342,13 +415,13 @@ class PaperCorporateActionBook:
             ledger.append({
                 'date': day, 'event_id': event['event_id'], 'instrument': event['instrument'],
                 'event': 'ex_date_receivable', 'eligible_record_shares': shares,
-                'cash_receivable_cny': _cent(shares * event['cash_div_after_tax']),
+                'cash_receivable_cny': _cent(shares * self._cash_rate(event)),
                 'stock_receivable_shares': round(shares * event['stock_div_per_share']),
                 'available_cash_delta_cny': 0.0,
             })
         for event in self.schedule['pay_events'].get(day, []):
             shares = self.record_shares[event['event_id']]
-            cash = _cent(shares * event['cash_div_after_tax'])
+            cash = _cent(shares * self._cash_rate(event))
             if cash:
                 ledger.append({
                     'date': day, 'event_id': event['event_id'], 'instrument': event['instrument'],
