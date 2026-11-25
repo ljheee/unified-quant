@@ -8,25 +8,27 @@ report deliberately cannot authorize a market event panel.
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
 from ..contracts.dividend_events import DividendEventStore
+from ..contracts.tushare_dependency import TushareDependencyStore
 from ..errors import ContractError
 
 
 def audit_dividend_tax_inputs(
     root: Path | str, *, announcement_start: date, announcement_end: date,
-    ex_start: date, ex_end: date,
+    ex_start: date, ex_end: date, source_snapshot_root: Path | str | None = None,
 ) -> dict[str, Any]:
     """Classify implemented ex-date keys from bounded announcement partitions.
 
     A same-key tie on the newest announcement date stays ambiguous. Partition
-    gaps are reported as source coverage unknown: an absent partition could be
-    an empty vendor response, so this audit never calls a window complete.
+    Gaps remain unknown unless every absent event partition is backed by an
+    owning read of an exact-query, empty raw response. Such retrospective
+    coverage still says nothing about point-in-time source availability.
     """
     if announcement_end < announcement_start or ex_end < ex_start or announcement_end > ex_end:
         raise ContractError("dividend tax audit has invalid date bounds")
@@ -130,7 +132,7 @@ def audit_dividend_tax_inputs(
             "bonus_face_status": "issuer_review_required" if not pd.isna(bonus)
             and bonus > 0 else "not_applicable",
         })
-    return {
+    report = {
         "record_version": 1, "status": "retrospective_source_diagnostic",
         "announcement_window": [announcement_start.isoformat(), announcement_end.isoformat()],
         "ex_window": [ex_start.isoformat(), ex_end.isoformat()],
@@ -140,3 +142,58 @@ def audit_dividend_tax_inputs(
         "ex_date_key_count": len(candidates), "counts": dict(sorted(counts.items())),
         "partitions": bindings, "events": events,
     }
+    if source_snapshot_root is not None:
+        snapshots = TushareDependencyStore(source_snapshot_root)
+        snapshot_bindings: list[dict[str, Any]] = []
+        by_day: dict[date, list[bool]] = defaultdict(list)
+        for manifest in snapshots.list_manifests("dividend"):
+            query = manifest["query"]
+            try:
+                announced = date.fromisoformat(query["ann_date"])
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ContractError("dividend source snapshot has invalid ann_date query") from exc
+            if not announcement_start <= announced <= announcement_end:
+                continue
+            if (set(query) != {"ann_date", "fields"}
+                    or set(query["fields"].split(",")) != set(manifest["columns"])):
+                raise ContractError("dividend source snapshot has incomplete query fields")
+            _, frame = snapshots.read_frame(manifest["generation_id"], dataset="dividend")
+            if not frame.empty and set(frame["ann_date"].astype(str)) != {query["ann_date"]}:
+                raise ContractError("dividend source snapshot row announcement disagrees")
+            by_day[announced].append(frame.empty)
+            snapshot_bindings.append({
+                "announcement_date": announced.isoformat(),
+                "generation_id": manifest["generation_id"],
+                "data_sha256": manifest["data_artifact"]["checksum_sha256"],
+                "source_fetched_at": manifest["source_fetched_at"],
+                "row_count": manifest["row_count"],
+            })
+        partition_days = set(partitions)
+        all_days = {
+            announcement_start + timedelta(days=offset)
+            for offset in range((announcement_end - announcement_start).days + 1)
+        }
+        empty_days = {day for day, rows in by_day.items() if rows == [True]}
+        conflicts = {
+            day for day, rows in by_day.items() if len(rows) != 1 or day in partition_days
+        }
+        nonempty_unmaterialized = {
+            day for day, rows in by_day.items() if rows == [False] and day not in partition_days
+        }
+        missing = all_days - partition_days - set(by_day)
+        complete = not (missing or conflicts or nonempty_unmaterialized)
+        report.update({
+            "record_version": 2,
+            "source_partition_coverage": (
+                "complete_retrospective_announcement_day_responses" if complete
+                else "incomplete_retrospective_announcement_day_responses"
+            ),
+            "empty_source_response_count": len(empty_days - partition_days),
+            "raw_source_responses": snapshot_bindings,
+            "missing_announcement_days": sorted(day.isoformat() for day in missing),
+            "conflicting_announcement_days": sorted(day.isoformat() for day in conflicts),
+            "nonempty_unmaterialized_days": sorted(
+                day.isoformat() for day in nonempty_unmaterialized
+            ),
+        })
+    return report

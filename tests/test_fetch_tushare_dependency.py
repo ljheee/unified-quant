@@ -49,6 +49,7 @@ def test_endpoint_catalog_includes_required_plan_dependencies():
         "moneyflow",
         "hk_hold",
         "top_list",
+        "dividend",
     } <= _MODULE.TUSHARE_RESEARCH_ENDPOINTS
 
 
@@ -388,3 +389,84 @@ def test_namechange_announcement_range_uses_bounded_years_and_reads_back(tmp_pat
         assert manifest["query"] == row["query"]
         assert len(frame) == 1
     capsys.readouterr()
+
+
+def test_dividend_empty_day_backfill_snapshots_exact_response_and_resumes(tmp_path, monkeypatch):
+    discovery = tmp_path / "old-report.json"
+    discovery.write_text(json.dumps({
+        "status": "completed",
+        "query_window": {"start": "2022-01-01", "end": "2022-01-03"},
+        "queried_days": 3, "last_completed_date": "2022-01-03",
+        "empty_days": ["2022-01-01", "2022-01-03"],
+        "published": ["2022-01-02"], "already_present": [],
+    }), encoding="utf-8")
+
+    class Adapter:
+        def __init__(self):
+            self.calls = []
+
+        def research_data(self, endpoint, **query):
+            self.calls.append((endpoint, query))
+            return pd.DataFrame(columns=query["fields"].split(","))
+
+    adapter = Adapter()
+    monkeypatch.setattr(_MODULE, "Tushare2kAdapter", lambda: adapter)
+    args = [
+        "--endpoint", "dividend", "--store-root", str(tmp_path / "source"),
+        "--announcement-start", "2022-01-01", "--announcement-end", "2022-01-03",
+        "--dividend-empty-days-report", str(discovery), "--max-requests", "2",
+        "--session-interval-seconds", "0", "--summary-out", str(tmp_path / "summary.json"),
+    ]
+    assert _MODULE.main(args) == 0
+    report = json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))
+    assert [item["query"]["ann_date"] for item in report["results"]] == ["20220101", "20220103"]
+    assert len(adapter.calls) == 2
+    for item in report["results"]:
+        manifest, frame = _MODULE.TushareDependencyStore(tmp_path / "source").read_frame(
+            item["generation_id"], dataset="dividend"
+        )
+        assert manifest["row_count"] == 0 and frame.empty
+        assert manifest["columns"] == _MODULE._DIVIDEND_FIELDS.split(",")
+    assert _MODULE.main(args) == 0
+    assert len(adapter.calls) == 2
+    assert json.loads((tmp_path / "summary.json").read_text(encoding="utf-8"))["status"] == "already_present"
+
+
+def test_dividend_empty_day_backfill_rejects_incomplete_discovery_before_fetch(tmp_path, monkeypatch):
+    discovery = tmp_path / "old-report.json"
+    discovery.write_text(json.dumps({
+        "status": "completed",
+        "query_window": {"start": "2022-01-01", "end": "2022-01-02"},
+        "queried_days": 2, "last_completed_date": "2022-01-02",
+        "empty_days": ["2022-01-01"], "published": [], "already_present": [],
+    }), encoding="utf-8")
+
+    class Adapter:
+        def research_data(self, endpoint, **query):
+            pytest.fail("preflight must reject before an upstream request")
+
+    monkeypatch.setattr(_MODULE, "Tushare2kAdapter", Adapter)
+    assert _MODULE.main([
+        "--endpoint", "dividend", "--store-root", str(tmp_path / "source"),
+        "--announcement-start", "2022-01-01", "--announcement-end", "2022-01-02",
+        "--dividend-empty-days-report", str(discovery), "--max-requests", "2",
+        "--summary-out", str(tmp_path / "summary.json"),
+    ]) == 2
+    assert not (tmp_path / "source").exists()
+
+
+def test_dividend_fetch_rejects_wrong_announcement_day_before_publication(tmp_path):
+    class Adapter:
+        def research_data(self, endpoint, **query):
+            return pd.DataFrame({
+                **{name: [None] for name in _MODULE._DIVIDEND_FIELDS.split(",")},
+                "ann_date": ["20220105"],
+            })
+
+    store = _MODULE.TushareDependencyStore(tmp_path / "source")
+    with pytest.raises(ContractError, match="ann_date"):
+        _MODULE._one_query(
+            Adapter(), store, "dividend",
+            {"ann_date": "20220104", "fields": _MODULE._DIVIDEND_FIELDS}, refresh=False,
+        )
+    assert not (tmp_path / "source").exists()

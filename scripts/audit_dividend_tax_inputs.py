@@ -14,6 +14,8 @@ from uq.backtest.dividend_tax_input_audit import audit_dividend_tax_inputs
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dividend-root", type=Path, required=True)
+    parser.add_argument("--source-snapshot-root", type=Path,
+                        help="optional checksum-verified Tushare dividend response store")
     parser.add_argument("--announcement-start", type=date.fromisoformat, required=True)
     parser.add_argument("--announcement-end", type=date.fromisoformat, required=True)
     parser.add_argument("--ex-start", type=date.fromisoformat, required=True)
@@ -23,6 +25,7 @@ def main(argv: list[str] | None = None) -> int:
     report = audit_dividend_tax_inputs(
         args.dividend_root, announcement_start=args.announcement_start,
         announcement_end=args.announcement_end, ex_start=args.ex_start, ex_end=args.ex_end,
+        source_snapshot_root=args.source_snapshot_root,
     )
     args.out.parent.mkdir(parents=True, exist_ok=True)
     with args.out.open("x", encoding="utf-8") as target:

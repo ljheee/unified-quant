@@ -9,6 +9,7 @@ import pytest
 
 from uq.backtest.dividend_tax_input_audit import audit_dividend_tax_inputs
 from uq.contracts.dividend_events import DividendEventStore
+from uq.contracts.tushare_dependency import TushareDependencyStore
 from uq.errors import ContractError
 
 
@@ -122,3 +123,59 @@ def test_invalid_bounds_and_empty_source_are_rejected(tmp_path):
             announcement_end=dt.date(2023, 7, 17),
             ex_start=dt.date(2023, 7, 17), ex_end=dt.date(2023, 7, 17),
         )
+
+
+def _snapshot(root, day: str, *, rows=None):
+    columns = list(_row(day))
+    frame = pd.DataFrame(rows if rows is not None else [], columns=columns)
+    return TushareDependencyStore(root).publish(
+        "dividend", query={"ann_date": day, "fields": ",".join(columns)},
+        source_fetched_at=dt.datetime(2026, 11, 25, tzinfo=dt.timezone.utc),
+        frame=frame,
+    )
+
+
+def _audit_with_snapshots(dividend_root, source_root):
+    return audit_dividend_tax_inputs(
+        dividend_root, announcement_start=dt.date(2023, 7, 11),
+        announcement_end=dt.date(2023, 7, 13),
+        ex_start=dt.date(2023, 7, 17), ex_end=dt.date(2023, 7, 17),
+        source_snapshot_root=source_root,
+    )
+
+
+def test_empty_source_responses_complete_retrospective_calendar_day_coverage(tmp_path):
+    dividend_root, source_root = tmp_path / "events", tmp_path / "raw"
+    _publish(dividend_root, dt.date(2023, 7, 11), _row("20230711"))
+    _snapshot(source_root, "20230712")
+    _snapshot(source_root, "20230713")
+    report = _audit_with_snapshots(dividend_root, source_root)
+    assert report["record_version"] == 2
+    assert report["source_partition_coverage"] == "complete_retrospective_announcement_day_responses"
+    assert report["empty_source_response_count"] == 2
+    assert report["missing_announcement_days"] == []
+    assert report["issuer_income_approval"] == "not_provided"
+    assert len(report["raw_source_responses"]) == 2
+
+
+def test_new_nonempty_source_response_requires_event_materialization(tmp_path):
+    dividend_root, source_root = tmp_path / "events", tmp_path / "raw"
+    _publish(dividend_root, dt.date(2023, 7, 11), _row("20230711"))
+    _snapshot(source_root, "20230712", rows=[_row("20230712")])
+    report = _audit_with_snapshots(dividend_root, source_root)
+    assert report["source_partition_coverage"] == "incomplete_retrospective_announcement_day_responses"
+    assert report["nonempty_unmaterialized_days"] == ["2023-07-12"]
+    assert report["missing_announcement_days"] == ["2023-07-13"]
+
+
+def test_source_response_conflict_and_tampered_bytes_fail_closed(tmp_path):
+    dividend_root, source_root = tmp_path / "events", tmp_path / "raw"
+    _publish(dividend_root, dt.date(2023, 7, 11), _row("20230711"))
+    manifest = _snapshot(source_root, "20230711")
+    report = _audit_with_snapshots(dividend_root, source_root)
+    assert report["conflicting_announcement_days"] == ["2023-07-11"]
+    artifact = (source_root / "tushare_dependencies" / "dividend"
+                / f"generation={manifest['generation_id']}" / "data.parquet")
+    artifact.write_bytes(artifact.read_bytes() + b"bad")
+    with pytest.raises(ContractError, match="checksum mismatch"):
+        _audit_with_snapshots(dividend_root, source_root)

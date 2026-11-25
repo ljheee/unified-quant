@@ -46,6 +46,7 @@ TUSHARE_DEPENDENCY_ENDPOINTS = frozenset({
     "moneyflow",
     "hk_hold",
     "top_list",
+    "dividend",
 })
 
 _REQUIRED_COLUMNS: dict[str, frozenset[str]] = {
@@ -68,6 +69,11 @@ _REQUIRED_COLUMNS: dict[str, frozenset[str]] = {
     "moneyflow": frozenset({"ts_code", "trade_date"}),
     "hk_hold": frozenset({"ts_code", "trade_date"}),
     "top_list": frozenset({"ts_code", "trade_date", "reason"}),
+    "dividend": frozenset({
+        "ts_code", "end_date", "ann_date", "div_proc", "stk_div", "stk_bo_rate",
+        "stk_co_rate", "cash_div", "cash_div_tax", "record_date", "ex_date",
+        "pay_date", "div_listdate", "imp_ann_date",
+    }),
 }
 
 # Tushare's documented per-request row limits. A response at the cap might be
@@ -117,6 +123,13 @@ def _generation_id(dataset: str, query: dict[str, Any], checksum: str) -> str:
     })
 
 
+def _snapshot_schema(dataset: str) -> str:
+    return (
+        "tushare_dividend_dependency_snapshot.v1.json" if dataset == "dividend"
+        else "tushare_dependency_snapshot.v1.json"
+    )
+
+
 class TushareDependencyStore:
     """Append-only, checksum-verified storage for raw Tushare dependency panels."""
 
@@ -140,7 +153,7 @@ class TushareDependencyStore:
             manifest = json.loads((staging / "manifest.json").read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise ContractError("staged Tushare dependency manifest is unreadable") from exc
-        validate_contract("tushare_dependency_snapshot.v1.json", manifest)
+        validate_contract(_snapshot_schema(dataset), manifest)
         if (manifest != expected_manifest or manifest.get("dataset") != dataset
                 or manifest.get("generation_id") != generation):
             raise ContractError("staged Tushare dependency manifest changed before publication")
@@ -183,6 +196,13 @@ class TushareDependencyStore:
         missing = _REQUIRED_COLUMNS[dataset] - set(columns)
         if missing:
             raise ContractError(f"{dataset} response is missing columns: {sorted(missing)}")
+        if dataset == "dividend":
+            announced = query.get("ann_date")
+            if (not isinstance(announced, str) or len(announced) != 8
+                    or not announced.isdigit() or any(
+                        str(value) != announced for value in frame["ann_date"]
+                    )):
+                raise ContractError("dividend response differs from its bounded ann_date query")
         row_limit = _RESPONSE_LIMITS.get(dataset)
         if row_limit is not None and len(frame) >= row_limit:
             raise ContractError(
@@ -211,7 +231,7 @@ class TushareDependencyStore:
             },
             "generation_id": generation,
         }
-        validate_contract("tushare_dependency_snapshot.v1.json", manifest)
+        validate_contract(_snapshot_schema(dataset), manifest)
 
         family = self._family(dataset)
         family.mkdir(parents=True, exist_ok=True)
@@ -328,7 +348,7 @@ class TushareDependencyStore:
             manifest = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise ContractError("Tushare dependency manifest is missing or malformed") from exc
-        validate_contract("tushare_dependency_snapshot.v1.json", manifest)
+        validate_contract(_snapshot_schema(dataset), manifest)
         if manifest["dataset"] != dataset:
             raise ContractError("Tushare dependency manifest dataset mismatch")
         if _generation_id(

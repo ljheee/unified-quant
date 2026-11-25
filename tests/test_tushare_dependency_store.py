@@ -36,6 +36,40 @@ def _adapter(client):
     return adapter
 
 
+def test_dividend_empty_announcement_response_has_separate_owning_contract(tmp_path):
+    columns = [
+        "ts_code", "end_date", "ann_date", "div_proc", "stk_div", "stk_bo_rate",
+        "stk_co_rate", "cash_div", "cash_div_tax", "record_date", "ex_date",
+        "pay_date", "div_listdate", "imp_ann_date",
+    ]
+    frame = pd.DataFrame(columns=columns)
+    store = TushareDependencyStore(tmp_path)
+    manifest = store.publish(
+        "dividend", query={"ann_date": "20220104", "fields": ",".join(columns)},
+        source_fetched_at=datetime(2026, 11, 25, tzinfo=timezone.utc), frame=frame,
+    )
+    assert manifest["row_count"] == 0
+    restored, rows = store.read_frame(manifest["generation_id"], dataset="dividend")
+    assert restored == manifest
+    assert rows.empty and rows.columns.tolist() == columns
+    assert store.existing_generation_for_query("dividend", manifest["query"]) == manifest
+
+
+def test_dividend_research_query_requires_bounded_announcement_day():
+    class Client(_Client):
+        def dividend(self, **params):
+            self.calls.append(("dividend", params))
+            return pd.DataFrame({"ann_date": [params["ann_date"]], "ts_code": ["600000.SH"]})
+
+    client = Client()
+    adapter = _adapter(client)
+    with pytest.raises(ContractError, match="ann_date"):
+        adapter.research_data("dividend", fields="ts_code,ann_date")
+    result = adapter.research_data("dividend", ann_date="20220104", fields="ts_code,ann_date")
+    assert result["ann_date"].tolist() == ["20220104"]
+    assert client.calls == [("dividend", {"ann_date": "20220104", "fields": "ts_code,ann_date"})]
+
+
 def test_research_adapter_fetches_bounded_allowlisted_endpoint():
     client = _Client()
     result = _adapter(client).research_data("daily_basic", trade_date="20261030")

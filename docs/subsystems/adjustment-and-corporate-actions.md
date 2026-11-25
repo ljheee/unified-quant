@@ -1,6 +1,6 @@
 # Adjustment Factors and Corporate Actions
 
-> Current behavior reference. Last checked: `2026-11-02` against the uncommitted worktree based on HEAD `22d2121c2eeab5c6b4b792dcfce7dc388b50b56b`. The 2023-01-01..2026-04-18 announcement-date replay completed with 1,204 queried dates and no drift; the 2026-04-19..2026-10-30 tail also completed. The six-name 2024-2026 live TDX/Tushare pilot agrees after float32 and pure-share comparison fixes; full-universe source reconciliation remains pending. Actionable derivation still selects exactly `实施`. Based on source code, configuration, tests, and documented measurements; unverified items are marked `UNKNOWN`.
+> Current behavior reference. Dividend empty-response evidence added on `2026-11-25` against the uncommitted worktree based on HEAD `20b67ee2b5cfd8ff355438f3a80072ecfb7c5c2d`; earlier measurements retain their original pins. The 2023-01-01..2026-04-18 announcement-date replay completed with 1,204 queried dates and no drift; the 2026-04-19..2026-10-30 tail also completed. The six-name 2024-2026 live TDX/Tushare pilot agrees after float32 and pure-share comparison fixes; full-universe source reconciliation remains pending. Actionable derivation still selects exactly `实施`. Based on source code, configuration, tests, and documented measurements; unverified items are marked `UNKNOWN`.
 
 ## Responsibilities and Boundaries
 
@@ -24,6 +24,7 @@ The TDX chain is a first-generation lineage, **not** a continuation of a `derive
 | Snapshot schema versions and consumable lineage set | `src/uq/contracts/adjustment_snapshot.py:48` `SNAPSHOT_SCHEMA_BY_VERSION`, `src/uq/contracts/adjustment_snapshot.py:80` `CONSUMABLE_FORMULA_VERSIONS` |
 | Derivation rules and fail-closed conditions | module docstring `src/uq/market/adjustment_chain.py:1`, then `src/uq/market/adjustment_chain.py:119` `implemented_events`, `src/uq/market/adjustment_chain.py:237` `_provider_check` |
 | Event store (announcement-anchored, append-only) | `src/uq/contracts/dividend_events.py:181` `DividendEventStore` |
+| Empty announcement response source store | `src/uq/contracts/tushare_dependency.py` `TushareDependencyStore` for `dividend`, `config/schemas/contracts/tushare_dividend_dependency_snapshot.v1.json` |
 | Two-source event reconciliation | `src/uq/market/corporate_action_reconcile.py:165` `reconcile_instruments` |
 | Ingest of TDX XDXR events | `src/uq/adapters/mootdx_source.py:116` `fetch_xdxr_events` |
 | Adjusted-price production line | `src/uq/pipeline/adjusted_price.py`, schema `config/schemas/bars_adjusted.adjusted-v2.yaml` |
@@ -34,6 +35,8 @@ The TDX chain is a first-generation lineage, **not** a continuation of a `derive
 ## Primary Runtime Paths
 
 Production entry points are scripts, not the CLI:
+
+The event store deliberately has no empty partition. A completed legacy `fetch_dividend_events.py` checkpoint records empty days as discovery only, without raw response bytes. The bounded `dividend` source endpoint now saves new zero-row responses as immutable, checksum-verified snapshots; `audit_dividend_tax_inputs.py --source-snapshot-root` reconciles these with nonempty event partitions day by day. A retrospective complete-day result does not establish point-in-time vendor vintage, an issuer tax decision, or complete economic event coverage.
 
 1. `scripts/build_tdx_adjustments.py` — fetch `xdxr` for a symbol window, normalize, publish the event table.
 2. `scripts/fetch_dividend_events.py` — write the announcement-anchored dividend event store and report the exact queried date window plus empty announcement dates. `--checkpoint` atomically records each completed query so a network interruption resumes from the last confirmed date.

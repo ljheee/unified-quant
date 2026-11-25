@@ -37,6 +37,7 @@ TUSHARE_RESEARCH_ENDPOINTS = frozenset({
     "moneyflow",
     "hk_hold",
     "top_list",
+    "dividend",
 })
 
 _RESEARCH_QUERY_FILTERS: dict[str, frozenset[str]] = {
@@ -59,6 +60,7 @@ _RESEARCH_QUERY_FILTERS: dict[str, frozenset[str]] = {
     "moneyflow": frozenset({"ts_code", "trade_date"}),
     "hk_hold": frozenset({"ts_code", "trade_date"}),
     "top_list": frozenset({"trade_date"}),
+    "dividend": frozenset({"ann_date"}),
 }
 
 
@@ -239,9 +241,21 @@ class TushareAdapter:
             and str(value).strip()
         }
         if not scoped:
+            if endpoint == "dividend":
+                raise ContractError("dividend query requires ann_date")
             raise ContractError(f"{endpoint} query requires a non-empty scope filter")
         if endpoint == "top_list" and "trade_date" not in scoped:
             raise ContractError("top_list query requires trade_date")
+        if endpoint == "dividend":
+            if "ann_date" not in scoped:
+                raise ContractError("dividend query requires ann_date")
+            value = str(params["ann_date"])
+            if not re.fullmatch(r"[0-9]{8}", value):
+                raise ContractError("dividend ann_date must be YYYYMMDD")
+            try:
+                date.fromisoformat(value)
+            except ValueError as exc:
+                raise ContractError("dividend ann_date is not a calendar date") from exc
         if endpoint == "adj_factor" and "trade_date" not in scoped:
             raise ContractError("adj_factor research query requires trade_date")
         if endpoint == "suspend_d" and "trade_date" not in scoped:
