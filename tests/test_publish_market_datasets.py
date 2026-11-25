@@ -19,6 +19,7 @@ import json
 from datetime import date
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -148,3 +149,94 @@ def test_rerun_reports_already_present_without_republishing(monkeypatch, tmp_pat
     assert second["already_present"] == [CALENDAR]
     assert second["families"]["calendar"] is None
     assert first["bindings"][CALENDAR] == second["bindings"][CALENDAR]
+
+
+def test_offline_mode_reuses_published_calendar_without_vendor_call(monkeypatch, tmp_path, capsys):
+    from uq.execution.market_dataset_publisher import MarketDatasetPublisher
+
+    market_root = tmp_path / "market-datasets"
+    existing = MarketDatasetPublisher(market_root).publish_calendar_snapshot(
+        partition_date=END, window_start=START, window_end=END,
+        sessions=SESSIONS, primary_source="tushare:trade_cal",
+        independent_source="eastmoney_index_kline_v1",
+    )
+
+    class NoVendor:
+        def __init__(self):
+            raise AssertionError("offline mode contacted a vendor")
+
+    monkeypatch.setattr(module, "Tushare2kAdapter", NoVendor)
+    monkeypatch.setattr("sys.argv", [
+        "publish_market_datasets.py", "--data-root", str(tmp_path / "bars-store"),
+        "--market-dataset-root", str(market_root), "--start", START.isoformat(),
+        "--end", END.isoformat(), "--family", "calendar",
+        "--from-published-calendar",
+    ])
+    assert module.main() == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["sessions"] == len(SESSIONS)
+    assert output["families"]["calendar"] == existing
+    assert output["published"] == []
+
+
+def test_offline_mode_rejects_missing_canonical_before_first_bar(monkeypatch, tmp_path):
+    from uq.execution.market_dataset_publisher import MarketDatasetPublisher
+    from tests.test_backtest_execution_facts import publish_raw
+
+    market_root = tmp_path / "market-datasets"
+    bars_root = tmp_path / "bars-store"
+    MarketDatasetPublisher(market_root).publish_calendar_snapshot(
+        partition_date=END, window_start=START, window_end=END,
+        sessions=SESSIONS, primary_source="tushare:trade_cal",
+        independent_source="eastmoney_index_kline_v1",
+    )
+    publish_raw(bars_root, pd.DataFrame([
+        {"date": day.isoformat(), "instrument": "600000.XSHG", "open": 10.0,
+         "close": 10.0, "volume": 1000.0}
+        for day in SESSIONS
+    ]).set_index(["date", "instrument"]))
+    (bars_root / "canonical/bars_daily/v2" / f"date={END}" / "manifest.json").unlink()
+    monkeypatch.setattr("sys.argv", [
+        "publish_market_datasets.py", "--data-root", str(bars_root),
+        "--market-dataset-root", str(market_root), "--start", START.isoformat(),
+        "--end", END.isoformat(), "--family", "bars",
+        "--from-published-calendar",
+    ])
+    with pytest.raises(module.ContractError, match="canonical bars partition"):
+        module.main()
+    assert not (market_root / "bars_daily_v2").exists()
+
+
+def test_offline_mode_publishes_and_reads_canonical_bars_and_status(monkeypatch, tmp_path, capsys):
+    from tests.test_backtest_execution_facts import publish_raw
+    from uq.execution.market_dataset_publisher import MarketDatasetPublisher
+
+    market_root = tmp_path / "market-datasets"
+    bars_root = tmp_path / "bars-store"
+    publisher = MarketDatasetPublisher(market_root)
+    publisher.publish_calendar_snapshot(
+        partition_date=END, window_start=START, window_end=END,
+        sessions=SESSIONS, primary_source="tushare:trade_cal",
+        independent_source="eastmoney_index_kline_v1",
+    )
+    publish_raw(bars_root, pd.DataFrame([
+        {"date": day.isoformat(), "instrument": "600000.XSHG", "open": 10.0,
+         "close": 10.0, "volume": 1000.0}
+        for day in SESSIONS
+    ]).set_index(["date", "instrument"]))
+    monkeypatch.setattr("sys.argv", [
+        "publish_market_datasets.py", "--data-root", str(bars_root),
+        "--market-dataset-root", str(market_root), "--start", START.isoformat(),
+        "--end", END.isoformat(), "--family", "bars", "--family", "suspension",
+        "--from-published-calendar",
+    ])
+    assert module.main() == 0
+    output = json.loads(capsys.readouterr().out)
+    assert len(output["families"]["bars"]) == len(SESSIONS)
+    assert len(output["families"]["suspension"]) == len(SESSIONS)
+    for day in SESSIONS:
+        bars, frame = publisher.read_partition_frame("bars_daily_v2", day)
+        suspension, suspended = publisher.read_partition_frame("suspension_snapshot_v1", day)
+        assert bars["row_count"] == len(frame) == 1
+        assert suspension["reconciliation_source"] == "not_checked"
+        assert suspended.empty

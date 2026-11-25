@@ -36,7 +36,11 @@ import pandas as pd
 
 from uq.adapters.eastmoney import EastMoneySessionProvider
 from uq.adapters.tushare_2k import Tushare2kAdapter
+from uq.contracts.artifacts import QualityReportStore
+from uq.contracts.canonical_v2 import finalize_canonical_v2_identities
 from uq.contracts.dividend_events import DividendEventStore
+from uq.contracts.gate_contracts import validate_contract
+from uq.contracts.paths import reject_symlinks_within
 from uq.errors import ContractError
 from uq.execution.market_dataset_publisher import MarketDatasetPublisher
 
@@ -49,6 +53,41 @@ def _canonical_manifest(data_root: Path, session: dt.date) -> tuple[Path, dict]:
     if not manifest_path.is_file():
         raise ContractError(f"no canonical bars partition for {session}")
     return directory, json.loads(manifest_path.read_text(encoding="utf-8"))
+
+
+def _preflight_canonical_partitions(data_root: Path, sessions: list[dt.date]) -> None:
+    """Verify every offline source before the first market partition is written."""
+    for session in sessions:
+        directory = data_root / "canonical/bars_daily/v2" / f"date={session.isoformat()}"
+        manifest_path = directory / "manifest.json"
+        data_path = directory / "data.parquet"
+        for path in (manifest_path, data_path):
+            reject_symlinks_within(data_root, path, label="offline canonical bars")
+        if not manifest_path.is_file() or not data_path.is_file():
+            raise ContractError(f"missing canonical bars partition for published calendar session {session}")
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ContractError(f"invalid canonical bars partition manifest for {session}") from exc
+        validate_contract("canonical_manifest.v2.json", manifest)
+        identities = finalize_canonical_v2_identities(manifest)
+        if (manifest["dataset"] != "bars_daily" or manifest["schema_version"] != "v2"
+                or manifest["partition_date"] != session.isoformat()
+                or any(manifest[key] != identities[key] for key in (
+                    "generation_id", "manifest_digest_sha256", "trust_anchor_sha256"
+                ))):
+            raise ContractError(f"canonical bars partition identity mismatch for {session}")
+        if hashlib.sha256(data_path.read_bytes()).hexdigest() != manifest["data_checksum_sha256"]:
+            raise ContractError(f"canonical bars partition checksum mismatch for {session}")
+        report = QualityReportStore().read(
+            data_root, manifest["generation_id"], binding_type="canonical_v2",
+        )
+        report_path = data_root / "reports/canonical_v2" / manifest["generation_id"] / "report.json"
+        reject_symlinks_within(data_root, report_path, label="offline canonical quality report")
+        if (report["policy"] != "reject_all" or report["status"] != "passed"
+                or hashlib.sha256(report_path.read_bytes()).hexdigest()
+                != manifest["quality_report_checksum"]):
+            raise ContractError(f"canonical bars quality report rejects {session}")
 
 
 def _attempt(call, *, published: list, skipped: list, label: str):
@@ -146,7 +185,7 @@ def _publish_suspensions(
                 window_end=end,
                 frame=suspended_frame,
                 primary_source="canonical_bars_daily_v2_status",
-                reconciliation_source="tushare_suspend_d",
+                reconciliation_source="not_checked",
             ),
             published=published_log, skipped=skipped, label=f"suspension_snapshot_v1:{session.isoformat()}",
         )
@@ -247,6 +286,10 @@ def main() -> int:
     parser.add_argument("--end", required=True, help="YYYY-MM-DD")
     parser.add_argument("--family", action="append", choices=FAMILIES, default=None)
     parser.add_argument(
+        "--from-published-calendar", action="store_true",
+        help="reuse the checksum-verified calendar already in --market-dataset-root without a vendor call",
+    )
+    parser.add_argument(
         "--skip-independent-calendar",
         action="store_true",
         help="do not cross-check sessions against an independent index series (offline runs)",
@@ -295,38 +338,73 @@ def main() -> int:
         return 2
     publisher = MarketDatasetPublisher(args.market_dataset_root)
 
-    adapter = Tushare2kAdapter()
-    sessions = sorted(adapter.trade_dates(start.isoformat(), end.isoformat()))
     independent: set[dt.date] | None = None
     independent_source = "not_checked"
-    if not args.skip_independent_calendar:
-        if args.independent_calendar_source == "sina":
-            from uq.adapters.sina import SinaSessionProvider
+    reused_calendar: dict | None = None
+    if args.from_published_calendar:
+        if args.skip_independent_calendar:
+            print(json.dumps({
+                "status": "configuration_failure",
+                "error": "--skip-independent-calendar cannot change a published calendar",
+            }, ensure_ascii=False))
+            return 2
+        reused_calendar, calendar_frame = publisher.read_partition_frame(
+            "trading_calendar_snapshot_v1", end, required_columns={"session_date"},
+        )
+        if (reused_calendar["window_start"] != start.isoformat()
+                or reused_calendar["window_end"] != end.isoformat()
+                or not reused_calendar["session_dates"]):
+            raise ContractError("published calendar window differs from requested market window")
+        sessions = [dt.date.fromisoformat(value) for value in calendar_frame["session_date"]]
+        if sessions != sorted(set(sessions)) or sessions[0] < start or sessions[-1] > end:
+            raise ContractError("published calendar sessions are not a unique in-window sequence")
+    else:
+        adapter = Tushare2kAdapter()
+        sessions = sorted(adapter.trade_dates(start.isoformat(), end.isoformat()))
+        if not args.skip_independent_calendar:
+            if args.independent_calendar_source == "sina":
+                from uq.adapters.sina import SinaSessionProvider
 
-            independent = SinaSessionProvider().between(start, end)
-            independent_source = "sina_index_kline_v1"
-        else:
-            independent = EastMoneySessionProvider().between(start, end)
-            independent_source = "eastmoney_index_kline_v1"
-        independent = {day for day in independent if start <= day <= end}
+                independent = SinaSessionProvider().between(start, end)
+                independent_source = "sina_index_kline_v1"
+            else:
+                independent = EastMoneySessionProvider().between(start, end)
+                independent_source = "eastmoney_index_kline_v1"
+            independent = {day for day in independent if start <= day <= end}
+
     canonical_sessions = [
         session for session in sessions
         if (args.data_root / "canonical" / "bars_daily" / "v2" / f"date={session.isoformat()}").is_dir()
     ]
+    if args.from_published_calendar and any(
+        family in families for family in ("bars", "suspension", "corporate-action")
+    ) and canonical_sessions != sessions:
+        missing = sorted(set(sessions) - set(canonical_sessions))
+        raise ContractError(
+            f"missing canonical bars partition for published calendar session {missing[0]}"
+        )
+    if args.from_published_calendar and any(
+        family in families for family in ("bars", "suspension", "corporate-action")
+    ):
+        _preflight_canonical_partitions(args.data_root, sessions)
 
     published_log: list[str] = []
     skipped_log: list[str] = []
     result: dict[str, object] = {"sessions": len(sessions), "families": {}}
     if "calendar" in families:
-        manifest = _attempt(
-            lambda: _publish_calendar(
-                publisher, start=start, end=end,
-                primary_source="tushare:trade_cal",
-                independent_source=independent_source,
-                sessions=set(sessions), independent_sessions=independent,
-            ),
-            published=published_log, skipped=skipped_log, label="trading_calendar_snapshot_v1",
-        )
+        if reused_calendar is not None:
+            manifest = reused_calendar
+            skipped_log.append("trading_calendar_snapshot_v1")
+        else:
+            manifest = _attempt(
+                lambda: _publish_calendar(
+                    publisher, start=start, end=end,
+                    primary_source="tushare:trade_cal",
+                    independent_source=independent_source,
+                    sessions=set(sessions), independent_sessions=independent,
+                ),
+                published=published_log, skipped=skipped_log, label="trading_calendar_snapshot_v1",
+            )
         result["families"]["calendar"] = manifest
     if "bars" in families:
         result["families"]["bars"] = [

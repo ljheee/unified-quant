@@ -57,7 +57,7 @@ def test_suspension_snapshot_primary_source_is_bars_status(tmp_path: Path) -> No
     )
     assert manifest["family"] == "suspension_snapshot_v1"
     assert manifest["primary_source"] == "bars_daily_v2_status"
-    assert manifest["reconciliation_source"] == "tushare_suspend_d"
+    assert manifest["reconciliation_source"] == "not_checked"
     assert manifest["row_count"] == 2
 
 

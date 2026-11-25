@@ -98,7 +98,7 @@ class MarketDatasetPublisher:
         window_end: date,
         frame: pd.DataFrame,
         primary_source: str = "bars_daily_v2_status",
-        reconciliation_source: str = "tushare_suspend_d",
+        reconciliation_source: str = "not_checked",
     ) -> dict[str, Any]:
         directory = self._directory("suspension_snapshot_v1", partition_date)
         if directory.exists():
