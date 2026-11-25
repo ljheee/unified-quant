@@ -1041,28 +1041,17 @@ def test_a_v2_price_panel_is_keyed_on_its_own_session_column(tmp_path: Path):
     """
     import pandas as pd
 
-    from uq.research_chain import adapters as adapters_module
+    from uq.research_chain.adapters import BacktestStageAdapter
 
-    source = Path(adapters_module.__file__).read_text()
-    # 1) the required-column set is derived from the frame, not fixed to `datetime`
-    assert 'session_column = "session_date" if "session_date" in price_frame.columns else "datetime"' in source
-    # 2) and the panel's date column uses the same selection
-    assert 'price_panel[session_column]' in source
-    # 3) the v1 spelling still works, so the branch is a fallback rather than a rename
     v1 = pd.DataFrame({
         "instrument": ["A"], "datetime": [pd.Timestamp("2026-01-05")],
         "open": [10.0], "high": [11.0], "low": [9.0], "close": [10.5],
         "volume": [1.0], "amount": [10.5],
     })
     v2 = v1.rename(columns={"datetime": "session_date"})
-    for frame, expected in ((v1, "datetime"), (v2, "session_date")):
-        chosen = "session_date" if "session_date" in frame.columns else "datetime"
-        assert chosen == expected
-        panel = frame.copy()
-        panel["date"] = pd.to_datetime(panel[chosen]).dt.strftime("%Y-%m-%d")
-        panel = panel.set_index(["date", "instrument"])[["open", "high", "low", "close", "volume", "amount"]]
+    for frame, version in ((v1, 1), (v2, 2)):
+        panel = BacktestStageAdapter._price_panel_from_frame(frame, version)
         assert ("2026-01-05", "A") in panel.index
-        # both lines lose the same columns the same way once paneled
         assert list(panel.columns) == ["open", "high", "low", "close", "volume", "amount"]
 
 

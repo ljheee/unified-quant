@@ -323,4 +323,6 @@ def research_request_schema_name(request: Mapping[str, Any]) -> str:
         return "research_run_request_v9"
     if version == 10:
         return "research_run_request_v10"
+    if version == 11:
+        return "research_run_request_v11"
     raise ContractError(f"unsupported research request contract version: {version}")

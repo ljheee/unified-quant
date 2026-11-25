@@ -431,10 +431,10 @@ class DatasetStageAdapter:
         membership store is a hard failure rather than a silent fallback to the raw
         partition, which would admit members that were not in the index on that day.
         """
-        if plan.request.get("contract_version") in {4, 5, 6, 7, 8, 9, 10}:
+        if plan.request.get("contract_version") in {4, 5, 6, 7, 8, 9, 10, 11}:
             if self.membership_store is None or self.trading_calendar is None:
                 raise ContractError(
-                    "v4-v10 dataset stage requires a governed membership store and trading calendar"
+                    "v4-v11 dataset stage requires a governed membership store and trading calendar"
                 )
             return filtered_factor_frame(
                 plan.request,
@@ -453,14 +453,14 @@ class DatasetStageAdapter:
         preprocessing binding check needs the same list, and re-deriving it is what
         keeps that check anchored to the store rather than to the request's claim.
         """
-        if plan.request.get("contract_version") not in {4, 5, 6, 7, 8, 9, 10}:
+        if plan.request.get("contract_version") not in {4, 5, 6, 7, 8, 9, 10, 11}:
             raise ContractError(
-                "factor partition set resolution requires a v4-v10 request; earlier "
+                "factor partition set resolution requires a v4-v11 request; earlier "
                 "contracts bind a single factor partition and carry no set"
             )
         if self.membership_store is None or self.trading_calendar is None:
             raise ContractError(
-                "v4-v10 dataset stage requires a governed membership store and trading calendar"
+                "v4-v11 dataset stage requires a governed membership store and trading calendar"
             )
         return verify_request_input_sets(
             plan.request,
@@ -518,7 +518,7 @@ class DatasetStageAdapter:
             raise ContractError("factor binding manifest digest mismatch")
         if factor_manifest["data_checksum_sha256"] != factor_binding.data_checksum_sha256:
             raise ContractError("factor binding data checksum mismatch")
-        uses_sample_construction = plan.request.get("contract_version") in {6, 7, 8, 9, 10}
+        uses_sample_construction = plan.request.get("contract_version") in {6, 7, 8, 9, 10, 11}
         factor_frame: pd.DataFrame | None = None
         if not uses_sample_construction:
             factor_frame = self._read_factor_frame(plan, factor_binding)
@@ -594,7 +594,7 @@ class DatasetStageAdapter:
         # the resolved partition set instead, which is stricter than the old
         # equality -- a set built for a different window or ordering is refused.
         expected_factor_partition_set: dict[str, Any] | None = None
-        if plan.request.get("contract_version") in {4, 5, 6, 7, 8, 9, 10}:
+        if plan.request.get("contract_version") in {4, 5, 6, 7, 8, 9, 10, 11}:
             expected_factor_partition_set = self._factor_partition_set(plan)
             expected_factor_generations = [
                 entry["generation_id"]
@@ -1142,7 +1142,7 @@ class PortfolioStageAdapter:
         if not generation_id or not checksum:
             return universe_instruments
         version = config.get("contract_version", 1)
-        if version == 4:
+        if version in {4, 5}:
             from ..backtest.corporate_actions import ACTION_EVENT_COLUMNS, normalize_action_events
 
             frame = self.market_dataset_store.read_frame(
@@ -1398,9 +1398,13 @@ class BacktestStageAdapter:
         run_store: FileResearchRunStore,
         adjusted_price_store: AdjustedPriceDatasetStore,
         market_dataset_store: BacktestMarketDatasetStore,
+        paper_market_publisher: Any | None = None,
+        paper_tax_review_path: Path | None = None,
     ) -> None:
         self.adjusted_price_store = adjusted_price_store
         self.market_dataset_store = market_dataset_store
+        self.paper_market_publisher = paper_market_publisher
+        self.paper_tax_review_path = paper_tax_review_path
         self.backtest_engine = backtest_engine
         self.backtest_result_store = backtest_result_store
         self.backtest_config_store = backtest_config_store
@@ -1410,6 +1414,54 @@ class BacktestStageAdapter:
         # explicit "unavailable" that the runner can recover from by reading the
         # published artifact back.
         self.last_result: Any = None
+
+    def _v5_input_frames(self, config: Mapping[str, Any]) -> tuple[pd.DataFrame, pd.DataFrame]:
+        """Read the exact paper bars and execution facts bound by a v5 config."""
+        from ..backtest.execution_facts import ExecutionFactsStore, facts_binding
+
+        if self.paper_market_publisher is None or self.paper_tax_review_path is None:
+            raise ContractError('v5 backtest requires reviewed market and issuer tax inputs')
+        binding = config['price_source_binding']
+        self.paper_market_publisher.verify_set_binding(binding)
+        triples = self.paper_market_publisher.read_partition_triples(
+            'bars_daily_v2', date.fromisoformat(config['start_date']),
+            date.fromisoformat(config['end_date']),
+        )
+        price_frames = [self.paper_market_publisher.read_partition_frame(
+            'bars_daily_v2', date.fromisoformat(item['session_or_decision_date']),
+            required_columns={'instrument', 'open', 'high', 'low', 'close', 'volume'},
+        )[1] for item in triples]
+        if not price_frames:
+            raise ContractError('v5 backtest has no reviewed raw bars')
+        if any(not {'date', 'session_date', 'datetime'} & set(frame.columns)
+               for frame in price_frames):
+            raise ContractError('v5 backtest bars lack a session date column')
+        fact_manifest, fact_frame = ExecutionFactsStore(self.backtest_config_store.root).read(
+            config['execution_facts_binding']['generation_id']
+        )
+        if facts_binding(fact_manifest) != config['execution_facts_binding']:
+            raise ContractError('v5 backtest execution facts binding mismatch')
+        return pd.concat(price_frames, ignore_index=True), fact_frame
+
+    @staticmethod
+    def _price_panel_from_frame(frame: pd.DataFrame, config_version: int) -> pd.DataFrame:
+        """Use the source's session key while preserving v1/v2 price columns."""
+        session_column = (
+            'session_date' if 'session_date' in frame.columns
+            else 'date' if config_version == 5 and 'date' in frame.columns
+            else 'datetime'
+        )
+        required = {session_column, 'instrument', 'open', 'high', 'low', 'close', 'volume'}
+        if config_version != 5:
+            required.add('amount')
+        if not required.issubset(frame.columns):
+            raise ContractError('backtest price dataset is missing required columns')
+        panel = frame.copy()
+        panel['date'] = pd.to_datetime(panel[session_column]).dt.strftime('%Y-%m-%d')
+        fields = ['open', 'high', 'low', 'close', 'volume']
+        if 'amount' in panel.columns:
+            fields.append('amount')
+        return panel.set_index(['date', 'instrument'])[fields]
 
     def run(
         self,
@@ -1443,7 +1495,7 @@ class BacktestStageAdapter:
         # made a valid v2 config look as though its review did not match.
         config_version = config.get("contract_version", 1)
         config_schema_name = (
-            f"backtest_config_v{config_version}" if config_version in {2, 3, 4}
+            f"backtest_config_v{config_version}" if config_version in {2, 3, 4, 5}
             else "backtest_config"
         )
         provisional_config_generation, _ = model_manifest_identities(
@@ -1522,6 +1574,10 @@ class BacktestStageAdapter:
             if facts_binding(fact_manifest) != config["execution_facts_binding"]:
                 raise ContractError("backtest execution facts binding mismatch")
             execution_inputs["execution_facts"] = fact_frame
+        elif config_version == 5:
+            price_frame, fact_frame = self._v5_input_frames(config)
+            execution_inputs['execution_facts'] = fact_frame
+            execution_inputs['tax_review_path'] = self.paper_tax_review_path
         elif config_version == 2:
             # cr.md 8.63: `price_source_binding` names the window's partition set.
             # A per-session line stays per-session (its invariants -- positive
@@ -1547,19 +1603,11 @@ class BacktestStageAdapter:
         # declares -- the factor side stays `datetime`-keyed by
         # `_validate_factor_frame`. Requiring only `datetime` made a v2 backtest
         # refuse its own published price panel, so the panel's own key is used.
-        session_column = "session_date" if "session_date" in price_frame.columns else "datetime"
-        required_price_columns = {
-            session_column, "instrument", "open", "high", "low", "close", "volume", "amount",
-        }
-        if not required_price_columns.issubset(price_frame.columns):
-            raise ContractError("backtest price dataset is missing required columns")
         if config.get("contract_version", 1) < 2 and file_sha256_bytes(
             self.adjusted_price_store.data_path(price_binding["dataset_generation_id"]).read_bytes()
         ) != price_binding["data_checksum_sha256"]:
             raise ContractError("backtest price data checksum mismatch")
-        price_panel = price_frame.copy()
-        price_panel["date"] = pd.to_datetime(price_panel[session_column]).dt.strftime("%Y-%m-%d")
-        price_panel = price_panel.set_index(["date", "instrument"])[["open", "high", "low", "close", "volume", "amount"]]
+        price_panel = self._price_panel_from_frame(price_frame, config_version)
 
         calendar_frame = self.market_dataset_store.read_frame(
             config["calendar_binding"]["generation_id"],
@@ -1585,7 +1633,7 @@ class BacktestStageAdapter:
             for row in suspension_frame.loc[suspension_frame["suspended"].astype(bool)].itertuples(index=False)
         }
         corporate_action_instruments = set()
-        if config_version == 4:
+        if config_version in {4, 5}:
             from ..backtest.corporate_actions import ACTION_EVENT_COLUMNS
 
             corporate_action_frame = self.market_dataset_store.read_frame(
@@ -1617,7 +1665,7 @@ class BacktestStageAdapter:
             decision_date: portfolio_stage_result.target_weight_frames[decision_date]
             for decision_date in ordered_dates
         }
-        if config_version in {3, 4}:
+        if config_version in {3, 4, 5}:
             from ..contracts.paths import reject_symlinks_within
 
             root = self.backtest_config_store.root

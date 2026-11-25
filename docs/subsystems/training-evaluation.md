@@ -923,10 +923,13 @@ exact split/window, fixed model/portfolio/missing-data/environment settings,
 actual source/lock bindings, label horizon/digest, reviewed backtest config,
 per-fold calendar and shared cost/execution/capital settings. Reviewer-document
 shape and required paired roots/paper-risk document structure are checked too.
-For v9/v10 the batch also resolves every fold's paper market, action, calendar and
+For v9–v11 the backtest config and its governed calendar cover the test split
+plus its following execution session; older requests retain their whole-fold
+config window.
+For v9–v11 the batch also resolves every fold's paper market, action, calendar and
 execution-facts inputs before the first fold publishes, and requires its full
 paper session sequence to equal the protocol test dates followed by exactly
-one execution session. V10 additionally checks each fold's signed LightGBM
+one execution session. V10/v11 additionally check each fold's signed LightGBM
 selection credential and its split/model template before the first fold. A missing later-fold input or intermediate test date
 therefore fails the preflight before any immutable fold result is written.
 Full factor/preprocessing resolution remains with each owning research run.
@@ -936,7 +939,10 @@ For v3/v4 configs the preflight also reads every bound raw canonical partition
 and the execution-facts table and checks their complete fold calendar before
 any fitting starts. V4 additionally reads and normalizes the reviewed
 corporate-action panel against that calendar, including its complete rights
-and dividend coverage attestations. Risk constraints must remain fixed across folds.
+and dividend coverage attestations. For a v11 request, preflight reads the
+issuer review and requires a v5 backtest config with the same paper window,
+market, action and tax bindings; the v5 config branch reads the governed paper
+bar set and execution facts. Risk constraints must remain fixed across folds.
 The shared request-plan check is a static validator, so batch preflight does
 not initialize or exercise the rest of the single-runner object.
 The current adapter calls the runner's static `_validate_plan` with a

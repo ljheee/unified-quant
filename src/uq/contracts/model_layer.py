@@ -92,7 +92,7 @@ _RESEARCH_SCHEMA_NAMES = {
     "research_run_request_v7",
     "research_run_request_v8",
     "research_run_request_v9",
-    "research_run_request_v10",
+    "research_run_request_v10", "research_run_request_v11",
 
     "research_run_state",
     "research_run_result",
@@ -115,6 +115,7 @@ _RESEARCH_IDENTITY_EXCLUDED_FIELDS = {
     "research_run_request_v8": {"request_content_generation_id", "manifest_digest_sha256", *_RUN_LOCAL_FIELDS},
     "research_run_request_v9": {"request_content_generation_id", "manifest_digest_sha256", *_RUN_LOCAL_FIELDS},
     "research_run_request_v10": {"request_content_generation_id", "manifest_digest_sha256", *_RUN_LOCAL_FIELDS},
+    "research_run_request_v11": {"request_content_generation_id", "manifest_digest_sha256", *_RUN_LOCAL_FIELDS},
     "research_run_state": {"state_content_generation_id", "manifest_digest_sha256"},
     "research_run_result": {
         "result_content_generation_id", "manifest_digest_sha256",
@@ -655,7 +656,7 @@ def research_contract_identities(
         content_field, digest_field = "template_generation_id", "template_manifest_digest_sha256"
     elif schema_name == "portfolio_definition_template":
         content_field, digest_field = "template_generation_id", "template_manifest_digest_sha256"
-    elif schema_name in {"research_run_request", "research_run_request_v2", "research_run_request_v3", "research_run_request_v4", "research_run_request_v5", "research_run_request_v6", "research_run_request_v7", "research_run_request_v8", "research_run_request_v9", "research_run_request_v10"}:
+    elif schema_name in {"research_run_request", "research_run_request_v2", "research_run_request_v3", "research_run_request_v4", "research_run_request_v5", "research_run_request_v6", "research_run_request_v7", "research_run_request_v8", "research_run_request_v9", "research_run_request_v10", "research_run_request_v11"}:
         content_field, digest_field = "request_content_generation_id", "manifest_digest_sha256"
     elif schema_name == "research_run_state":
         content_field, digest_field = "state_content_generation_id", "manifest_digest_sha256"
@@ -701,13 +702,13 @@ def research_contract_identities(
 def _validate_stage_record_order(
     stages: list[dict[str, Any]], *, require_complete: bool, payload: dict[str, Any] | None = None
 ) -> None:
-    # V3 through V10 share the ten-stage order (paper_execution before
+    # V3 through V11 share the ten-stage order (paper_execution before
     # result_reconciliation); only V1/V2 omit the paper stage.  The state/result
     # enums were widened as executable request versions were added, but this
     # mapping must also retain the paper stage for each one.
     stage_order = (
         _RESEARCH_STAGE_ORDER_V3
-        if payload.get("contract_version") in {3, 4, 5, 6, 7, 8, 9, 10}
+        if payload.get("contract_version") in {3, 4, 5, 6, 7, 8, 9, 10, 11}
         else _RESEARCH_STAGE_ORDER_V1
     )
     stages_seen: list[str] = []
@@ -886,14 +887,14 @@ class ModelContractLoader:
                     "research_run_request_v4", "research_run_request_v5",
                     "research_run_request_v6", "research_run_request_v7",
                     "research_run_request_v8", "research_run_request_v9",
-                    "research_run_request_v10",
+                    "research_run_request_v10", "research_run_request_v11",
                     "paper_execution_template_v2", "paper_execution_template_v3",
                     "paper_execution_template_v4",
                 }
                 else f"{schema_name}.v1.json"
             )
             validate_contract(schema_file, payload)
-            if schema_name in {"research_run_request_v9", "research_run_request_v10"}:
+            if schema_name in {"research_run_request_v9", "research_run_request_v10", "research_run_request_v11"}:
                 _validate_v9_paper_split(payload)
             if schema_name == "research_run_result":
                 _validate_stage_record_order(payload["stage_records"], require_complete=True, payload=payload)
@@ -916,6 +917,7 @@ class ModelContractLoader:
                 "research_run_request_v8": "request_content_generation_id",
                 "research_run_request_v9": "request_content_generation_id",
                 "research_run_request_v10": "request_content_generation_id",
+                "research_run_request_v11": "request_content_generation_id",
                 "research_run_state": "state_content_generation_id",
                 "research_run_result": "result_content_generation_id",
                 "quality_decision": "decision_checksum_sha256",
@@ -959,6 +961,7 @@ class ModelContractLoader:
                 "research_run_request_v8": "manifest_digest_sha256",
                 "research_run_request_v9": "manifest_digest_sha256",
                 "research_run_request_v10": "manifest_digest_sha256",
+                "research_run_request_v11": "manifest_digest_sha256",
                 "research_run_state": "manifest_digest_sha256",
                 "research_run_result": "manifest_digest_sha256",
             }[schema_name]

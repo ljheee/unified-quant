@@ -1,6 +1,6 @@
 # Portfolio, Backtest, Risk Control Plane, and Paper Execution
 
-> Current behavior reference. Last checked: `2026-11-25` against the worktree based on HEAD `78f411be3fd53b0a820b3ceae0ce7b266a23d0cf`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-25` for the v11 routing against the worktree based on HEAD `43149dc8db520c8266be78c79f49307a2e6a7c9b`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
 
 ## Responsibilities and Boundaries
 
@@ -345,7 +345,7 @@ v6 event panel, matching issuer review, empty initial holdings, exact paper
 window and signed v3 quality decisions. It advances every governed decision
 date, publishes four v3 artifacts per session and supports an identical retry.
 It rejects a mismatched review before the first config publication. There is
-no v3 research request route yet; v9/v10 still publish v2.
+request v11 selects this v3 stage with an issuer tax review path; v9/v10 still publish v2.
 `open_portfolio_session` applies those deltas to spendable cash and day-open
 holdings: prior-session buy locks expire, newly listed bonus shares have zero
 incremental acquisition cost, and their shares are locked for the listing

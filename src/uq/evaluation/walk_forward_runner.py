@@ -33,6 +33,7 @@ class ResearchFoldJob:
     membership_root: Path | None = None
     market_dataset_root: Path | None = None
     paper_risk_documents_path: Path | None = None
+    paper_tax_review_path: Path | None = None
     selection_store_root: Path | None = None
 
 
@@ -52,6 +53,20 @@ class ResearchFoldExecutor:
     def __init__(self, project_root: Path | str) -> None:
         self.project_root = Path(project_root)
 
+    @staticmethod
+    def _expected_backtest_dates(fold: dict, calendar_dates: list[str],
+                                 request_version: int) -> list[str]:
+        if request_version in {9, 10, 11}:
+            test_dates = fold['test_dates']
+            if not test_dates or test_dates[-1] not in calendar_dates:
+                raise ContractError('walk-forward test dates are absent from the calendar')
+            final_index = calendar_dates.index(test_dates[-1])
+            if final_index + 1 >= len(calendar_dates):
+                raise ContractError('walk-forward test split has no execution session')
+            return [*test_dates, calendar_dates[final_index + 1]]
+        return [day for day in calendar_dates
+                if fold['train_start'] <= day <= fold['label_observation_end']]
+
     def preflight(self, plan: dict, jobs: list[ResearchFoldJob]) -> None:
         if self.project_root.resolve() != Path(__file__).resolve().parents[3]:
             raise ContractError('walk-forward project root is not the executing checkout')
@@ -64,20 +79,20 @@ class ResearchFoldExecutor:
         )
         if canonical_json(loaded) != canonical_json(plan):
             raise ContractError('walk-forward source calendar no longer matches the plan')
-        # Check every v9/v10 paper and selection input before the first fold can publish.
+        # Check every v9-v11 paper and selection input before the first fold can publish.
         # Otherwise a missing later-fold action panel would surface only after
         # earlier folds had already written immutable artifacts.
         for fold, job in zip(plan['folds'], jobs):
-            if job.request['contract_version'] not in {9, 10}:
+            if job.request['contract_version'] not in {9, 10, 11}:
                 continue
             if (job.membership_root is None or job.market_dataset_root is None
                     or job.paper_risk_documents_path is None):
-                raise ContractError('walk-forward v5-v10 requires membership, market and paper risk documents')
+                raise ContractError('walk-forward v5-v11 requires membership, market and paper risk documents')
             version = job.request['contract_version']
             ModelContractLoader.validate(f'research_run_request_v{version}', job.request)
-            if version == 10:
+            if version in {10, 11}:
                 if job.selection_store_root is None:
-                    raise ContractError('walk-forward v10 requires a signed LightGBM selection store')
+                    raise ContractError('walk-forward v10/v11 requires a signed LightGBM selection store')
                 LightGBMSelectionStore(job.selection_store_root).verify_request_binding(
                     binding=job.request['selection_credential_binding'],
                     template=job.request['model_definition_template'],
@@ -87,23 +102,27 @@ class ResearchFoldExecutor:
             test_dates = fold['test_dates']
             calendar_dates = plan['calendar_dates']
             if not test_dates or test_dates[-1] not in calendar_dates:
-                raise ContractError('walk-forward v9/v10 test dates are absent from the governed calendar')
+                raise ContractError('walk-forward v9-v11 test dates are absent from the governed calendar')
             final_index = calendar_dates.index(test_dates[-1])
             if final_index + 1 >= len(calendar_dates):
-                raise ContractError('walk-forward v9/v10 test split has no following execution session')
+                raise ContractError('walk-forward v9-v11 test split has no following execution session')
             template = job.request['paper_execution_template']
+            if version == 11 and job.paper_tax_review_path is None:
+                raise ContractError('walk-forward v11 requires an issuer tax review document')
             if (template['paper_window_start_date'] != test_dates[0]
                     or template['paper_window_end_date'] != calendar_dates[final_index + 1]):
-                raise ContractError('walk-forward v9/v10 paper window must cover the test dates and next execution session')
+                raise ContractError('walk-forward v9-v11 paper window must cover the test dates and next execution session')
             try:
                 ResearchChainRequestResolver(
-                    {}, market_dataset_store=MarketDatasetPublisher(job.market_dataset_root),
+                    {'backtest_config': BacktestConfigStore(job.data_root)},
+                    market_dataset_store=MarketDatasetPublisher(job.market_dataset_root),
                     paper_action_root=job.data_root,
+                    paper_tax_review_path=job.paper_tax_review_path,
                 )._verify_v9_paper_bindings(
                     job.request, expected_sessions=(*test_dates, calendar_dates[final_index + 1]),
                 )
             except ResearchResolutionError as exc:
-                raise ContractError(f'walk-forward v9/v10 paper input {exc.reason}: {exc.detail}') from exc
+                raise ContractError(f'walk-forward v9-v11 paper input {exc.reason}: {exc.detail}') from exc
         environment = capture_environment(self.project_root)
         baseline = None
         for fold, job in zip(plan['folds'], jobs):
@@ -120,9 +139,9 @@ class ResearchFoldExecutor:
                     raise ContractError('walk-forward external reviewer configuration is invalid')
             if (job.membership_root is None) != (job.market_dataset_root is None):
                 raise ContractError('walk-forward membership and market-dataset roots must be paired')
-            if job.request['contract_version'] in {5, 6, 7, 8, 9, 10}:
+            if job.request['contract_version'] in {5, 6, 7, 8, 9, 10, 11}:
                 if job.membership_root is None or job.paper_risk_documents_path is None:
-                    raise ContractError('walk-forward v5-v10 requires membership, market and paper risk documents')
+                    raise ContractError('walk-forward v5-v11 requires membership, market and paper risk documents')
                 import json
                 documents = json.loads(job.paper_risk_documents_path.read_text(encoding='utf-8'))
                 if not isinstance(documents, dict) or not {'policy', 'policy_review'} <= set(documents):
@@ -135,37 +154,54 @@ class ResearchFoldExecutor:
             config = BacktestConfigStore(job.data_root).read_manifest(
                 job.request['backtest_config_binding']['generation_id'])
             version = config['contract_version']
-            family = f'backtest_config_v{version}' if version in {2, 3, 4} else 'backtest_config'
+            family = f'backtest_config_v{version}' if version in {2, 3, 4, 5} else 'backtest_config'
             _verify_review(job.data_root, config, family, 'backtest_config_v1')
             if config['manifest_digest_sha256'] != job.request['backtest_config_binding']['manifest_digest_sha256']:
                 raise ContractError('walk-forward backtest config digest mismatch')
-            if (config['start_date'], config['end_date']) != (fold['train_start'], fold['label_observation_end']):
+            calendar_dates = plan['calendar_dates']
+            expected_dates = self._expected_backtest_dates(
+                fold, calendar_dates, job.request['contract_version'],
+            )
+            if (config['start_date'], config['end_date']) != (
+                expected_dates[0], expected_dates[-1]
+            ):
                 raise ContractError('walk-forward backtest window does not match fold')
             calendar = BacktestMarketDatasetStore(job.data_root).read_frame(
                 config['calendar_binding']['generation_id'], config['calendar_binding']['checksum_sha256'],
                 dataset_type='calendar', required_columns={'date'},
             )
             from .metrics import session_dates
-            expected_dates = [day for day in plan['calendar_dates']
-                              if fold['train_start'] <= day <= fold['label_observation_end']]
             actual_dates = session_dates(calendar['date'].tolist(), label='fold backtest calendar')
             if sorted(actual_dates) != expected_dates:
                 raise ContractError('walk-forward fold calendar is incomplete or differs from protocol')
-            if version in {3, 4}:
+            if version in {3, 4, 5}:
                 from ..backtest.execution_facts import ExecutionFactsStore, RawExecutionPriceStore, facts_binding
 
                 facts, fact_rows = ExecutionFactsStore(job.data_root).read(
                     config['execution_facts_binding']['generation_id'])
                 if facts_binding(facts) != config['execution_facts_binding']:
                     raise ContractError('walk-forward execution facts binding mismatch')
-                _, raw = RawExecutionPriceStore(job.data_root).read_window(
-                    config['start_date'], config['end_date'], config['price_source_binding'])
-                import pandas as pd
+                if version == 5:
+                    if job.market_dataset_root is None:
+                        raise ContractError('walk-forward v5 backtest requires market dataset root')
+                    publisher = MarketDatasetPublisher(job.market_dataset_root)
+                    publisher.verify_set_binding(config['price_source_binding'])
+                    from datetime import date
 
-                raw_dates = sorted(pd.to_datetime(raw['session_date']).dt.strftime('%Y-%m-%d').unique())
+                    raw_dates = [item['session_or_decision_date'] for item in
+                                 publisher.read_partition_triples(
+                                     'bars_daily_v2', date.fromisoformat(config['start_date']),
+                                     date.fromisoformat(config['end_date']),
+                                 )]
+                else:
+                    _, raw = RawExecutionPriceStore(job.data_root).read_window(
+                        config['start_date'], config['end_date'], config['price_source_binding'])
+                    import pandas as pd
+
+                    raw_dates = sorted(pd.to_datetime(raw['session_date']).dt.strftime('%Y-%m-%d').unique())
                 if raw_dates != expected_dates or sorted(fact_rows['date'].unique()) != expected_dates:
                     raise ContractError('walk-forward raw prices/execution facts differ from fold calendar')
-                if version == 4:
+                if version in {4, 5}:
                     from ..backtest.corporate_actions import ACTION_EVENT_COLUMNS, normalize_action_events
 
                     action = config['corporate_action_binding']
@@ -180,7 +216,8 @@ class ResearchFoldExecutor:
                     )
             economics = {name: config.get(name) for name in
                          ('contract_version', 'schema_version', 'cost_model', 'execution_model',
-                          'limit_rules', 'initial_capital', 'risk_constraints')}
+                          'limit_rules', 'initial_capital', 'risk_constraints',
+                          'corporate_action_model', 'dividend_tax_account_model')}
             if baseline is not None and canonical_json(economics) != canonical_json(baseline):
                 raise ContractError('walk-forward cost/execution/capital settings drift across folds')
             baseline = economics
@@ -217,6 +254,7 @@ class ResearchFoldExecutor:
             data_root=job.data_root, membership_root=job.membership_root,
             market_dataset_root=job.market_dataset_root,
             paper_risk_documents_path=job.paper_risk_documents_path,
+            paper_tax_review_path=job.paper_tax_review_path,
             selection_store_root=job.selection_store_root,
         )
 

@@ -58,7 +58,7 @@ _EXPECTED_STAGE_PLAN_SHA256 = research_stage_plan_sha256()
 def stage_plan_for_request(request: Mapping[str, Any]) -> tuple[str, ...]:
     """Return the reviewed stage order for the request contract version.
 
-    V3 through V10 insert ``paper_execution`` before ``result_reconciliation``
+    V3 through V11 insert ``paper_execution`` before ``result_reconciliation``
     (their normative plans are identical), so both must map to the V3 order:
     the previous ``== 3`` test silently gave V4 the released V1 order, which
     would have numbered the paper stage as ``result_reconciliation`` the moment
@@ -70,7 +70,7 @@ def stage_plan_for_request(request: Mapping[str, Any]) -> tuple[str, ...]:
     version = request.get("contract_version", 1)
     if version in {1, 2}:
         return tuple(_STAGE_PLAN)
-    if version in {3, 4, 5, 6, 7, 8, 9, 10}:
+    if version in {3, 4, 5, 6, 7, 8, 9, 10, 11}:
         return tuple(_STAGE_PLAN_V3)
     raise ContractError(f"unsupported research request contract version: {version!r}")
 _DEFAULT_STAGE_PLAN = tuple(_STAGE_PLAN)
@@ -136,6 +136,7 @@ class ResearchChainRequestResolver:
         trading_calendar: Sequence[date] | None = None,
         market_dataset_store: Any | None = None,
         paper_action_root: Path | str | None = None,
+        paper_tax_review_path: Path | str | None = None,
         selection_store: Any | None = None,
     ) -> None:
         if (membership_store is None) != (trading_calendar is None):
@@ -147,6 +148,9 @@ class ResearchChainRequestResolver:
         self.trading_calendar = list(trading_calendar) if trading_calendar is not None else None
         self.market_dataset_store = market_dataset_store
         self.paper_action_root = None if paper_action_root is None else Path(paper_action_root)
+        self.paper_tax_review_path = (
+            None if paper_tax_review_path is None else Path(paper_tax_review_path)
+        )
         self.selection_store = selection_store
 
     def resolve(
@@ -160,7 +164,7 @@ class ResearchChainRequestResolver:
             candidate = dict(request)
             request_schema = research_request_schema_name(candidate)
             ModelContractLoader.validate(request_schema, candidate)
-            if request_schema in {"research_run_request_v2", "research_run_request_v3", "research_run_request_v4", "research_run_request_v5", "research_run_request_v6", "research_run_request_v7", "research_run_request_v8", "research_run_request_v9", "research_run_request_v10"}:
+            if request_schema in {"research_run_request_v2", "research_run_request_v3", "research_run_request_v4", "research_run_request_v5", "research_run_request_v6", "research_run_request_v7", "research_run_request_v8", "research_run_request_v9", "research_run_request_v10", "research_run_request_v11"}:
                 verify_stage_plan_review(
                     candidate["stage_plan_review"],
                     stage_plan_sha256=candidate["stage_plan_sha256"],
@@ -197,10 +201,10 @@ class ResearchChainRequestResolver:
                 "request_invalid", f"invalid research request: {exc}"
             ) from exc
 
-        if request_schema == "research_run_request_v10":
+        if request_schema in {"research_run_request_v10", "research_run_request_v11"}:
             if self.selection_store is None:
                 raise ResearchResolutionError(
-                    "request_invalid", "v10 requires a signed LightGBM selection store"
+                    "request_invalid", "v10/v11 requires a signed LightGBM selection store"
                 )
             try:
                 self.selection_store.verify_request_binding(
@@ -345,7 +349,7 @@ class ResearchChainRequestResolver:
                 ),
             ))
 
-        if request_schema in {"research_run_request_v6", "research_run_request_v7", "research_run_request_v8", "research_run_request_v9", "research_run_request_v10"}:
+        if request_schema in {"research_run_request_v6", "research_run_request_v7", "research_run_request_v8", "research_run_request_v9", "research_run_request_v10", "research_run_request_v11"}:
             sample_binding = candidate["sample_construction_binding"]
             if sample_binding.get("family") not in {None, "sample_construction"}:
                 raise ResearchResolutionError(
@@ -395,7 +399,7 @@ class ResearchChainRequestResolver:
             ))
 
         self._verify_contract_version_inputs(request_schema, candidate)
-        if request_schema in {"research_run_request_v8", "research_run_request_v9", "research_run_request_v10"}:
+        if request_schema in {"research_run_request_v8", "research_run_request_v9", "research_run_request_v10", "research_run_request_v11"}:
             self._verify_v8_risk_returns(candidate)
             self._verify_v8_industry_binding(candidate)
 
@@ -432,10 +436,10 @@ class ResearchChainRequestResolver:
         to their owning stores exactly as v4 does; a v5 run must not skip the PIT
         membership check merely because its paper bindings resolve first.
         """
-        if request_schema in {"research_run_request_v4", "research_run_request_v5", "research_run_request_v6", "research_run_request_v7", "research_run_request_v8", "research_run_request_v9", "research_run_request_v10"}:
+        if request_schema in {"research_run_request_v4", "research_run_request_v5", "research_run_request_v6", "research_run_request_v7", "research_run_request_v8", "research_run_request_v9", "research_run_request_v10", "research_run_request_v11"}:
             self._verify_v4_input_sets(candidate)
-        if request_schema in {"research_run_request_v5", "research_run_request_v6", "research_run_request_v7", "research_run_request_v8", "research_run_request_v9", "research_run_request_v10"}:
-            if request_schema in {"research_run_request_v9", "research_run_request_v10"}:
+        if request_schema in {"research_run_request_v5", "research_run_request_v6", "research_run_request_v7", "research_run_request_v8", "research_run_request_v9", "research_run_request_v10", "research_run_request_v11"}:
+            if request_schema in {"research_run_request_v9", "research_run_request_v10", "research_run_request_v11"}:
                 self._verify_v9_paper_bindings(candidate)
             else:
                 self._verify_v5_paper_bindings(candidate)
@@ -654,12 +658,20 @@ class ResearchChainRequestResolver:
             except ContractError as exc:
                 reason = "input_tampered" if "tampered" in str(exc) or "mismatch" in str(exc) else "input_unresolved"
                 raise ResearchResolutionError(reason, str(exc)) from exc
-        from ..execution.market_source import PublishedPaperV4MarketData
+        from ..execution.market_source import PublishedPaperV4MarketData, PublishedPaperV5MarketData
 
         action = template["corporate_action_binding"]
         calendar = template["action_calendar_binding"]
         try:
-            source = PublishedPaperV4MarketData(
+            source_type = (
+                PublishedPaperV5MarketData
+                if candidate['contract_version'] == 11 else PublishedPaperV4MarketData
+            )
+            if candidate['contract_version'] == 11 and self.paper_tax_review_path is None:
+                raise ResearchResolutionError(
+                    'request_invalid', 'v11 requires an issuer tax review document'
+                )
+            source = source_type(
                 self.market_dataset_store, window_start=start, window_end=end,
                 action_root=self.paper_action_root,
                 action_generation_id=action["dataset_generation_id"],
@@ -667,6 +679,8 @@ class ResearchChainRequestResolver:
                 action_calendar_generation_id=calendar["dataset_generation_id"],
                 action_calendar_checksum_sha256=calendar["data_checksum_sha256"],
                 execution_facts_binding=template["execution_facts_binding"],
+                **({'tax_review_path': self.paper_tax_review_path}
+                   if candidate['contract_version'] == 11 else {}),
             )
         except ContractError as exc:
             reason = "input_tampered" if "checksum" in str(exc) or "mismatch" in str(exc) else "input_unresolved"
@@ -700,14 +714,51 @@ class ResearchChainRequestResolver:
         ):
             if template[field] != actual[family]:
                 raise ResearchResolutionError("input_tampered", f"v9 paper {field} identity mismatch")
+        if candidate['contract_version'] == 11:
+            if template['dividend_tax_review_binding'] != source.v5_tax_review_binding():
+                raise ResearchResolutionError(
+                    'lineage_mismatch', 'v11 issuer review differs from paper template'
+                )
+            store = self.stores_by_output_family.get('backtest_config')
+            if store is None:
+                raise ResearchResolutionError(
+                    'request_invalid', 'v11 requires a backtest config store'
+                )
+            try:
+                config = store.read_manifest(
+                    candidate['backtest_config_binding']['generation_id']
+                )
+            except ContractError as exc:
+                raise ResearchResolutionError('input_unresolved', str(exc)) from exc
+            if (config['contract_version'] != 5
+                    or config['manifest_digest_sha256']
+                    != candidate['backtest_config_binding']['manifest_digest_sha256']
+                    or (config['start_date'], config['end_date'])
+                    != (start.isoformat(), end.isoformat())
+                    or config['price_source_binding'] != template['market_data_binding']
+                    or config['corporate_action_binding']
+                    != template['corporate_action_binding']
+                    or config['calendar_binding'] != {
+                        'generation_id': template['action_calendar_binding']['dataset_generation_id'],
+                        'checksum_sha256': template['action_calendar_binding']['data_checksum_sha256'],
+                    }
+                    or config['dividend_tax_review_binding']
+                    != template['dividend_tax_review_binding']
+                    or config['dividend_tax_account_model']
+                    != template['dividend_tax_account_model']
+                    or config['execution_facts_binding']
+                    != template['execution_facts_binding']):
+                raise ResearchResolutionError(
+                    'lineage_mismatch', 'v11 paper market, action, tax or facts differ from v5 backtest'
+                )
 
 
     def _verify_v4_input_sets(self, request: dict[str, Any]) -> None:
-        """Bind a v4-v10 request to the PIT membership and factor partition sets."""
+        """Bind a v4-v11 request to the PIT membership and factor partition sets."""
         if self.membership_store is None or self.trading_calendar is None:
             raise ResearchResolutionError(
                 "request_invalid",
-                "v4-v10 requests require an index membership store and a governed trading calendar",
+                "v4-v11 requests require an index membership store and a governed trading calendar",
             )
         factor_store = self.stores_by_output_family.get("factor_partition")
         if factor_store is None:

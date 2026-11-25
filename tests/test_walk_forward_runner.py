@@ -21,6 +21,23 @@ def jobs_for(plan, root):
             for index, fold in enumerate(plan['folds'])]
 
 
+def test_paper_fold_backtest_window_is_test_plus_next_execution_session():
+    dates = ['2026-01-05', '2026-01-06', '2026-01-07', '2026-01-08']
+    fold = {
+        'train_start': dates[0], 'label_observation_end': dates[-1],
+        'test_dates': [dates[1], dates[2]],
+    }
+    assert ResearchFoldExecutor._expected_backtest_dates(fold, dates, 8) == dates
+    for version in (9, 10, 11):
+        assert ResearchFoldExecutor._expected_backtest_dates(
+            fold, dates, version,
+        ) == dates[1:]
+    with pytest.raises(ContractError, match='no execution session'):
+        ResearchFoldExecutor._expected_backtest_dates(
+            {**fold, 'test_dates': [dates[-1]]}, dates, 11,
+        )
+
+
 class RecordingExecutor:
     """Control-flow test double, not evidence of real Qlib training."""
     def __init__(self, *, fail=None, drift=None):
@@ -185,7 +202,7 @@ def test_missing_paper_risk_documents_are_rejected_by_batch_preflight(tmp_path, 
             market_dataset_root=tmp_path / 'market',
         ))
 
-    with pytest.raises(ContractError, match='v5-v10 requires membership, market and paper risk documents'):
+    with pytest.raises(ContractError, match='v5-v11 requires membership, market and paper risk documents'):
         run_walk_forward(
             plan, jobs, executor=ResearchFoldExecutor(Path(__file__).resolve().parents[1]),
             store=WalkForwardStore(tmp_path / 'evidence'), allow_short_diagnostic=True,

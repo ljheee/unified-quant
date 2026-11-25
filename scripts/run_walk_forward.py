@@ -30,7 +30,7 @@ def _jobs(path: Path) -> list[ResearchFoldJob]:
     jobs = []
     required = {'request_json', 'data_root', 'quality_decisions_json'}
     optional = {'decision_provider_json', 'membership_root', 'market_dataset_root',
-                'paper_risk_documents_json', 'selection_store_root'}
+                'paper_risk_documents_json', 'paper_tax_review_json', 'selection_store_root'}
     for item in items:
         if not isinstance(item, dict) or required - set(item) or set(item) - required - optional:
             raise ContractError('walk-forward job fields mismatch; external scores are not accepted')
@@ -44,6 +44,8 @@ def _jobs(path: Path) -> list[ResearchFoldJob]:
             market_dataset_root=Path(item['market_dataset_root']) if 'market_dataset_root' in item else None,
             paper_risk_documents_path=Path(item['paper_risk_documents_json'])
                                       if 'paper_risk_documents_json' in item else None,
+            paper_tax_review_path=Path(item['paper_tax_review_json'])
+                                  if 'paper_tax_review_json' in item else None,
             selection_store_root=Path(item['selection_store_root'])
                                  if 'selection_store_root' in item else None,
         ))
