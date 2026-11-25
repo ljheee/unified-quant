@@ -1,6 +1,6 @@
 # Research Chain Orchestrator
 
-> Current behavior reference. Last checked: `2026-11-25` for the v11 paper-tax route against the worktree based on HEAD `43149dc8db520c8266be78c79f49307a2e6a7c9b`. Earlier paths retain their recorded verification; unverified items are marked `UNKNOWN`.
+> Current behavior reference. Last checked: `2026-11-25` for the v11 paper-tax route against the worktree based on HEAD `9b7b7d910628e95617a7d18f88ed731cf0c62773`. Earlier paths retain their recorded verification; unverified items are marked `UNKNOWN`.
 
 ## Responsibilities and Boundaries
 
@@ -74,7 +74,10 @@ and supplies the issuer review to `BacktestEngine`. Static review documents
 must carry exact `*_v3` paper decisions. Direct synthetic stage and owning-store
 tests cover five continuous sessions; request v11 schema, dry-run, preflight,
 CLI required-input gates and v5 input reads have separate synthetic tests.
-A full v11 CLI execute and historical-input run remain unverified.
+A full synthetic v11 CLI execute now covers the signed LightGBM selection,
+external test quality decisions, v5 backtest, v3 paper publication and result
+read-back (`tests/test_research_v11_full_execute.py`). Historical-input execution
+remains unverified.
 
 Cancellation/failure writes a failed state on the way out, which is what makes resume possible.
 
@@ -210,8 +213,9 @@ frame-local. `drop_unlabelled_factor_rows` now compares key sets with `pandas`
 - Current reviewed worktree based on HEAD `22d2121c2eeab5c6b4b792dcfce7dc388b50b56b`: `.venv/bin/python -m pytest` → `1651 passed, 34 skipped`; `.venv-qlib/bin/python -m pytest` → `1684 passed, 1 skipped`. These are local full-suite results, not release-matrix certification.
 - Research-chain suites: `tests/test_research_chain_phase0.py`–`phase5.py`, `tests/test_research_chain_release_evidence.py`, `tests/test_research_v4_contract.py`, `tests/test_research_membership_input.py`.
 - 2026-11-13 uncommitted v10 binding based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`: `.venv/bin/python -m pytest` → 1,815 passed, 42 skipped; `.venv-qlib/bin/python -m pytest` → 1,856 passed, 1 skipped. These runs preceded the final documentation-only source re-pin. The release gate and real historical v10 run were not executed.
-- V11 synthetic request/dry-run, reviewed market and tax preflight, required CLI inputs and v5 backtest input reads: `tests/test_research_v11_tax_paper.py`. The direct continuous paper publisher remains covered by `tests/test_paper_v5_stage_adapter.py`. A complete v11 CLI execute remains to be demonstrated.
+- V11 synthetic request/dry-run, reviewed market and tax preflight, required CLI inputs and v5 backtest input reads: `tests/test_research_v11_tax_paper.py`. That suite also rejects a missing later-fold tax review before the first fold executes. `tests/test_research_v11_full_execute.py` covers the full synthetic CLI execute and result read-back. The direct continuous paper publisher remains covered by `tests/test_paper_v5_stage_adapter.py`.
 - The v11 worktree based on `43149dc8db520c8266be78c79f49307a2e6a7c9b` passed `.venv/bin/python -m pytest`: 1,992 passed, 43 skipped, 389 warnings (321.74 seconds). The first full run found two stale test expectations and failed with 2 failed, 1,989 passed and 43 skipped; the source-text assertion became a behavior check, and the unknown-version boundary moved to v12 before the passing rerun. The Qlib full suite first failed four tests because `_build_runner` forwarded the new inputs to the wrong constructor; after moving them to the backtest adapter, `.venv-qlib/bin/python -m pytest` passed with 2,034 passed, 1 skipped and 454 warnings (461.41 seconds). On the final code shape, `.venv/bin/python -m pytest` passed again with 1,992 passed, 43 skipped and 389 warnings (302.85 seconds).
+- The subsequent synthetic full-CLI and later-fold preflight worktree based on `9b7b7d910628e95617a7d18f88ed731cf0c62773` passed `.venv/bin/python -m pytest --tb=short -q` (exit 0) and `.venv-qlib/bin/python -m pytest --tb=short` (2,036 passed, 1 skipped, 454 warnings in 532.06 seconds). These runs precede the documentation-only test-count update and source re-pin.
 - Paper-stage integration: `tests/test_paper_execution_research_stage_runner.py` and `tests/test_paper_execution_research_integration_phase*.py`.
 - CLI dry-run smoke with the shipped fixture: `evidence/research-chain/phase-0/fixtures/research_run_request-valid.json` (documented in `docs/user-guide.md` §6).
 - Release record: `evidence/research-chain/release/release-record.json` (v0.8, `release_head` `9f208267e585b0f95a219af2dd3f9367a5fb4d3e`, CI run `34004669663`, 10 covered cells) is verified mechanically by `tests/test_research_chain_release_evidence.py` and `scripts/verify_research_evidence.py`.
@@ -220,7 +224,7 @@ frame-local. `drop_unlabelled_factor_rows` now compares key sets with `pandas`
 
 - A complete v9 `execute` from an isolated, freshly populated synthetic data root has passed through the CLI with an external test-key review provider. It proves the code path and owning-store handoffs, not historical coverage, PIT quality, or production authorization. Upstream governed artifacts must still be prepared before execute; see `docs/user-guide.md` §7.
 - A synthetic v10 runner execute has read a previously published dataset, verified a test-key signed LightGBM selection credential, trained the selected model and reconciled its model-run/artifact lineage. Credential, parameter and split mismatches fail during request preflight. A later-fold credential failure stops batch preflight before the first fold publishes (`tests/test_research_v10_selection.py`, `tests/test_walk_forward_runner.py`). A full v10 CLI execute with real historical inputs has not been verified.
-- V11 still needs a complete synthetic CLI execute, batch execute and real historical OOS comparison before those paths can be reported as verified. The new request and source preflight checks alone do not prove the whole research runner.
+- V11 synthetic CLI execute and later-fold tax-review preflight are verified. A full batch execute and real historical OOS comparison remain unverified.
 - `UNKNOWN`: a full v7 execute on an owner-provided data root. The v7 schema, signed v6 stage-plan reuse, LightGBM model-definition routing and model-level Qlib training/inference are regression-tested; a full request with real published inputs and one-year OOS evidence is not available in this worktree.
 
 ## `adjusted_price_binding`: one partition per session, not a window artifact

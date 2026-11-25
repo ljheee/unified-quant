@@ -390,7 +390,7 @@ v5–v8 请求额外要求的两类绑定**有**随仓库提供的生产者:
 
 v10 执行把上例的请求改为已绑定 `selection_credential_binding` 的 v10 JSON，并增加 `--selection-store /path/to/signed-selection-store`。该 store 必须已有同一数据集代次的预算、通过结果及外部签名凭证；`dry-run` 不读该 store，`execute` 会在发布阶段前读回。
 
-v11 执行还要将请求改为 v11 JSON，并增加 `--paper-tax-review-json /path/to/issuer-tax-review.json`。v11 静态质量决策必须按四类 `*_v3` 纸面类型提供；目前已验证合成请求、输入预检和直接连续纸面发布，完整 v11 CLI execute 尚未验证。
+v11 执行还要将请求改为 v11 JSON，并增加 `--paper-tax-review-json /path/to/issuer-tax-review.json`。v11 静态质量决策必须按四类 `*_v3` 纸面类型提供；完整合成 CLI execute 已读回 v5 回测与 v3 纸面结果，真实年度输入仍须单独验证。
 
 - `--membership-root`:已发布的指数成分快照 store(数据集阶段按"当日可见成员"过滤因子,缺它直接报错,不会静默退回原始因子分区)。
 - `--market-dataset-root`:Phase 0.5 的 `MarketDatasetPublisher` store。研究窗口的交易日历由此处的 `trading_calendar_snapshot_v1` 家族导出;窗口没有覆盖到的日历快照会 fail-closed。

@@ -1,6 +1,6 @@
 # Training Evaluation Diagnostics
 
-> Current behavior reference. Last checked: `2026-11-25` for v5 paper/backtest reconciliation against the worktree based on HEAD `ad54efe12236e0713cde948266c6a9698469b693`. Earlier paths retain their recorded verification; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-25` for v11 fold preflight against the worktree based on HEAD `9b7b7d910628e95617a7d18f88ed731cf0c62773`. Earlier paths retain their recorded verification; live-source and release certification remain separate.
 
 This subsystem adds recomputable research diagnostics and a fixed walk-forward
 protocol for the trading-grade training plan. Its metric readers consume
@@ -927,10 +927,11 @@ For v9–v11 the backtest config and its governed calendar cover the test split
 plus its following execution session; older requests retain their whole-fold
 config window.
 For v9–v11 the batch also resolves every fold's paper market, action, calendar and
-execution-facts inputs before the first fold publishes, and requires its full
+execution-facts inputs before the first fold publishes; v11 additionally reads
+each fold's issuer tax review. It requires the full
 paper session sequence to equal the protocol test dates followed by exactly
 one execution session. V10/v11 additionally check each fold's signed LightGBM
-selection credential and its split/model template before the first fold. A missing later-fold input or intermediate test date
+selection credential and its split/model template before the first fold. A missing later-fold input, including a v11 tax review, or intermediate test date
 therefore fails the preflight before any immutable fold result is written.
 Full factor/preprocessing resolution remains with each owning research run.
 `ResearchFoldExecutor` invokes the accepted `_execute` entry without external
