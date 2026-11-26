@@ -1,6 +1,6 @@
 # 2022–2023 年度公司行为回溯诊断
 
-> 2026-11-26 增补送红股发行人面值证据，基于已提交 HEAD `b38870717debf4d10b96d036a2d72b49aa26eba7` 的工作树；此前配股核验基于 HEAD `b5c6b0311f20935ecd84ca2efb75116d602a780f`，纯送转核验基于 HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` 的未提交工作树与本机 gitignored 源快照。本文是回溯数据核验，不是历史时点合格证明、完整事件面板或独立质量决定。
+> 2026-11-26 增补送红股精确证券查询及北交所代码对照，基于已提交 HEAD `ea1ba542d9e6133511516e61d3fc5bb2977d3a15` 的工作树；此前面值初查基于 HEAD `b38870717debf4d10b96d036a2d72b49aa26eba7`，配股核验基于 HEAD `b5c6b0311f20935ecd84ca2efb75116d602a780f`，纯送转核验基于 HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` 的未提交工作树与本机 gitignored 源快照。本文是回溯数据核验，不是历史时点合格证明、完整事件面板或独立质量决定。
 
 ## 核验范围与结果
 
@@ -144,9 +144,11 @@ TDX 回溯报告为本机 `data/trading-grade-history/reports/history-annual-pur
 
 ## 正送红股发行人面值证据
 
-2026-11-26 以境内个人普通 A 股账户为目标，对分红税输入审计中的 39 个正送红股源键继续寻找发行人原文。原始巨潮查询响应已保存 30 键，但接口首次页面可混入其他证券，且 12 个响应标明仍有后续页；后续请求返回 HTTP 403。因此只将**证券代码与实施公告日期都匹配**的 20 份原始 PDF 作为已取得候选，不将首屏无命中解释为公告不存在。此前已保存的 `688466.XSHG` 公告另计一份。20 份新增 PDF 的查询响应和 PDF 字节分别被本机 gitignored 的 `data/trading-grade-history/reports/history-annual-bonus-issuer-crosscheck-20261126.json` 绑定，SHA-256 为 `228a9ee8d9ccbbcf29aa78a2550fdb7e318adf2415ea339fdfea5a69a62f332a`；此报告仅为公告发现，不表示全部文本已完成经济或税务审核。
+2026-11-26 以境内个人普通 A 股账户为目标，对分红税输入审计中的 39 个正送红股源键继续寻找发行人原文。首轮混合搜索有跨证券混入及分页截断，精确查询改用巨潮官方 A 股代码表的 `代码,机构 ID` 身份，按实施公告日前后四日逐证券查询并保存响应页。**34 个沪深 A 股键**均定位到唯一匹配的实施公告 PDF，包含标题写作“分红派息实施公告”的 `002300.XSHE`；PDF 均已保存并读回字节摘要。精确查询报告 `history-annual-bonus-exact-query-20261126.json`、PDF 交叉报告 `history-annual-bonus-a-share-issuer-crosscheck-20261126.json` 的 SHA-256 分别为 `1d122458201f3704da75bb8e05358041fbacc7b62457a082df8fc5880b6c37d5`、`dbd6d4a5c81ed742a29918eadb5324082c3065941deac88cfaa488a73a5ad851`，均在本机 gitignored 报告根。这只是公告发现，不表示完整经济或税务审核。
 
-其中三份公告的原文明确写出红股每股面值 **1 元**，且文档字节与所选 Tushare 实施记录 ID 被 `history-annual-bonus-face-explicit-20261126.json` 绑定（SHA-256 `fc58717614638efafdf41cc7343d87e27fa297a434d01e281c2a26c1030d6e92`）：[金石资源 `603505.XSHG`](https://static.cninfo.com.cn/finalpage/2023-06-07/1217002122.PDF)写明本次送红股按每股面值 1 元人民币计应税所得；[至纯科技 `603690.XSHG`](https://static.cninfo.com.cn/finalpage/2023-05-30/1216934319.PDF)写明每 10 股送红股 2 股、每股面值 1 元；[金科环境 `688466.XSHG`](https://static.cninfo.com.cn/finalpage/2023-07-11/1217263906.PDF)也写明按每股面值 1 元计应税所得。三键的回溯原文不证明其他 36 键的面值，也不证明当时 09:00 可见或构成逐事件税务评审。未定位的 19 键仍需发行人文件；即使已找到 PDF 的键，也须核对实际分派基数、现金及送转比例，再完成受治理评审。
+经 owning 读取各除权日 canonical-v2 行情，39 个原始源键中 **36 个当日有行情行**，`200771.XSHE`（B 股）及 `835185.XBSE`、`870199.XBSE`（北交所旧代码）无行；报告 `history-annual-bonus-canonical-scope-20261126.json` 的 SHA-256 为 `f96e37a3accd9a161610069615eba43145f1a999cac42bb0656079cf7ef13e81`。[北交所官方新旧代码对照](https://www.bse.cn/service/code_mapping.html)把 `835185/920185`、`870199/920199` 对应到同一发行人；两组旧/新源记录的除权日、现金和送股比例相同，但实施公告日期不同，尚须审核为同一经济事件及其来源优先级，不能仅凭数值相同就自动去重。[北交所代码切换通知](https://www.bse.cn/important_news/200026735.html)明确存量股票从 **2025-10-09** 起使用新代码，因此 2023 年 canonical 行情中的 `920185/920199` 是回溯统一的当前代码身份，不能表述为 2023 年实际交易代码；历史资格与公司行为连接需要版本化别名证据。`history-annual-bonus-bse-alias-20261126.json` 绑定两份官方页面字节、源记录 ID、canonical 行情范围与[倍益康 `920199.XBSE` 的北交所实施公告原件](https://www.bse.cn/disclosure/2023/2023-04-28/c490ae66ffa64bd3936a375357f02783.pdf)，SHA-256 为 `5e24b522c3a07db5b0533e7bdb185a63681c5bfb48cc3321f7e889386e3debac`。贝特瑞 `920185.XBSE` 的相应北交所原始 PDF 尚未取得。因此 36 个当日有行情的送股键中，**35 键取得披露主机原件，1 键仍缺原件**；这不意味着其他事件覆盖完整。
+
+四份发行人原文明确写出红股每股面值 **1 元**：[兖矿能源 `600188.XSHG`](https://static.cninfo.com.cn/finalpage/2023-07-10/1217254673.PDF)、[金石资源 `603505.XSHG`](https://static.cninfo.com.cn/finalpage/2023-06-07/1217002122.PDF)、[至纯科技 `603690.XSHG`](https://static.cninfo.com.cn/finalpage/2023-05-30/1216934319.PDF)、[金科环境 `688466.XSHG`](https://static.cninfo.com.cn/finalpage/2023-07-11/1217263906.PDF)。面值摘录报告 `history-annual-bonus-face-explicit-20261126.json`（SHA-256 `e744847a0d879a397db3075c7cef3ceaac5cdddb080391280e530f1dc61e54f4`）绑定这 **4 键**的源记录、原文和 PDF 字节；其余 32 个当日有行情的键仍缺逐事件面值裁决。即使已找到 PDF，也须核对分派基数、现金及送转比例。以上公告均为事后取得，不证明历史 09:00 可见，也不批准年度税务输入。
 
 ## 尚未通过的门槛
 
