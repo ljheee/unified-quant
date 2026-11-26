@@ -26,7 +26,9 @@ from uq.errors import ContractError
 QUERY_URL = "https://www.cninfo.com.cn/new/hisAnnouncement/query"
 LANDING_URL = "https://www.cninfo.com.cn/new/commonUrl?url=disclosure/list/notice"
 TERMS = ("权益分派实施公告", "分红派息实施公告", "实施公告")
-_DISTRIBUTION_TITLE = re.compile(r"权益分派|分红派息|利润分配|现金分红")
+_DISTRIBUTION_TITLE = re.compile(
+    r"权益.{0,4}(?:分派|分配)|分红|派息|利润分(?:配|派)|现金红利|股息分派|红利分派"
+)
 _RELATED_ONLY_TITLE = re.compile(
     r"暂停转股|调整.*(?:转股|回购|价格|上限|数量)|实施.*后.*调整|说明公告"
 )
@@ -89,6 +91,48 @@ def source_requests(source: dict[str, Any], *, ex_start: str, ex_end: str) -> li
     return sorted(requests, key=lambda item: (item["instrument"], item["ex_date"]))
 
 
+def load_bse_aliases(path: Path, expected_sha256: str) -> dict[str, dict[str, str]]:
+    """Validate a pinned retrospective 920-to-original-code source table."""
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != expected_sha256:
+        raise ContractError("BSE code mapping checksum mismatch")
+    try:
+        source = json.loads(raw)
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ContractError("BSE code mapping source is invalid JSON") from exc
+    if (not isinstance(source, dict)
+            or source.get("kind") != "bse_code_mapping_source_diagnostic"
+            or source.get("provider") != "tushare.pro"
+            or source.get("endpoint") != "bse_mapping"
+            or source.get("query") != {}
+            or source.get("historical_vintage_verified") is not False
+            or not isinstance(source.get("rows"), list)
+            or type(source.get("row_count")) is not int
+            or not 1 <= source["row_count"] <= 300
+            or source["row_count"] != len(source["rows"])):
+        raise ContractError("BSE code mapping source has an invalid scope")
+    aliases: dict[str, dict[str, str]] = {}
+    old_codes: set[str] = set()
+    for row in source["rows"]:
+        if not isinstance(row, dict) or not all(isinstance(row.get(key), str) for key in
+                                            ("o_code", "n_code", "list_date")):
+            raise ContractError("BSE code mapping row is malformed")
+        old, new = row["o_code"], row["n_code"]
+        if (re.fullmatch(r"[0-9]{6}\.BJ", old) is None
+                or re.fullmatch(r"920[0-9]{3}\.BJ", new) is None
+                or old == new or old in old_codes or new in aliases):
+            raise ContractError("BSE code mapping has invalid or duplicate codes")
+        try:
+            listed = date.fromisoformat(f"{row['list_date'][:4]}-{row['list_date'][4:6]}-{row['list_date'][6:]}")
+        except ValueError as exc:
+            raise ContractError("BSE code mapping list date is invalid") from exc
+        if row["list_date"] != listed.strftime("%Y%m%d"):
+            raise ContractError("BSE code mapping list date is invalid")
+        old_codes.add(old)
+        aliases[new[:6]] = {"old_code": old[:6], "list_date": listed.isoformat()}
+    return aliases
+
+
 def _normalized_title(value: Any) -> str:
     if not isinstance(value, str):
         raise ContractError("issuer announcement title is malformed")
@@ -97,6 +141,7 @@ def _normalized_title(value: Any) -> str:
 
 def candidate_report(
     requests: list[dict[str, Any]], pages: list[dict[str, Any]],
+    *, bse_aliases: dict[str, dict[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Match a complete set of cached pages to source code and notice date."""
     by_day: dict[str, list[dict[str, Any]]] = {}
@@ -110,14 +155,23 @@ def candidate_report(
         by_day.setdefault(day, []).extend(announcements)
         terms_by_day.setdefault(day, set()).add(term)
     results = []
+    source_by_key = {(row["instrument"], row["ex_date"]): row for row in requests}
     for request in requests:
-        code = request["instrument"].split(".", 1)[0]
+        instrument = request["instrument"]
+        code = instrument.split(".", 1)[0]
+        alias = (bse_aliases or {}).get(code) if instrument.endswith(".XBSE") else None
+        if alias is not None and (request["ex_date"] >= "2025-05-06"
+                                  or alias["list_date"] > request["ex_date"]):
+            raise ContractError("BSE legacy alias is outside its verified time window")
+        accepted_codes = {code}
+        if alias is not None:
+            accepted_codes.add(alias["old_code"])
         candidates: dict[str, dict[str, str]] = {}
         for day in request["implementation_dates"]:
             if terms_by_day.get(day) != set(TERMS):
                 raise ContractError("issuer notice query day or term is missing")
             for item in by_day[day]:
-                if not isinstance(item, dict) or item.get("secCode") != code:
+                if not isinstance(item, dict) or item.get("secCode") not in accepted_codes:
                     continue
                 title = _normalized_title(item.get("announcementTitle"))
                 adjunct = item.get("adjunctUrl")
@@ -131,14 +185,21 @@ def candidate_report(
                     continue
                 candidate = {"announcement_id": notice_id, "title": title,
                              "url": "https://static.cninfo.com.cn/" + adjunct,
-                             "implementation_date": day}
+                             "implementation_date": day,
+                             "matched_sec_code": item["secCode"]}
                 if notice_id in candidates and candidates[notice_id] != candidate:
                     raise ContractError("issuer notice ID has conflicting candidates")
                 candidates[notice_id] = candidate
         ordered = sorted(candidates.values(), key=lambda item: (item["implementation_date"], item["announcement_id"]))
+        paired_key = (f"{alias['old_code']}.XBSE", request["ex_date"]) if alias else None
+        paired_source = source_by_key.get(paired_key) if paired_key is not None else None
         results.append({**request, "status": "single_candidate" if len(ordered) == 1
                         else "multiple_candidates" if ordered else "no_exact_candidate",
-                        "candidates": ordered})
+                        "candidates": ordered,
+                        **({"paired_legacy_source_instrument": paired_key[0],
+                            "paired_legacy_source_record_ids": paired_source["source_record_ids"],
+                            "paired_legacy_implementation_dates": paired_source["implementation_dates"]}
+                           if paired_source is not None else {})})
     return results
 
 
@@ -208,7 +269,15 @@ def main(argv: list[str] | None = None) -> int:
                         help="new diagnostic report path; existing reports are never overwritten")
     parser.add_argument("--max-pages", type=int, default=100)
     parser.add_argument("--delay-seconds", type=float, default=0.3)
+    parser.add_argument("--bse-mapping-source", type=Path)
+    parser.add_argument("--bse-mapping-sha256")
     args = parser.parse_args(argv)
+    if (args.bse_mapping_source is None) != (args.bse_mapping_sha256 is None):
+        parser.error("BSE mapping source and checksum must be supplied together")
+    if args.bse_mapping_source is not None and args.ex_end >= "2025-05-06":
+        raise ContractError("BSE legacy aliases require a pre-pilot ex-date window")
+    bse_aliases = (load_bse_aliases(args.bse_mapping_source, args.bse_mapping_sha256)
+                   if args.bse_mapping_source is not None else None)
     source_bytes = args.source_audit.read_bytes()
     source_sha = hashlib.sha256(source_bytes).hexdigest()
     if source_sha != args.source_audit_sha256:
@@ -234,7 +303,7 @@ def main(argv: list[str] | None = None) -> int:
                                    post=post, max_pages=args.max_pages,
                                    delay_seconds=args.delay_seconds))
         print(json.dumps({"implementation_date": day, "status": "query_complete"}), flush=True)
-    results = candidate_report(requests, pages)
+    results = candidate_report(requests, pages, bse_aliases=bse_aliases)
     report = {"record_version": 1, "kind": "issuer_notice_discovery_diagnostic",
               "source_audit_sha256": source_sha, "ex_window": [args.ex_start, args.ex_end],
               "query_url": QUERY_URL, "query_terms": list(TERMS),
@@ -242,6 +311,9 @@ def main(argv: list[str] | None = None) -> int:
                                 "stock": "", "date_policy": "exact_source_implementation_day"},
               "query_page_bindings": [binding for page in pages
                                       for binding in page["cache_bindings"]],
+              **({"bse_mapping_source_sha256": args.bse_mapping_sha256,
+                  "bse_alias_policy": "pre_2025_05_06_with_paired_source_warning"}
+                 if bse_aliases is not None else {}),
               "source_key_count": len(requests), "implementation_day_count": len(days),
               "results": results, "historical_supplier_vintage_verified": False,
               "issuer_economic_approval": False}

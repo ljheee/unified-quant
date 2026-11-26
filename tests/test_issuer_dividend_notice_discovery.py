@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+import hashlib
 
 import pytest
 
 from scripts.discover_issuer_dividend_notices import (
-    TERMS, candidate_report, fetch_day, source_requests,
+    TERMS, candidate_report, fetch_day, load_bse_aliases, source_requests,
 )
 from uq.errors import ContractError
 
@@ -77,6 +78,27 @@ def test_candidate_report_requires_exact_code_date_and_implementation_title() ->
         candidate_report(requests, pages[:2])
 
 
+@pytest.mark.parametrize("title,expected", [
+    ("2022年度分红实施公告", "single_candidate"),
+    ("2022年度A股派息实施公告", "single_candidate"),
+    ("2022年度权益分配实施公告", "single_candidate"),
+    ("2022年度权益实施分派公告", "single_candidate"),
+    ("2022年度现金红利实施公告", "single_candidate"),
+    ("2022年度A股股息分派实施公告", "single_candidate"),
+    ("关于重整计划资本公积金转增股本事项实施的公告", "no_exact_candidate"),
+])
+def test_candidate_report_covers_issuer_title_variants_without_restructuring(
+    title: str, expected: str,
+) -> None:
+    request = source_requests(_source(), ex_start="2023-07-05", ex_end="2023-07-05")
+    item = {"secCode": "002300", "announcementTitle": title,
+            "announcementId": "1", "adjunctUrl": "finalpage/2023-06-28/notice.PDF"}
+    pages = [{"day": "2023-06-28", "term": term, "complete": True,
+              "announcements": [item] if term == TERMS[0] else []}
+             for term in TERMS]
+    assert candidate_report(request, pages)[0]["status"] == expected
+
+
 def test_fetch_day_caches_complete_pages_and_refuses_truncation(tmp_path) -> None:
     calls: list[int] = []
 
@@ -112,3 +134,38 @@ def test_fetch_day_does_not_cache_invalid_page_shape(tmp_path) -> None:
                   post=lambda _query: b'{"announcements":null,"hasMore":true,"totalAnnouncement":1}',
                   max_pages=2, delay_seconds=0)
     assert list(tmp_path.iterdir()) == []
+
+
+def test_bse_alias_finds_original_code_notice_and_flags_paired_source(tmp_path) -> None:
+    document = {"kind": "bse_code_mapping_source_diagnostic", "provider": "tushare.pro",
+                "endpoint": "bse_mapping",
+                "query": {}, "historical_vintage_verified": False, "row_count": 1,
+                "rows": [{"name": "贝特瑞", "o_code": "835185.BJ", "n_code": "920185.BJ",
+                          "list_date": "20200727"}]}
+    path = tmp_path / "mapping.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    aliases = load_bse_aliases(path, digest)
+    rows = [
+        {"instrument": "835185.XBSE", "ex_date": "2023-05-22",
+         "source_record_ids": ["a" * 64], "implementation_dates": ["2023-05-16"]},
+        {"instrument": "920185.XBSE", "ex_date": "2023-05-22",
+         "source_record_ids": ["b" * 64], "implementation_dates": ["2023-05-15"]},
+    ]
+    notice = {"secCode": "835185", "announcementTitle": "权益分派实施公告",
+              "announcementId": "9", "adjunctUrl": "finalpage/2023-05-15/notice.PDF"}
+    pages = [{"day": day, "term": term, "complete": True,
+              "announcements": [notice] if day == "2023-05-15" and term == TERMS[0] else []}
+             for day in ("2023-05-15", "2023-05-16") for term in TERMS]
+    result = candidate_report(rows, pages, bse_aliases=aliases)
+    assert result[0]["status"] == "no_exact_candidate"
+    assert result[1]["status"] == "single_candidate"
+    assert result[1]["candidates"][0]["matched_sec_code"] == "835185"
+    assert result[1]["paired_legacy_source_instrument"] == "835185.XBSE"
+    assert result[1]["paired_legacy_source_record_ids"] == ["a" * 64]
+    assert result[1]["paired_legacy_implementation_dates"] == ["2023-05-16"]
+    with pytest.raises(ContractError, match="outside its verified time window"):
+        candidate_report([{**rows[1], "ex_date": "2025-05-06"}], pages,
+                         bse_aliases=aliases)
+    with pytest.raises(ContractError, match="checksum mismatch"):
+        load_bse_aliases(path, "0" * 64)
