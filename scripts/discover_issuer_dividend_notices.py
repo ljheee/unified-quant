@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""Discover retrospective issuer implementation notices without approving them.
+
+Queries CNINFO by implementation-notice day and caches each raw response. An
+exact code/date/title match is only a PDF candidate: no tax amount, historical
+supplier vintage, or economic event is approved by this script.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import html
+import json
+import re
+import time
+import urllib.parse
+import urllib.request
+from datetime import date
+from pathlib import Path
+from typing import Any, Callable
+
+from uq.errors import ContractError
+
+
+QUERY_URL = "https://www.cninfo.com.cn/new/hisAnnouncement/query"
+LANDING_URL = "https://www.cninfo.com.cn/new/commonUrl?url=disclosure/list/notice"
+TERMS = ("权益分派实施公告", "分红派息实施公告", "实施公告")
+_DISTRIBUTION_TITLE = re.compile(r"权益分派|分红派息|利润分配|现金分红")
+_RELATED_ONLY_TITLE = re.compile(
+    r"暂停转股|调整.*(?:转股|回购|价格|上限|数量)|实施.*后.*调整|说明公告"
+)
+_CODE = re.compile(r"([0-9]{6})\.(?:XSHG|XSHE|XBSE)")
+
+
+def _iso_date(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ContractError("issuer notice source date must be ISO text")
+    try:
+        if date.fromisoformat(value).isoformat() != value:
+            raise ValueError
+    except ValueError as exc:
+        raise ContractError("issuer notice source date must be ISO text") from exc
+    return value
+
+
+def source_requests(source: dict[str, Any], *, ex_start: str, ex_end: str) -> list[dict[str, Any]]:
+    """List source keys and exact implementation dates, including split plans."""
+    if source.get("status") != "retrospective_source_diagnostic":
+        raise ContractError("issuer notice discovery requires a retrospective dividend audit")
+    start, end = _iso_date(ex_start), _iso_date(ex_end)
+    if start > end:
+        raise ContractError("issuer notice ex-date window is reversed")
+    requests: list[dict[str, Any]] = []
+    seen: set[tuple[str, str]] = set()
+    for event in source.get("events", []):
+        instrument, ex_date = event.get("instrument"), _iso_date(event.get("ex_date"))
+        if not isinstance(instrument, str) or _CODE.fullmatch(instrument) is None:
+            raise ContractError("issuer notice source instrument is invalid")
+        if not start <= ex_date <= end:
+            continue
+        key = (instrument, ex_date)
+        if key in seen:
+            raise ContractError("duplicate issuer notice source key")
+        seen.add(key)
+        if event.get("status") == "selected":
+            plans = [{"record_id": event.get("record_id"),
+                      "implementation_announcement_date": event.get("implementation_announcement_date")}]
+        elif event.get("status") == "distinct_fiscal_plans":
+            plans = event.get("source_plans")
+        else:
+            raise ContractError("issuer notice source key is unresolved")
+        if not isinstance(plans, list) or not plans:
+            raise ContractError("issuer notice source plans are missing")
+        ids: set[str] = set()
+        days: set[str] = set()
+        for plan in plans:
+            record_id = plan.get("record_id")
+            if not isinstance(record_id, str) or not re.fullmatch(r"[0-9a-f]{64}", record_id):
+                raise ContractError("issuer notice source record ID is invalid")
+            if record_id in ids:
+                raise ContractError("duplicate issuer notice source record ID")
+            ids.add(record_id)
+            days.add(_iso_date(plan.get("implementation_announcement_date")))
+        requests.append({"instrument": instrument, "ex_date": ex_date,
+                         "source_record_ids": sorted(ids), "implementation_dates": sorted(days)})
+    if not requests:
+        raise ContractError("issuer notice ex-date window has no source events")
+    return sorted(requests, key=lambda item: (item["instrument"], item["ex_date"]))
+
+
+def _normalized_title(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ContractError("issuer announcement title is malformed")
+    return html.unescape(re.sub(r"<[^>]*>", "", value))
+
+
+def candidate_report(
+    requests: list[dict[str, Any]], pages: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Match a complete set of cached pages to source code and notice date."""
+    by_day: dict[str, list[dict[str, Any]]] = {}
+    terms_by_day: dict[str, set[str]] = {}
+    for page in pages:
+        day = _iso_date(page.get("day"))
+        term = page.get("term")
+        announcements = page.get("announcements")
+        if term not in TERMS or not isinstance(announcements, list) or page.get("complete") is not True:
+            raise ContractError("issuer notice query page is incomplete")
+        by_day.setdefault(day, []).extend(announcements)
+        terms_by_day.setdefault(day, set()).add(term)
+    results = []
+    for request in requests:
+        code = request["instrument"].split(".", 1)[0]
+        candidates: dict[str, dict[str, str]] = {}
+        for day in request["implementation_dates"]:
+            if terms_by_day.get(day) != set(TERMS):
+                raise ContractError("issuer notice query day or term is missing")
+            for item in by_day[day]:
+                if not isinstance(item, dict) or item.get("secCode") != code:
+                    continue
+                title = _normalized_title(item.get("announcementTitle"))
+                adjunct = item.get("adjunctUrl")
+                notice_id = item.get("announcementId")
+                if not isinstance(adjunct, str) or not isinstance(notice_id, str):
+                    raise ContractError("issuer notice candidate has malformed identity")
+                if (not _DISTRIBUTION_TITLE.search(title) or "实施" not in title
+                        or "公告" not in title or _RELATED_ONLY_TITLE.search(title)):
+                    continue
+                if not adjunct.startswith(f"finalpage/{day}/") or not adjunct.lower().endswith(".pdf"):
+                    continue
+                candidate = {"announcement_id": notice_id, "title": title,
+                             "url": "https://static.cninfo.com.cn/" + adjunct,
+                             "implementation_date": day}
+                if notice_id in candidates and candidates[notice_id] != candidate:
+                    raise ContractError("issuer notice ID has conflicting candidates")
+                candidates[notice_id] = candidate
+        ordered = sorted(candidates.values(), key=lambda item: (item["implementation_date"], item["announcement_id"]))
+        results.append({**request, "status": "single_candidate" if len(ordered) == 1
+                        else "multiple_candidates" if ordered else "no_exact_candidate",
+                        "candidates": ordered})
+    return results
+
+
+def fetch_day(
+    day: str, term: str, *, cache: Path, post: Callable[[dict[str, str]], bytes],
+    max_pages: int, delay_seconds: float,
+) -> list[dict[str, Any]]:
+    """Cache complete paginated responses; an incomplete day never looks empty."""
+    if term not in TERMS or max_pages < 1 or delay_seconds < 0:
+        raise ContractError("issuer notice query parameters are invalid")
+    _iso_date(day)
+    cache.mkdir(parents=True, exist_ok=True)
+    announcements: list[dict[str, Any]] = []
+    bindings: list[dict[str, str]] = []
+    for number in range(1, max_pages + 1):
+        query = {"pageNum": str(number), "pageSize": "30", "column": "szse",
+                 "tabName": "fulltext", "plate": "", "stock": "", "searchkey": term,
+                 "secid": "", "category": "", "trade": "", "seDate": f"{day}~{day}",
+                 "sortName": "", "sortType": "", "isHLtitle": "true"}
+        query_identity = hashlib.sha256(json.dumps(
+            {"url": QUERY_URL, "query": query}, sort_keys=True,
+            separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
+        path = cache / f"{day}-{TERMS.index(term)}-page{number}-{query_identity[:16]}.json"
+        cached = path.exists()
+        if cached:
+            raw = path.read_bytes()
+        else:
+            raw = post(query)
+            if not isinstance(raw, bytes):
+                raise ContractError("issuer notice response is not bytes")
+        try:
+            payload = json.loads(raw)
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise ContractError("cached issuer notice response is invalid JSON") from exc
+        if not isinstance(payload, dict):
+            raise ContractError("issuer notice response has an invalid page shape")
+        entries = payload.get("announcements")
+        if entries is None and payload.get("totalAnnouncement") == 0 and payload.get("hasMore") is False:
+            entries = []
+        if not isinstance(entries, list) or not isinstance(payload.get("hasMore"), bool):
+            raise ContractError("issuer notice response has an invalid page shape")
+        announcements.extend(entries)
+        if not payload["hasMore"]:
+            total = payload.get("totalAnnouncement")
+            if type(total) is not int or total != len(announcements):
+                raise ContractError("issuer notice pagination count is inconsistent")
+        if not cached:
+            with path.open("xb") as target:
+                target.write(raw)
+            time.sleep(delay_seconds)
+        bindings.append({"file": path.name, "query_sha256": query_identity,
+                         "response_sha256": hashlib.sha256(raw).hexdigest()})
+        if not payload["hasMore"]:
+            return [{"day": day, "term": term, "complete": True,
+                     "announcements": announcements, "cache_bindings": bindings}]
+    raise ContractError("issuer notice pagination exceeds configured page cap")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--source-audit", type=Path, required=True)
+    parser.add_argument("--source-audit-sha256", required=True)
+    parser.add_argument("--ex-start", required=True)
+    parser.add_argument("--ex-end", required=True)
+    parser.add_argument("--out-root", type=Path, required=True)
+    parser.add_argument("--out", type=Path,
+                        help="new diagnostic report path; existing reports are never overwritten")
+    parser.add_argument("--max-pages", type=int, default=100)
+    parser.add_argument("--delay-seconds", type=float, default=0.3)
+    args = parser.parse_args(argv)
+    source_bytes = args.source_audit.read_bytes()
+    source_sha = hashlib.sha256(source_bytes).hexdigest()
+    if source_sha != args.source_audit_sha256:
+        raise ContractError("issuer notice source audit checksum mismatch")
+    requests = source_requests(json.loads(source_bytes), ex_start=args.ex_start, ex_end=args.ex_end)
+    days = sorted({day for request in requests for day in request["implementation_dates"]})
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
+    headers = {"User-Agent": "Mozilla/5.0", "Referer": LANDING_URL}
+    opener.open(urllib.request.Request(LANDING_URL, headers=headers), timeout=20).read()
+
+    def post(query: dict[str, str]) -> bytes:
+        encoded = urllib.parse.urlencode(query).encode("utf-8")
+        request = urllib.request.Request(QUERY_URL, data=encoded, headers=headers)
+        with opener.open(request, timeout=30) as response:
+            if response.status != 200:
+                raise ContractError("issuer notice query HTTP status is not 200")
+            return response.read()
+
+    pages: list[dict[str, Any]] = []
+    for day in days:
+        for term in TERMS:
+            pages.extend(fetch_day(day, term, cache=args.out_root / "query",
+                                   post=post, max_pages=args.max_pages,
+                                   delay_seconds=args.delay_seconds))
+        print(json.dumps({"implementation_date": day, "status": "query_complete"}), flush=True)
+    results = candidate_report(requests, pages)
+    report = {"record_version": 1, "kind": "issuer_notice_discovery_diagnostic",
+              "source_audit_sha256": source_sha, "ex_window": [args.ex_start, args.ex_end],
+              "query_url": QUERY_URL, "query_terms": list(TERMS),
+              "query_profile": {"page_size": 30, "column": "szse", "tab_name": "fulltext",
+                                "stock": "", "date_policy": "exact_source_implementation_day"},
+              "query_page_bindings": [binding for page in pages
+                                      for binding in page["cache_bindings"]],
+              "source_key_count": len(requests), "implementation_day_count": len(days),
+              "results": results, "historical_supplier_vintage_verified": False,
+              "issuer_economic_approval": False}
+    args.out_root.mkdir(parents=True, exist_ok=True)
+    out = args.out or args.out_root / f"issuer-notice-discovery-{args.ex_start}-{args.ex_end}.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("x", encoding="utf-8") as target:
+        json.dump(report, target, ensure_ascii=False, sort_keys=True, indent=2)
+        target.write("\n")
+    print(json.dumps({"report": str(out), "sha256": hashlib.sha256(out.read_bytes()).hexdigest(),
+                      "statuses": {status: sum(row["status"] == status for row in results)
+                                   for status in sorted({row["status"] for row in results})}},
+                     ensure_ascii=False, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
