@@ -1,6 +1,6 @@
 {
   "captured_on": "2026-11-26",
-  "git_head_at_capture": "6cc5bc9151fa5a63f2705127c71667e8dab82be7",
+  "git_head_at_capture": "da823b8ba4464a2fbf248b2a11903b54326be7f9",
   "historical_record_note": "Historical records document earlier uncommitted worktrees; their source hashes remain historical. This snapshot verifies current source bytes for every path named by those records.",
   "kind": "trading_grade_current_source_pins",
   "record_version": 1,
@@ -67,7 +67,7 @@
     },
     {
       "path": "docs/subsystems/README.md",
-      "sha256": "395bd75ab062c75f2194ad9bce5b17a5cac7219f94fe3d12b82c426f4f4f4a90"
+      "sha256": "f7ad3c208bb1a5cfe736b67c7bf5eede4e4de18350796a2a8935be955798f30c"
     },
     {
       "path": "docs/subsystems/model-layer.md",
@@ -75,11 +75,11 @@
     },
     {
       "path": "docs/subsystems/portfolio-backtest-risk-execution.md",
-      "sha256": "82a8a4e2a1922dab7d19b6bb95bfdafe4866462f397df2c0743e41781b8ad928"
+      "sha256": "bbb4e717bc1e103d3d32893f0c01efec69270d9869d19f509dac9fa34e2e17ae"
     },
     {
       "path": "docs/subsystems/research-chain.md",
-      "sha256": "60aa41c9ecc91ef9606c5e83af8659fa94ceb7b819d34b742bcd7227c3aa4243"
+      "sha256": "88c6dfdceb5ca926eae20746dc4b088a17142378a1be13326594b3336b12c509"
     },
     {
       "path": "docs/subsystems/training-evaluation.md",
@@ -87,15 +87,15 @@
     },
     {
       "path": "docs/trading-grade-progress.md",
-      "sha256": "0a4e7de1f8f43af4df258a977e9d3adee9e8a18370633bd467b4f1a8754966af"
+      "sha256": "97312d1d361a62e6084dbc9f9ed23fb7371514ab33795160b895a5d4f838a8a0"
     },
     {
       "path": "docs/trading-grade-training-plan.md",
-      "sha256": "1d28ccb000e1ea6cc60d854ec5800d6711b08329794ce58009b9bcb0ce4d191b"
+      "sha256": "f368a0e20b39a43eb0f43290eed7bb292b05057d658c08fd133b911dfd5edc04"
     },
     {
       "path": "docs/user-guide.md",
-      "sha256": "41175bb0dacc83d4f1e5aecbd6456f500e8a88e252ddb241c3cee92f5df5b854"
+      "sha256": "f4985e35d3945902d75fcbeb2d5913f90655489e28a7665f01e7f4bdc450e299"
     },
     {
       "path": "evidence/paper-execution-research-integration/phase-0/evidence-index.json",
@@ -167,7 +167,7 @@
     },
     {
       "path": "src/uq/backtest/engine_v3.py",
-      "sha256": "af1ec911020688a895d6ac3e82a6b4c0db7304ddfb0d7e2615dfa314c297bccb"
+      "sha256": "b17a9f63ee23d628f720e74d2c7765473e39d2868b8b97bab0ebd39b4d9a2553"
     },
     {
       "path": "src/uq/backtest/execution_facts.py",
@@ -271,7 +271,7 @@
     },
     {
       "path": "src/uq/research_chain/owning_contracts.py",
-      "sha256": "8c27664d3f951cf88b73e83cf6ef070a84d84ce1d6bd8337f6546d31887e6623"
+      "sha256": "208b7a74f71927c68f75c78c3a094a6b405f69dae4eb62d73731aeaee39abf86"
     },
     {
       "path": "src/uq/research_chain/resolver.py",

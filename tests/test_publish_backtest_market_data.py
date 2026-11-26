@@ -842,6 +842,147 @@ def test_cross_announcement_distinct_plans_cannot_silently_drop_cash(
         assert dividend["cash_div_after_tax"] == 3.07
 
 
+def test_v7_cross_announcement_issuer_review_binds_all_source_ids_and_totals(
+    tmp_path: Path,
+) -> None:
+    from uq.contracts.dividend_events import DividendEventStore
+
+    _canonical_bars(tmp_path, SESSIONS)
+    for session in SESSIONS:
+        path = tmp_path / "canonical/bars_daily/v2" / f"date={session}" / "data.parquet"
+        bars = pd.read_parquet(path)
+        bars["adj_factor"] = 1.0
+        bars.to_parquet(path, index=False)
+        _reseal_canonical_bars(tmp_path, session)
+    dividend_root = tmp_path / "dividends"
+    store = DividendEventStore(dividend_root)
+    cases = (
+        ("600188", 1.23, 3.07, 0.5, "sum_source_components", 4.30),
+        ("600600", 0.5, 1.8, 0.0, "issuer_total", 1.8),
+        ("601828", 0.046, 0.046, 0.0, "issuer_total", 0.08),
+        ("301381", 0.25, 0.25, 0.0, "issuer_total", 0.25),
+    )
+    for announcement, earlier in (("2026-01-02", True), ("2026-01-05", False)):
+        store.publish(
+            ann_date=dt.date.fromisoformat(announcement), source="test:dividend",
+            source_fetched_at=dt.datetime(2026, 1, 5, tzinfo=dt.timezone.utc),
+            frame=pd.DataFrame([{
+                "ts_code": f"{code}.SH" if code.startswith("6") else f"{code}.SZ",
+                "end_date": "2025-03-31" if earlier else "2025-12-31",
+                "div_proc": "实施", "ann_date": announcement,
+                "imp_ann_date": "2026-01-05", "record_date": SESSIONS[0].isoformat(),
+                "ex_date": SESSIONS[1].isoformat(), "pay_date": SESSIONS[1].isoformat(),
+                "div_listdate": SESSIONS[1].isoformat() if not earlier and stock else None,
+                "cash_div": old_cash if earlier else new_cash,
+                "cash_div_tax": old_cash if earlier else new_cash,
+                "stk_div": 0.0 if earlier else stock,
+                "stk_bo_rate": 0.0 if earlier else stock, "stk_co_rate": 0.0,
+            } for code, old_cash, new_cash, stock, _, _ in cases]),
+        )
+    first = store.read_events(dt.date(2026, 1, 2))
+    latest = store.read_events(dt.date(2026, 1, 5))
+    decisions = []
+    for code, _, _, stock, kind, expected_cash in cases:
+        instrument = f"{code}.XSHG" if code.startswith("6") else f"{code}.XSHE"
+        source_ids = sorted(first.loc[first.instrument.eq(instrument), "record_id"].tolist()
+                            + latest.loc[latest.instrument.eq(instrument), "record_id"].tolist())
+        included = (source_ids if kind == "sum_source_components"
+                    else latest.loc[latest.instrument.eq(instrument), "record_id"].tolist())
+        issuer = tmp_path / f"sources/{code}.pdf"
+        issuer.parent.mkdir(exist_ok=True)
+        issuer.write_bytes(f"synthetic issuer total {code}: {expected_cash}".encode())
+        decisions.append({
+            "instrument": instrument, "ex_date": SESSIONS[1].isoformat(),
+            "resolution_kind": kind, "source_record_ids": source_ids,
+            "included_record_ids": sorted(included),
+            "expected_cash_div_after_tax_per_share": expected_cash,
+            "expected_stock_div_per_share": stock,
+            "issuer_notice_date": "2026-01-05",
+            "source_document_path": f"sources/{code}.pdf",
+            "source_document_sha256": file_sha256_bytes(issuer.read_bytes()),
+        })
+    review = {
+        "review_version": 5,
+        "account_class": "domestic_individual_ordinary_a_share",
+        "window_start": SESSIONS[0].isoformat(),
+        "window_end": SESSIONS[-1].isoformat(),
+        "coverage_complete": True, "source_approval_ref": "rights-review",
+        "dividend_coverage_complete": True,
+        "dividend_source_approval_ref": "dividend-review",
+        "special_action_coverage_complete": True,
+        "special_source_approval_ref": "special-review",
+        "exclusions": [], "special_exclusions": [], "same_day_resolutions": [],
+        "pure_share_zero_cash_resolutions": [],
+        "cross_announcement_resolutions": decisions,
+    }
+    review_path = tmp_path / "review-v5.json"
+    review_path.write_text(json.dumps(review), encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("publish_backtest_market_data", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    panel = module._corporate_action_events_frame(
+        dividend_root, SESSIONS[0], SESSIONS[-1], SESSIONS, review_path,
+        allow_bonus_tax_account=True,
+    )
+    dividends = panel.loc[panel.event_type.eq("dividend")].set_index("instrument")
+    assert dividends["cash_div_after_tax"].to_dict() == {
+        "600188.XSHG": 4.3, "600600.XSHG": 1.8,
+        "601828.XSHG": 0.08, "301381.XSHE": 0.25,
+    }
+    assert dividends.loc["600188.XSHG", "stock_div_per_share"] == 0.5
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--data-root", str(tmp_path),
+         "--dividend-root", str(dividend_root), "--contract-version", "5",
+         "--corporate-action-review-json", str(review_path),
+         "--start", SESSIONS[0].isoformat(), "--end", SESSIONS[-1].isoformat()],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    binding = json.loads(result.stdout)["bindings"]["corporate_action_binding"]
+    market = BacktestMarketDatasetStore(tmp_path)
+    manifest = market.read_manifest_by(binding["dataset_generation_id"],
+                                       dataset_type="corporate_action_events")
+    assert manifest["dataset_version"] == "7.0.0"
+    readback = market.read_frame(binding["dataset_generation_id"],
+                                 binding["data_checksum_sha256"],
+                                 dataset_type="corporate_action_events")
+    assert len(readback.loc[readback.event_type.eq("dividend")]) == 4
+
+    wrong_sum = json.loads(json.dumps(review))
+    wrong_sum["cross_announcement_resolutions"][0]["expected_cash_div_after_tax_per_share"] = 4.31
+    review_path.write_text(json.dumps(wrong_sum), encoding="utf-8")
+    with pytest.raises(ContractError, match="source sum differs"):
+        module._corporate_action_events_frame(
+            dividend_root, SESSIONS[0], SESSIONS[-1], SESSIONS, review_path,
+            allow_bonus_tax_account=True,
+        )
+    wrong = json.loads(json.dumps(review))
+    wrong["cross_announcement_resolutions"][2]["source_record_ids"] = sorted([
+        "0" * 64, *wrong["cross_announcement_resolutions"][2]["included_record_ids"],
+    ])
+    review_path.write_text(json.dumps(wrong), encoding="utf-8")
+    with pytest.raises(ContractError, match="source ids differ"):
+        module._corporate_action_events_frame(
+            dividend_root, SESSIONS[0], SESSIONS[-1], SESSIONS, review_path,
+            allow_bonus_tax_account=True,
+        )
+    wrong_class = json.loads(json.dumps(review))
+    wrong_class["account_class"] = "institutional_a_share"
+    review_path.write_text(json.dumps(wrong_class), encoding="utf-8")
+    with pytest.raises(ContractError):
+        module._corporate_action_events_frame(
+            dividend_root, SESSIONS[0], SESSIONS[-1], SESSIONS, review_path,
+            allow_bonus_tax_account=True,
+        )
+    review_path.write_text(json.dumps(review), encoding="utf-8")
+    (tmp_path / "sources/601828.pdf").write_bytes(b"changed issuer notice")
+    with pytest.raises(ContractError, match="cross-announcement dividend source document checksum mismatch"):
+        module._corporate_action_events_frame(
+            dividend_root, SESSIONS[0], SESSIONS[-1], SESSIONS, review_path,
+            allow_bonus_tax_account=True,
+        )
+
+
 def test_v5_pure_share_null_cash_requires_exact_issuer_review(tmp_path: Path) -> None:
     from uq.backtest.corporate_actions import normalize_action_events
     from uq.contracts.dividend_events import DividendEventStore

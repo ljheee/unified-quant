@@ -30,8 +30,10 @@ from uq.research_chain.resolver import FileResearchRunStore
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def _stage(root):
-    config, paper_root, action_root, market_root, review_path, backtest_config = _environment(root)
+def _stage(root, *, dataset_version="6.0.0"):
+    config, paper_root, action_root, market_root, review_path, backtest_config = _environment(
+        root, dataset_version=dataset_version,
+    )
     action = config['corporate_action_binding']
     calendar = config['action_calendar_binding']
     market = PublishedPaperV5MarketData(
@@ -129,8 +131,11 @@ def _run(adapter, portfolio, qualities, root):
     )
 
 
-def test_v5_stage_publishes_continuous_tax_chain_and_retries(tmp_path):
-    adapter, portfolio, qualities, _, _ = _stage(tmp_path)
+@pytest.mark.parametrize("dataset_version", ["6.0.0", "7.0.0"])
+def test_v5_stage_publishes_continuous_tax_chain_and_retries(tmp_path, dataset_version):
+    adapter, portfolio, qualities, _, _ = _stage(
+        tmp_path, dataset_version=dataset_version,
+    )
     result = _run(adapter, portfolio, qualities, tmp_path)
     assert len(result.bindings) == 20
     assert all('-v3/' in row['physical_path'] for row in result.bindings)

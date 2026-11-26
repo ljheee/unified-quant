@@ -75,8 +75,13 @@ def test_paper_book_reads_bound_event_and_calendar_panels(tmp_path):
             tmp_path, **{**kwargs, 'action_checksum_sha256': 'f' * 64})
 
 
-def test_v5_paper_action_book_uses_reviewed_gross_cash_and_binds_tax_input(tmp_path):
-    config, _prices, _facts, _events, review_path = _v5_inputs(tmp_path)
+@pytest.mark.parametrize("dataset_version", ["6.0.0", "7.0.0"])
+def test_v5_paper_action_book_uses_reviewed_gross_cash_and_binds_tax_input(
+    tmp_path, dataset_version,
+):
+    config, _prices, _facts, _events, review_path = _v5_inputs(
+        tmp_path, dataset_version=dataset_version,
+    )
     action = config['corporate_action_binding']
     calendar = config['calendar_binding']
     kwargs = {

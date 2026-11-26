@@ -132,7 +132,7 @@ class PaperCorporateActionBook:
         event_manifest = store.read_manifest_by(
             action_generation_id, dataset_type='corporate_action_events',
         )
-        if (event_manifest['dataset_version'] == '6.0.0') != (tax_review_path is not None):
+        if (event_manifest['dataset_version'] in {'6.0.0', '7.0.0'}) != (tax_review_path is not None):
             raise ContractError('paper v5 event panel requires its issuer tax review')
         schedule = normalize_action_events(
             events, start_date=start_date, end_date=end_date, trading_dates=trading_dates,

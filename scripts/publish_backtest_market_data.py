@@ -34,7 +34,8 @@ explicit source-bound decision for each ambiguous same-day distribution and
 publishes the version-4 event dataset with one combined economic event per key.
 Review v4 additionally binds issuer evidence before interpreting an implemented
 pure-share record's two missing cash fields as economic zero; it publishes the
-version-5 event dataset.
+version-5 event dataset. Review v5 binds every cross-announcement source ID and
+an issuer total; reviewed domestic-individual panels use dataset v7.
 This is deliberately *not* the paper path's
 per-session `partition_set` layout, so this script does not write
 `market-datasets/`; see `docs/subsystems/research-chain.md`.
@@ -240,6 +241,98 @@ def _verify_review_source(
         raise ContractError(f"{label} source document checksum mismatch")
 
 
+def _reviewed_cross_announcement_event(
+    instrument: str, ex_date: str, revisions: list[dict[str, Any]],
+    decision: dict[str, Any], review_bytes: bytes, dividend_approval_ref: str,
+) -> dict[str, Any]:
+    """Collapse exact source IDs only after an issuer-bound whole-key decision."""
+    actual_ids = sorted(row["record_id"] for row in revisions)
+    if actual_ids != decision["source_record_ids"]:
+        raise ContractError("cross-announcement dividend source ids differ from implemented records")
+    if any(str(row.get("imp_ann_date")) != decision["issuer_notice_date"] for row in revisions):
+        raise ContractError("cross-announcement dividend issuer date differs from source implementation")
+    included_ids = set(decision["included_record_ids"])
+    included = [row for row in revisions if row["record_id"] in included_ids]
+    if len(included) != len(included_ids):
+        raise ContractError("cross-announcement dividend included source ids are missing")
+    if len({str(row.get("end_date")) for row in included}) != len(included):
+        raise ContractError("cross-announcement dividend includes a fiscal period twice")
+
+    def normalized_date(value: Any) -> str | None:
+        return None if value is None or pd.isna(value) else str(value)
+
+    for field in ("record_date", "pay_date"):
+        if len({normalized_date(row.get(field)) for row in revisions}) != 1:
+            raise ContractError("cross-announcement dividend has different settlement dates")
+    cash_total = Decimal(0)
+    stock_total = Decimal(0)
+    stock_listing_dates: set[str | None] = set()
+    for row in included:
+        if any(row.get(field) in (None, "") or pd.isna(row[field])
+               for field in ("cash_div", "cash_div_tax", "stk_div")):
+            raise ContractError("cross-announcement dividend included source amount is missing")
+        try:
+            cash = Decimal(str(row["cash_div"]))
+            stock = Decimal(str(row["stk_div"]))
+            components = [Decimal(str(row[field])) for field in ("stk_bo_rate", "stk_co_rate")
+                          if row.get(field) not in (None, "") and pd.notna(row[field])]
+        except (TypeError, ValueError, ArithmeticError) as exc:
+            raise ContractError("cross-announcement dividend included source amount is invalid") from exc
+        if (not cash.is_finite() or not stock.is_finite()
+                or cash < 0 or stock < 0
+                or any(not part.is_finite() or part < 0 for part in components)
+                or abs(stock - sum(components, Decimal(0))) > Decimal("0.000000001")):
+            raise ContractError("cross-announcement dividend included source amounts disagree")
+        cash_total += cash
+        stock_total += stock
+        if stock > 0:
+            stock_listing_dates.add(normalized_date(row.get("div_listdate")))
+    if len(stock_listing_dates) > 1:
+        raise ContractError("cross-announcement dividend has different stock listing dates")
+
+    expected_cash = Decimal(str(decision["expected_cash_div_after_tax_per_share"]))
+    expected_stock = Decimal(str(decision["expected_stock_div_per_share"]))
+    if (not expected_cash.is_finite() or not expected_stock.is_finite()
+            or expected_cash < 0 or expected_stock != stock_total):
+        raise ContractError("cross-announcement dividend issuer total is invalid")
+    if decision["resolution_kind"] == "sum_source_components":
+        all_periods = {str(row.get("end_date")) for row in revisions}
+        included_periods = {str(row.get("end_date")) for row in included}
+        if included_periods != all_periods or expected_cash != cash_total:
+            raise ContractError("cross-announcement dividend source sum differs from reviewed total")
+    record_date = normalized_date(included[0].get("record_date"))
+    pay_date = normalized_date(included[0].get("pay_date"))
+    listing_date = next(iter(stock_listing_dates), None)
+    if (record_date is None or expected_cash > 0 and pay_date is None
+            or expected_stock > 0 and listing_date is None):
+        raise ContractError("cross-announcement dividend lacks a settlement date")
+    source_id = sha256_json({
+        "cross_announcement_resolution_version": 1,
+        "instrument": instrument, "ex_date": ex_date,
+        "source_record_ids": actual_ids,
+        "included_record_ids": decision["included_record_ids"],
+        "resolution_kind": decision["resolution_kind"],
+        "cash_div_after_tax": float(expected_cash),
+        "stock_div_per_share": float(expected_stock),
+        "issuer_notice_date": decision["issuer_notice_date"],
+        "source_document_sha256": decision["source_document_sha256"],
+        "review_digest": hashlib.sha256(review_bytes).hexdigest(),
+    })
+    return {
+        "event_type": "dividend", "event_id": source_id,
+        "instrument": instrument, "record_date": record_date,
+        "ex_date": ex_date, "pay_date": pay_date,
+        "div_listdate": listing_date,
+        "cash_div_after_tax": float(expected_cash),
+        "stock_div_per_share": float(expected_stock),
+        "source_announcement_date": max(row["_announcement"] for row in revisions),
+        "implementation_announcement_date": decision["issuer_notice_date"],
+        "source_record_id": source_id, "source_approval_ref": dividend_approval_ref,
+        "reason": f"reviewed_cross_announcement_{decision['resolution_kind']}",
+        "window_start": None, "window_end": None, "coverage_complete": None,
+    }
+
+
 def _corporate_action_events_frame(
     dividend_root: Path, start: dt.date, end: dt.date, sessions: list[dt.date],
     rights_document_path: Path,
@@ -251,8 +344,9 @@ def _corporate_action_events_frame(
     Rights issues have no governed source, so v4 requires a separately reviewed,
     complete-window exclusion document. Dividend revisions are selected by the
     latest announcement visible by ex-date. Review v3+ may resolve multiple
-    latest rows into one entitlement. Review v4 alone may resolve a pure-share
-    record's missing cash fields with issuer evidence.
+    latest rows into one entitlement. Review v4+ may resolve a pure-share
+    record's missing cash fields with issuer evidence. Review v5 may resolve
+    distinct fiscal periods across announcement partitions.
     """
     try:
         review_bytes = rights_document_path.read_bytes()
@@ -265,11 +359,13 @@ def _corporate_action_events_frame(
     dividend_approval_ref = document.get("dividend_source_approval_ref")
     exclusions = document.get("exclusions")
     review_version = document.get("review_version", 1)
-    if type(review_version) is not int or review_version not in (1, 2, 3, 4):
+    if type(review_version) is not int or review_version not in (1, 2, 3, 4, 5):
         raise ContractError("unsupported corporate-action review version")
-    if allow_bonus_tax_account and review_version != 4:
-        raise ContractError("v5 bonus-tax account requires corporate-action review v4")
-    if review_version in (2, 3, 4):
+    if allow_bonus_tax_account and review_version not in (4, 5):
+        raise ContractError("v5 bonus-tax account requires corporate-action review v4/v5")
+    if review_version == 5 and not allow_bonus_tax_account:
+        raise ContractError("cross-announcement review v5 requires a domestic-individual tax account")
+    if review_version in (2, 3, 4, 5):
         validate_contract(f"corporate_action_review.v{review_version}.json", document)
     if review_version == 1 and any(
         key in document for key in ("special_exclusions", "special_source_approval_ref",
@@ -348,7 +444,7 @@ def _corporate_action_events_frame(
             )
             resolutions[key] = resolution
     pure_share_decisions: dict[tuple[str, str], dict[str, Any]] = {}
-    if review_version == 4:
+    if review_version >= 4:
         rows.append(pure_share_cash_coverage_row(
             start_date=start.isoformat(), end_date=end.isoformat(),
             source_approval_ref=dividend_approval_ref,
@@ -366,6 +462,25 @@ def _corporate_action_events_frame(
                 decision["source_document_sha256"], label="pure-share zero-cash",
             )
             pure_share_decisions[key] = decision
+    cross_announcement_decisions: dict[tuple[str, str], dict[str, Any]] = {}
+    if review_version == 5:
+        for decision in document["cross_announcement_resolutions"]:
+            key = (decision["instrument"], decision["ex_date"])
+            if (key in cross_announcement_decisions
+                    or not start.isoformat() <= key[1] <= end.isoformat()):
+                raise ContractError("cross-announcement dividend decision is duplicate or outside the window")
+            ids = decision["source_record_ids"]
+            included = decision["included_record_ids"]
+            if (ids != sorted(ids) or included != sorted(included)
+                    or not set(included).issubset(ids)
+                    or key in resolutions or key in pure_share_decisions
+                    or decision["issuer_notice_date"] > key[1]):
+                raise ContractError("cross-announcement dividend decision has invalid source selection")
+            _verify_review_source(
+                rights_document_path, decision["source_document_path"],
+                decision["source_document_sha256"], label="cross-announcement dividend",
+            )
+            cross_announcement_decisions[key] = decision
     store = DividendEventStore(dividend_root)
     candidates: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for announcement in store.list_partitions():
@@ -397,6 +512,7 @@ def _corporate_action_events_frame(
 
     used_resolutions: set[tuple[str, str]] = set()
     used_pure_share_decisions: set[tuple[str, str]] = set()
+    used_cross_announcement_decisions: set[tuple[str, str]] = set()
     for (instrument, ex_date), revisions in sorted(candidates.items()):
         latest_date = max(row["_announcement"] for row in revisions)
         latest = [row for row in revisions if row["_announcement"] == latest_date]
@@ -407,11 +523,25 @@ def _corporate_action_events_frame(
         # Review v1-v4 can bind only the latest-partition records, so none of
         # those versions can safely resolve this cross-partition case.
         latest_periods = {str(row.get("end_date")) for row in latest}
-        if any(str(row.get("end_date")) not in latest_periods for row in revisions):
-            raise ContractError(
-                f"distinct implemented dividend plans share {instrument} on {ex_date}; "
-                "cross-announcement review is required"
-            )
+        cross_key = (instrument, ex_date)
+        distinct_cross_plan = any(
+            str(row.get("end_date")) not in latest_periods for row in revisions
+        )
+        cross_decision = cross_announcement_decisions.get(cross_key)
+        if distinct_cross_plan:
+            if cross_decision is None:
+                raise ContractError(
+                    f"distinct implemented dividend plans share {instrument} on {ex_date}; "
+                    "cross-announcement review is required"
+                )
+            rows.append(_reviewed_cross_announcement_event(
+                instrument, ex_date, revisions, cross_decision, review_bytes,
+                dividend_approval_ref,
+            ))
+            used_cross_announcement_decisions.add(cross_key)
+            continue
+        if cross_decision is not None:
+            raise ContractError("cross-announcement dividend review has no distinct earlier plan")
         economics = set()
         for row in latest:
             # The v4 entitlement needs the explicitly reported total shares.
@@ -551,6 +681,8 @@ def _corporate_action_events_frame(
         raise ContractError("same-day dividend review contains unused resolutions")
     if set(pure_share_decisions) != used_pure_share_decisions:
         raise ContractError("pure-share zero-cash review contains unused decisions")
+    if set(cross_announcement_decisions) != used_cross_announcement_decisions:
+        raise ContractError("cross-announcement dividend review contains unused decisions")
 
     coverage = rights_issue_coverage_row(
         start_date=start.isoformat(), end_date=end.isoformat(),
@@ -714,7 +846,9 @@ def main(argv: list[str] | None = None) -> int:
             sources=sources[dataset_type],
             producer=PRODUCER,
             dataset_version=(
-                "6.0.0" if dataset_type == "corporate_action_events" and args.contract_version == 5
+                "7.0.0" if dataset_type == "corporate_action_events"
+                and frame["reason"].astype(str).str.startswith("reviewed_cross_announcement_").any()
+                else "6.0.0" if dataset_type == "corporate_action_events" and args.contract_version == 5
                 else ("5.0.0" if dataset_type == "corporate_action_events"
                 and "pure_share_cash_coverage" in set(frame["event_type"])
                 else ("4.0.0" if dataset_type == "corporate_action_events"

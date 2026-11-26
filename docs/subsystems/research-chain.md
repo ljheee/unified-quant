@@ -1,6 +1,6 @@
 # Research Chain Orchestrator
 
-> Current behavior reference. Last checked: `2026-11-25` for the v11 paper-tax route against the worktree based on HEAD `9b7b7d910628e95617a7d18f88ed731cf0c62773`. Earlier paths retain their recorded verification; unverified items are marked `UNKNOWN`.
+> Current behavior reference. Last checked: `2026-11-26` for v7 corporate-action panel acceptance in the v11 paper-tax route against the worktree based on HEAD `da823b8ba4464a2fbf248b2a11903b54326be7f9`. Earlier paths retain their recorded verification; unverified items are marked `UNKNOWN`.
 
 ## Responsibilities and Boundaries
 
@@ -66,7 +66,7 @@ the real resolver, and a reviewed risk policy (`tests/test_research_v9_full_exec
 Historical-input execution and independent production quality authorization
 remain unverified.
 V11 selects paper template v4 and the v3 owning stores. Its resolver reads the
-issuer review, complete v6 event panel, paper bars, calendar and execution
+issuer review, complete v6/v7 event panel, paper bars, calendar and execution
 facts before publication; the v5 backtest config must bind the same window,
 bar set, action panel, action calendar, tax review, account model and facts.
 The backtest stage reads those paper bars through `MarketDatasetPublisher`

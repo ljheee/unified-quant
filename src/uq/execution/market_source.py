@@ -342,8 +342,8 @@ class PublishedPaperV5MarketData(PublishedPaperV4MarketData):
         panel = BacktestMarketDatasetStore(self.action_root).read_manifest_by(
             action_generation_id, dataset_type='corporate_action_events',
         )
-        if panel['dataset_version'] != '6.0.0':
-            raise ContractError('v5 paper tax account requires a v6 event panel')
+        if panel['dataset_version'] not in {'6.0.0', '7.0.0'}:
+            raise ContractError('v5 paper tax account requires a v6/v7 event panel')
         review = load_domestic_individual_tax_review(self.action_root, tax_review_path)
         if (review['event_panel_generation_id'] != action_generation_id
                 or review['event_panel_checksum_sha256'] != action_checksum_sha256

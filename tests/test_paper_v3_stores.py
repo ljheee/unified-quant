@@ -58,13 +58,15 @@ def _review(family: str, generation: str) -> dict:
     )
 
 
-def _environment(root):
+def _environment(root, *, dataset_version="6.0.0"):
     action_root = root / 'actions'
     action_root.mkdir()
     paper_root = root / 'paper'
     paper_root.mkdir()
     market_root = root / 'market'
-    v5, _prices, _facts_frame, _events, review_path = _v5_inputs(action_root)
+    v5, _prices, _facts_frame, _events, review_path = _v5_inputs(
+        action_root, dataset_version=dataset_version,
+    )
     market = _market(market_root, DAYS, instrument=NAME)
     config = _v3('execution_config')
     config['decision_date'], config['execution_date'] = DAYS[:2]

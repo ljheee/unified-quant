@@ -1,6 +1,6 @@
 # Portfolio, Backtest, Risk Control Plane, and Paper Execution
 
-> Current behavior reference. Last checked: `2026-11-26` for cross-announcement dividend-plan refusal against the worktree based on HEAD `6cc5bc9151fa5a63f2705127c71667e8dab82be7`. Earlier observations retain their original pins; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-26` for review v5 and event-panel v7 against the worktree based on HEAD `da823b8ba4464a2fbf248b2a11903b54326be7f9`. Earlier observations retain their original pins; live-source and release certification remain separate.
 
 ## Responsibilities and Boundaries
 
@@ -82,6 +82,26 @@ the existing latest-announcement rule. The input interface and stored panel
 versions are unchanged; the failure boundary is stricter. The synthetic
 regression is `tests/test_publish_backtest_market_data.py::test_cross_announcement_distinct_plans_cannot_silently_drop_cash`.
 
+Review v5 is restricted to the domestic individual ordinary A-share account.
+For each earlier fiscal period absent from the latest announcement partition,
+`cross_announcement_resolutions` binds the sorted IDs of **all** implemented
+records on the instrument/ex-date, the included subset, issuer notice date,
+exact issuer document bytes, and the expected one-event cash/stock totals.
+`sum_source_components` requires one included row per fiscal period and an
+exact source cash sum; `issuer_total` uses the issuer-reviewed cash amount when
+the source rows overlap or disagree with the notice. Both require stock totals
+to match included source shares, identical record/pay dates, and a common
+listing date for issued shares. Missing, stale, duplicate or changed decisions
+fail before any market dataset is published. A reviewed key receives one new
+event ID bound to all source IDs, selected IDs, notice bytes and review bytes.
+Such v5 reviews publish event-panel dataset v7 with a distinct identity profile;
+v5 backtest and v3 tax-aware paper accept v6/v7, while v4 backtest and v2 paper
+cannot consume v7. Existing v1–v6 panels remain readable under their own
+rules. The added interface is review v5 and panel v7; the account state shape
+and tax formulas are unchanged. Synthetic tests cover the producer, owning
+readback, v5 account and continuous paper replay. Issuer document binding does
+not certify the reviewer's economic judgment or a historical 09:00 source view.
+
 Review v4 adds `pure_share_zero_cash_resolutions`: each decision binds one latest
 implemented source-record ID, ex-date, issuer implementation date, exact stock
 rate, explicit zero cash and a local issuer-document SHA-256. The publisher
@@ -149,7 +169,7 @@ vendor field alone. [国家税务总局的北交所政策说明](https://www.chi
 documents the same holding-period rates for domestic individual BSE holdings;
 the [688466 implementation notice](https://static.cninfo.com.cn/finalpage/2023-07-11/1217263906.PDF)
 states a 1 CNY face value for each issued bonus share. The v5 backtest binds
-this component to the v6 event panel and issuer review; the separate paper
+this component to the v6/v7 event panel and issuer review; the separate paper
 session component uses the same reviewed amounts. The v4 backtest and v2 paper
 account retain their after-tax semantics, and positive bonus-share events
 remain blocked by the v4 publisher. An account holding no shares on record
@@ -276,7 +296,7 @@ reviewed zero cash retain the existing path. Multiple
 different implemented records on the same instrument/ex-date also remain
 ambiguous until their economic relationship is established. The v4 engine rejects target weights naming any reviewed
 rights/special-exclusion instrument. `scripts/publish_backtest_market_data.py`
-accepts `--corporate-action-review-json` for strict review-v2/v3/v4 documents;
+accepts `--corporate-action-review-json` for strict review-v2/v3/v4/v5 documents;
 each special source path must be relative to the review file, have no symlink
 under that directory and match the declared SHA-256 before any dataset is
 published. The publisher omits all ordinary dividend rows for a reviewed
@@ -318,9 +338,9 @@ are returned as a T+1-locked inventory delta. Sessions must advance in the
 governed calendar, and fractional shares fail before state mutation. This
 component shares v4 backtest cent rounding and event timing.
 When supplied with a v5 issuer tax review, `PaperCorporateActionBook` reads the
-v6 event panel and review through owning readers, uses reviewed **gross** cash
+v6/v7 event panel and review through owning readers, uses reviewed **gross** cash
 per share for ex-date claims and settlement, and emits a distinct version 2
-closed snapshot binding the tax review. A v6 panel without its review is
+closed snapshot binding the tax review. A v6/v7 panel without its review is
 rejected; a v4 book retains its version 1 snapshot and after-tax cash. Snapshot
 restoration rechecks the review identity and expected cash claims.
 
@@ -356,7 +376,7 @@ continuation requires the exact preceding v3 state and review binding. Review
 byte changes, missing input, stale lineage or a rehashed but inconsistent tax
 snapshot reject publication or readback. V1/v2 readers retain their previous
 directories and semantics. The direct `PaperV5StageAdapter.run` now requires a
-v6 event panel, matching issuer review, empty initial holdings, exact paper
+v6/v7 event panel, matching issuer review, empty initial holdings, exact paper
 window and signed v3 quality decisions. It advances every governed decision
 date, publishes four v3 artifacts per session and supports an identical retry.
 It rejects a mismatched review before the first config publication. There is

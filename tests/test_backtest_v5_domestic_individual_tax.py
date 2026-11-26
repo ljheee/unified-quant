@@ -32,7 +32,7 @@ TAX_MODEL = {
 }
 
 
-def _v5_inputs(root):
+def _v5_inputs(root, *, dataset_version="6.0.0"):
     v4, prices, facts, events = _inputs(root)
     from tests.test_backtest_execution_facts import publish_raw
 
@@ -50,7 +50,8 @@ def _v5_inputs(root):
     published_panel = BacktestMarketDatasetStore(root).publish(
         events, dataset_type="corporate_action_events",
         window_start=date.fromisoformat(DAYS[0]), window_end=date.fromisoformat(DAYS[-1]),
-        sources={"fixture": "synthetic-bonus-tax"}, producer="test", dataset_version="6.0.0",
+        sources={"fixture": "synthetic-bonus-tax"}, producer="test",
+        dataset_version=dataset_version,
     )
     published_calendar = BacktestMarketDatasetStore(root).publish(
         pd.DataFrame({"date": DAYS, "instrument": ["__calendar__"] * len(DAYS)}),
@@ -123,8 +124,11 @@ def _run(root, config, prices, facts, events, review_path):
     )
 
 
-def test_v5_gross_dividend_bonus_tax_payable_and_result_round_trip(tmp_path):
-    config, prices, facts, events, review_path = _v5_inputs(tmp_path)
+@pytest.mark.parametrize("dataset_version", ["6.0.0", "7.0.0"])
+def test_v5_gross_dividend_bonus_tax_payable_and_result_round_trip(tmp_path, dataset_version):
+    config, prices, facts, events, review_path = _v5_inputs(
+        tmp_path, dataset_version=dataset_version,
+    )
     manifest, frames = _run(tmp_path, config, prices, facts, events, review_path)
     equity = frames["equity_curve"].set_index("date")
     assert equity.loc[DAYS[2], "cash_receivable"] == pytest.approx(20.)
@@ -200,8 +204,11 @@ def test_v5_unheld_bonus_event_does_not_create_taxable_income(tmp_path):
     assert frames["equity_curve"]["dividend_tax_payable"].eq(0).all()
 
 
-def test_v4_account_cannot_consume_bonus_tax_panel_v6(tmp_path):
-    config, prices, facts, events, _review_path = _v5_inputs(tmp_path)
+@pytest.mark.parametrize("dataset_version", ["6.0.0", "7.0.0"])
+def test_v4_account_cannot_consume_bonus_tax_panel(tmp_path, dataset_version):
+    config, prices, facts, events, _review_path = _v5_inputs(
+        tmp_path, dataset_version=dataset_version,
+    )
     legacy = copy.deepcopy(config)
     legacy["contract_version"] = 4
     del legacy["dividend_tax_review_binding"]
