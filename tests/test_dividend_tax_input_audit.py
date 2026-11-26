@@ -75,6 +75,28 @@ def test_same_latest_announcement_has_no_arbitrary_winner(tmp_path):
     assert len(report["events"][0]["record_ids"]) == 2
 
 
+def test_distinct_fiscal_plans_on_one_ex_date_keep_both_source_rows(tmp_path):
+    _publish(tmp_path, dt.date(2023, 3, 25),
+             _row("20230325", ts_code="600188.SH", end_date="20230325",
+                  imp_ann_date="20230710", cash_div=1.23, cash_div_tax=1.23,
+                  stk_div=0.0, stk_bo_rate=0.0))
+    _publish(tmp_path, dt.date(2023, 7, 1),
+             _row("20230701", ts_code="600188.SH", end_date="20221231",
+                  imp_ann_date="20230710", cash_div=3.07, cash_div_tax=3.07,
+                  stk_div=0.5, stk_bo_rate=0.5))
+    report = audit_dividend_tax_inputs(
+        tmp_path, announcement_start=dt.date(2023, 3, 1),
+        announcement_end=dt.date(2023, 7, 17),
+        ex_start=dt.date(2023, 7, 17), ex_end=dt.date(2023, 7, 17),
+    )
+    assert report["record_version"] == 3
+    assert report["counts"]["distinct_fiscal_plan_keys"] == 1
+    event = report["events"][0]
+    assert event["status"] == "distinct_fiscal_plans"
+    assert [row["gross_cash_per_share"] for row in event["source_plans"]] == [1.23, 3.07]
+    assert len({row["record_id"] for row in event["source_plans"]}) == 2
+
+
 def test_gross_and_net_presence_are_independent(tmp_path):
     _publish(tmp_path, dt.date(2023, 7, 11),
              _row("20230711", ts_code="600000.SH", cash_div=0.1, cash_div_tax=None,
@@ -150,7 +172,7 @@ def test_empty_source_responses_complete_retrospective_calendar_day_coverage(tmp
     _snapshot(source_root, "20230712")
     _snapshot(source_root, "20230713")
     report = _audit_with_snapshots(dividend_root, source_root)
-    assert report["record_version"] == 2
+    assert report["record_version"] == 3
     assert report["source_partition_coverage"] == "complete_retrospective_announcement_day_responses"
     assert report["empty_source_response_count"] == 2
     assert report["missing_announcement_days"] == []

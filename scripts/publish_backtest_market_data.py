@@ -400,6 +400,18 @@ def _corporate_action_events_frame(
     for (instrument, ex_date), revisions in sorted(candidates.items()):
         latest_date = max(row["_announcement"] for row in revisions)
         latest = [row for row in revisions if row["_announcement"] == latest_date]
+        # Announcement partitions can repeat one plan, but a different fiscal
+        # period is a different distribution even when it settles on the same
+        # ex-date. Keeping only the latest partition would silently lose the
+        # earlier cash leg (600188.XSHG did this in both 2022 and 2023).
+        # Review v1-v4 can bind only the latest-partition records, so none of
+        # those versions can safely resolve this cross-partition case.
+        latest_periods = {str(row.get("end_date")) for row in latest}
+        if any(str(row.get("end_date")) not in latest_periods for row in revisions):
+            raise ContractError(
+                f"distinct implemented dividend plans share {instrument} on {ex_date}; "
+                "cross-announcement review is required"
+            )
         economics = set()
         for row in latest:
             # The v4 entitlement needs the explicitly reported total shares.

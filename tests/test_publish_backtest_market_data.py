@@ -781,6 +781,67 @@ def test_v4_same_day_dividend_requires_reviewed_single_entitlement(
         )
 
 
+@pytest.mark.parametrize(
+    ("earlier_end_date", "blocked"),
+    [("2025-03-31", True), ("2025-12-31", False)],
+)
+def test_cross_announcement_distinct_plans_cannot_silently_drop_cash(
+    tmp_path: Path, earlier_end_date: str, blocked: bool,
+) -> None:
+    """A separate plan needs review; an updated record of one plan stays latest."""
+    from uq.contracts.dividend_events import DividendEventStore
+
+    dividend_root = tmp_path / "dividends"
+    store = DividendEventStore(dividend_root)
+    for announcement, end_date, cash, stock in (
+        ("2026-01-02", earlier_end_date, 1.23, 0.0),
+        ("2026-01-05", "2025-12-31", 3.07, 0.5),
+    ):
+        store.publish(
+            ann_date=dt.date.fromisoformat(announcement), source="test:dividend",
+            source_fetched_at=dt.datetime(2026, 1, 5, tzinfo=dt.timezone.utc),
+            frame=pd.DataFrame([{
+                "ts_code": "600188.SH", "end_date": end_date, "div_proc": "实施",
+                "ann_date": announcement, "imp_ann_date": "2026-01-05",
+                "record_date": SESSIONS[0].isoformat(),
+                "ex_date": SESSIONS[1].isoformat(),
+                "pay_date": SESSIONS[1].isoformat(),
+                "div_listdate": SESSIONS[1].isoformat() if stock else None,
+                "cash_div": cash, "cash_div_tax": cash, "stk_div": stock,
+                "stk_bo_rate": stock, "stk_co_rate": 0.0,
+            }]),
+        )
+    review_path = tmp_path / "review.json"
+    review_path.write_text(json.dumps({
+        "review_version": 4,
+        "window_start": SESSIONS[0].isoformat(),
+        "window_end": SESSIONS[-1].isoformat(),
+        "coverage_complete": True, "source_approval_ref": "rights-review",
+        "dividend_coverage_complete": True,
+        "dividend_source_approval_ref": "dividend-review",
+        "special_action_coverage_complete": True,
+        "special_source_approval_ref": "special-review",
+        "exclusions": [], "special_exclusions": [], "same_day_resolutions": [],
+        "pure_share_zero_cash_resolutions": [],
+    }), encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("publish_backtest_market_data", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    if blocked:
+        with pytest.raises(ContractError, match="distinct implemented dividend plans"):
+            module._corporate_action_events_frame(
+                dividend_root, SESSIONS[0], SESSIONS[-1], SESSIONS, review_path,
+                allow_bonus_tax_account=True,
+            )
+    else:
+        panel = module._corporate_action_events_frame(
+            dividend_root, SESSIONS[0], SESSIONS[-1], SESSIONS, review_path,
+            allow_bonus_tax_account=True,
+        )
+        dividend = panel.loc[panel["event_type"].eq("dividend")].iloc[0]
+        assert dividend["cash_div_after_tax"] == 3.07
+
+
 def test_v5_pure_share_null_cash_requires_exact_issuer_review(tmp_path: Path) -> None:
     from uq.backtest.corporate_actions import normalize_action_events
     from uq.contracts.dividend_events import DividendEventStore

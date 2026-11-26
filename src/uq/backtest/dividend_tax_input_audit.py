@@ -25,8 +25,9 @@ def audit_dividend_tax_inputs(
 ) -> dict[str, Any]:
     """Classify implemented ex-date keys from bounded announcement partitions.
 
-    A same-key tie on the newest announcement date stays ambiguous. Partition
-    Gaps remain unknown unless every absent event partition is backed by an
+    A same-key tie on the newest announcement date stays ambiguous. Fiscal
+    periods absent from the latest partition also stay unresolved. Partition
+    gaps remain unknown unless every absent event partition is backed by an
     owning read of an exact-query, empty raw response. Such retrospective
     coverage still says nothing about point-in-time source availability.
     """
@@ -72,6 +73,27 @@ def audit_dividend_tax_inputs(
         if fetched_after_ex_date:
             counts["source_fetched_after_ex_date_keys"] += 1
         latest = [row for row in revisions if row["ann_date"] == latest_date]
+        latest_periods = {str(row.get("end_date")) for row in latest}
+        if any(str(row.get("end_date")) not in latest_periods for row in revisions):
+            counts["distinct_fiscal_plan_keys"] += 1
+            events.append({
+                "instrument": instrument, "ex_date": ex_date,
+                "status": "distinct_fiscal_plans",
+                "source_fetched_after_ex_date": fetched_after_ex_date,
+                "source_plans": [{
+                    "announcement_date": row["ann_date"],
+                    "fiscal_period_end": row["end_date"],
+                    "implementation_announcement_date": row["imp_ann_date"],
+                    "record_id": row["record_id"],
+                    "gross_cash_per_share": None if pd.isna(row["cash_div_tax"])
+                    else float(row["cash_div_tax"]),
+                    "after_tax_cash_per_share": None if pd.isna(row["cash_div"])
+                    else float(row["cash_div"]),
+                    "stock_div_per_share": None if pd.isna(row["stk_div"])
+                    else float(row["stk_div"]),
+                } for row in sorted(revisions, key=lambda item: (item["ann_date"], item["record_id"]))],
+            })
+            continue
         if len(latest) != 1:
             counts["ambiguous_latest_keys"] += 1
             events.append({
@@ -133,7 +155,7 @@ def audit_dividend_tax_inputs(
             and bonus > 0 else "not_applicable",
         })
     report = {
-        "record_version": 1, "status": "retrospective_source_diagnostic",
+        "record_version": 3, "status": "retrospective_source_diagnostic",
         "announcement_window": [announcement_start.isoformat(), announcement_end.isoformat()],
         "ex_window": [ex_start.isoformat(), ex_end.isoformat()],
         "source_partition_coverage": "unknown_without_empty_response_evidence",
@@ -183,7 +205,6 @@ def audit_dividend_tax_inputs(
         missing = all_days - partition_days - set(by_day)
         complete = not (missing or conflicts or nonempty_unmaterialized)
         report.update({
-            "record_version": 2,
             "source_partition_coverage": (
                 "complete_retrospective_announcement_day_responses" if complete
                 else "incomplete_retrospective_announcement_day_responses"

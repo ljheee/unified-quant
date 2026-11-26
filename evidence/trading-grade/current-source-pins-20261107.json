@@ -1,6 +1,6 @@
 {
   "captured_on": "2026-11-26",
-  "git_head_at_capture": "ea1ba542d9e6133511516e61d3fc5bb2977d3a15",
+  "git_head_at_capture": "6cc5bc9151fa5a63f2705127c71667e8dab82be7",
   "historical_record_note": "Historical records document earlier uncommitted worktrees; their source hashes remain historical. This snapshot verifies current source bytes for every path named by those records.",
   "kind": "trading_grade_current_source_pins",
   "record_version": 1,
@@ -75,7 +75,7 @@
     },
     {
       "path": "docs/subsystems/portfolio-backtest-risk-execution.md",
-      "sha256": "8bc8e7f28f9d47707bb77c31222b1f5627ebc55a3c35af22496c5b71c83bf0d8"
+      "sha256": "82a8a4e2a1922dab7d19b6bb95bfdafe4866462f397df2c0743e41781b8ad928"
     },
     {
       "path": "docs/subsystems/research-chain.md",
@@ -87,11 +87,11 @@
     },
     {
       "path": "docs/trading-grade-progress.md",
-      "sha256": "e4eef109b51cfbaf1afec4e221b7c1eda6a7b9459f2591e8b4577a8fe762fadd"
+      "sha256": "0a4e7de1f8f43af4df258a977e9d3adee9e8a18370633bd467b4f1a8754966af"
     },
     {
       "path": "docs/trading-grade-training-plan.md",
-      "sha256": "ca8a1c95c39b5c60a3de2bb7fc3232313b220a79000f9f163be2938de0baa218"
+      "sha256": "1d28ccb000e1ea6cc60d854ec5800d6711b08329794ce58009b9bcb0ce4d191b"
     },
     {
       "path": "docs/user-guide.md",

@@ -1,6 +1,6 @@
 # Portfolio, Backtest, Risk Control Plane, and Paper Execution
 
-> Current behavior reference. Last checked: `2026-11-25` for offline paper market publication against the worktree based on HEAD `606562920dd306067d71550400ff25cd46f7cd99`. Synthetic regressions cover the changes described below; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-26` for cross-announcement dividend-plan refusal against the worktree based on HEAD `6cc5bc9151fa5a63f2705127c71667e8dab82be7`. Earlier observations retain their original pins; live-source and release certification remain separate.
 
 ## Responsibilities and Boundaries
 
@@ -70,6 +70,17 @@ at account level. A missing, stale or conflicting decision refuses publication;
 review v1/v2 and dataset v1/v2/v3 keep their old ambiguity refusal and identity
 rules. The review and source checks are retrospective evidence, not historical
 vendor-vintage or independent quality authorization.
+
+When an earlier implemented fiscal period for one instrument/ex-date is absent
+from the latest announcement partition, the publisher now refuses the whole
+panel before publishing any market dataset. Previously it could omit an
+earlier distinct cash distribution. Multiple fiscal periods within the latest
+partition still use the existing same-day resolution rule. Review v1–v4
+cannot resolve that cross-partition case: their source-ID binding covers only
+the latest partition. Repeated rows for the same fiscal period still follow
+the existing latest-announcement rule. The input interface and stored panel
+versions are unchanged; the failure boundary is stricter. The synthetic
+regression is `tests/test_publish_backtest_market_data.py::test_cross_announcement_distinct_plans_cannot_silently_drop_cash`.
 
 Review v4 adds `pure_share_zero_cash_resolutions`: each decision binds one latest
 implemented source-record ID, ex-date, issuer implementation date, exact stock
@@ -160,6 +171,10 @@ step. The exact debit session is a declared simulation assumption.
 `audit_dividend_tax_inputs` reads each selected announcement partition through
 `DividendEventStore`, retains its generation, byte checksum and fetch time,
 and classifies the latest implemented record for each instrument/ex-date.
+A version 3 diagnostic report instead lists every owning-read source record
+when an earlier fiscal period is absent from the latest partition, without selecting or summing
+their cash and stock values. This makes such keys explicit in the audit;
+report v1/v2 files remain historical evidence.
 A tie on the latest announcement date remains ambiguous. Missing cash values
 are tested with pandas null semantics; a null stock component is classified
 separately when the present component explains the reported total. Positive
