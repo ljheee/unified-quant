@@ -8,7 +8,8 @@ import hashlib
 import pytest
 
 from scripts.discover_issuer_dividend_notices import (
-    TERMS, candidate_report, fetch_day, load_bse_aliases, source_requests,
+    TERMS, candidate_report, fetch_day, load_bse_aliases,
+    load_listing_lineage_aliases, source_requests,
 )
 from uq.errors import ContractError
 
@@ -171,3 +172,39 @@ def test_bse_alias_finds_original_code_notice_and_flags_paired_source(tmp_path) 
                          bse_aliases=aliases)
     with pytest.raises(ContractError, match="checksum mismatch"):
         load_bse_aliases(path, "0" * 64)
+
+
+def test_issuer_code_lineage_finds_pre_cutover_notice_and_paired_source(tmp_path) -> None:
+    notice = tmp_path / "code-change.pdf"
+    notice.write_bytes(b"%PDF-issuer-code-change")
+    lineage = {"kind": "historical_listing_code_lineage_diagnostic",
+               "record_version": 1, "old_code": "300114.XSHE",
+               "new_code": "302132.XSHE", "code_change_date": "2025-02-17",
+               "historical_vendor_vintage_verified": False,
+               "issuer_notices": [{"path": str(notice),
+                                   "sha256": hashlib.sha256(notice.read_bytes()).hexdigest()}]}
+    path = tmp_path / "lineage.json"
+    path.write_text(json.dumps(lineage), encoding="utf-8")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    aliases = load_listing_lineage_aliases([(path, digest)])
+    rows = [
+        {"instrument": "300114.XSHE", "ex_date": "2023-06-06",
+         "source_record_ids": ["a" * 64], "implementation_dates": ["2023-05-31"]},
+        {"instrument": "302132.XSHE", "ex_date": "2023-06-06",
+         "source_record_ids": ["b" * 64], "implementation_dates": ["2023-05-31"]},
+    ]
+    item = {"secCode": "300114", "announcementTitle": "年度分红派息实施公告",
+            "announcementId": "9", "adjunctUrl": "finalpage/2023-05-31/notice.PDF"}
+    pages = [{"day": "2023-05-31", "term": term, "complete": True,
+              "announcements": [item] if term == TERMS[0] else []}
+             for term in TERMS]
+    result = candidate_report(rows, pages, listing_aliases=aliases)
+    assert result[1]["status"] == "single_candidate"
+    assert result[1]["candidates"][0]["matched_sec_code"] == "300114"
+    assert result[1]["paired_legacy_source_instrument"] == "300114.XSHE"
+    assert result[1]["paired_legacy_source_record_ids"] == ["a" * 64]
+    with pytest.raises(ContractError, match="outside its verified time window"):
+        candidate_report([{**rows[1], "ex_date": "2025-02-17"}], pages,
+                         listing_aliases=aliases)
+    with pytest.raises(ContractError, match="checksum mismatch"):
+        load_listing_lineage_aliases([(path, "0" * 64)])

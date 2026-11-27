@@ -72,3 +72,11 @@ def test_audit_pairs_refuses_malformed_keys_and_candidates() -> None:
     discovery["results"][1]["candidates"] = []
     with pytest.raises(ContractError, match="candidate code disagrees"):
         audit_pairs(source, discovery, aliases)
+
+
+def test_bse_pair_audit_ignores_other_exchange_code_lineages() -> None:
+    source, discovery, aliases = _inputs()
+    discovery["results"].append({"instrument": "302132.XSHE", "ex_date": "2023-06-06",
+                                 "paired_legacy_source_instrument": "300114.XSHE",
+                                 "status": "single_candidate", "candidates": []})
+    assert audit_pairs(source, discovery, aliases)["pair_count"] == 1

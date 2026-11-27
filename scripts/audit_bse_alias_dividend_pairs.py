@@ -43,8 +43,11 @@ def _read_pinned(path: Path, digest: str) -> dict[str, Any]:
 def audit_pairs(
     source: dict[str, Any], discovery: dict[str, Any],
     aliases: dict[str, dict[str, str]],
+    *, exchange_suffix: str = ".XBSE",
 ) -> dict[str, Any]:
-    """Bind every alias pair to both source records and compare stated values."""
+    """Bind one exchange's alias pairs to source records and compare values."""
+    if exchange_suffix not in {".XBSE", ".XSHE", ".XSHG"}:
+        raise ContractError("code alias exchange suffix is invalid")
     if (source.get("status") != "retrospective_source_diagnostic"
             or discovery.get("kind") != "issuer_notice_discovery_diagnostic"
             or discovery.get("issuer_economic_approval") is not False
@@ -76,11 +79,12 @@ def audit_pairs(
         if "paired_legacy_source_instrument" not in row:
             continue
         instrument, ex_date = key
+        if not instrument.endswith(exchange_suffix):
+            continue
         alias = aliases.get(instrument[:6])
         old_name = row["paired_legacy_source_instrument"]
         old_key = (old_name, ex_date)
-        if (not instrument.endswith(".XBSE") or alias is None
-                or old_name != f"{alias['old_code']}.XBSE"
+        if (alias is None or old_name != f"{alias['old_code']}{exchange_suffix}"
                 or old_key not in events or key not in events
                 or old_key not in results):
             raise ContractError("BSE pair-audit alias/source identity disagrees")

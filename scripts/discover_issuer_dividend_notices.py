@@ -133,6 +133,52 @@ def load_bse_aliases(path: Path, expected_sha256: str) -> dict[str, dict[str, st
     return aliases
 
 
+def load_listing_lineage_aliases(
+    bindings: list[tuple[Path, str]],
+) -> dict[str, dict[str, str]]:
+    """Validate pinned issuer-backed code changes for retrospective matching."""
+    aliases: dict[str, dict[str, str]] = {}
+    old_codes: set[str] = set()
+    for path, expected_sha256 in bindings:
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != expected_sha256:
+            raise ContractError("issuer code lineage checksum mismatch")
+        try:
+            source = json.loads(raw)
+        except (UnicodeDecodeError, ValueError) as exc:
+            raise ContractError("issuer code lineage is invalid JSON") from exc
+        if (not isinstance(source, dict)
+                or source.get("kind") != "historical_listing_code_lineage_diagnostic"
+                or source.get("record_version") != 1
+                or source.get("historical_vendor_vintage_verified") is not False
+                or not isinstance(source.get("issuer_notices"), list)
+                or not source["issuer_notices"]):
+            raise ContractError("issuer code lineage has an invalid scope")
+        old, new = source.get("old_code"), source.get("new_code")
+        if (not isinstance(old, str) or _CODE.fullmatch(old) is None
+                or not isinstance(new, str) or _CODE.fullmatch(new) is None
+                or old == new or old.split(".", 1)[1] != new.split(".", 1)[1]
+                or new in aliases or old in old_codes):
+            raise ContractError("issuer code lineage has invalid or duplicate codes")
+        cutover = _iso_date(source.get("code_change_date"))
+        for notice in source["issuer_notices"]:
+            if (not isinstance(notice, dict) or not isinstance(notice.get("path"), str)
+                    or not isinstance(notice.get("sha256"), str)
+                    or re.fullmatch(r"[0-9a-f]{64}", notice["sha256"]) is None):
+                raise ContractError("issuer code lineage notice binding is malformed")
+            notice_path = Path(notice["path"])
+            if notice_path.is_symlink() or not notice_path.is_file():
+                raise ContractError("issuer code lineage notice is unavailable")
+            notice_bytes = notice_path.read_bytes()
+            if (not notice_bytes.startswith(b"%PDF-")
+                    or hashlib.sha256(notice_bytes).hexdigest() != notice["sha256"]):
+                raise ContractError("issuer code lineage notice checksum mismatch")
+        old_codes.add(old)
+        aliases[new] = {"old_code": old, "cutover_date": cutover,
+                        "source_sha256": expected_sha256}
+    return aliases
+
+
 def _normalized_title(value: Any) -> str:
     if not isinstance(value, str):
         raise ContractError("issuer announcement title is malformed")
@@ -142,6 +188,7 @@ def _normalized_title(value: Any) -> str:
 def candidate_report(
     requests: list[dict[str, Any]], pages: list[dict[str, Any]],
     *, bse_aliases: dict[str, dict[str, str]] | None = None,
+    listing_aliases: dict[str, dict[str, str]] | None = None,
 ) -> list[dict[str, Any]]:
     """Match a complete set of cached pages to source code and notice date."""
     by_day: dict[str, list[dict[str, Any]]] = {}
@@ -160,12 +207,19 @@ def candidate_report(
         instrument = request["instrument"]
         code = instrument.split(".", 1)[0]
         alias = (bse_aliases or {}).get(code) if instrument.endswith(".XBSE") else None
+        listing_alias = (listing_aliases or {}).get(instrument)
+        if alias is not None and listing_alias is not None:
+            raise ContractError("issuer code aliases overlap")
         if alias is not None and (request["ex_date"] >= "2025-05-06"
                                   or alias["list_date"] > request["ex_date"]):
             raise ContractError("BSE legacy alias is outside its verified time window")
+        if listing_alias is not None and request["ex_date"] >= listing_alias["cutover_date"]:
+            raise ContractError("issuer legacy code alias is outside its verified time window")
         accepted_codes = {code}
         if alias is not None:
             accepted_codes.add(alias["old_code"])
+        if listing_alias is not None:
+            accepted_codes.add(listing_alias["old_code"][:6])
         candidates: dict[str, dict[str, str]] = {}
         for day in request["implementation_dates"]:
             if terms_by_day.get(day) != set(TERMS):
@@ -191,7 +245,9 @@ def candidate_report(
                     raise ContractError("issuer notice ID has conflicting candidates")
                 candidates[notice_id] = candidate
         ordered = sorted(candidates.values(), key=lambda item: (item["implementation_date"], item["announcement_id"]))
-        paired_key = (f"{alias['old_code']}.XBSE", request["ex_date"]) if alias else None
+        paired_key = ((f"{alias['old_code']}.XBSE", request["ex_date"]) if alias else
+                      (listing_alias["old_code"], request["ex_date"])
+                      if listing_alias else None)
         paired_source = source_by_key.get(paired_key) if paired_key is not None else None
         results.append({**request, "status": "single_candidate" if len(ordered) == 1
                         else "multiple_candidates" if ordered else "no_exact_candidate",
@@ -271,13 +327,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--delay-seconds", type=float, default=0.3)
     parser.add_argument("--bse-mapping-source", type=Path)
     parser.add_argument("--bse-mapping-sha256")
+    parser.add_argument("--listing-lineage-report", type=Path, action="append", default=[])
+    parser.add_argument("--listing-lineage-sha256", action="append", default=[])
     args = parser.parse_args(argv)
     if (args.bse_mapping_source is None) != (args.bse_mapping_sha256 is None):
         parser.error("BSE mapping source and checksum must be supplied together")
     if args.bse_mapping_source is not None and args.ex_end >= "2025-05-06":
         raise ContractError("BSE legacy aliases require a pre-pilot ex-date window")
+    if len(args.listing_lineage_report) != len(args.listing_lineage_sha256):
+        parser.error("listing lineage reports and checksums must be supplied together")
     bse_aliases = (load_bse_aliases(args.bse_mapping_source, args.bse_mapping_sha256)
                    if args.bse_mapping_source is not None else None)
+    listing_bindings = list(zip(args.listing_lineage_report, args.listing_lineage_sha256))
+    listing_aliases = load_listing_lineage_aliases(listing_bindings)
     source_bytes = args.source_audit.read_bytes()
     source_sha = hashlib.sha256(source_bytes).hexdigest()
     if source_sha != args.source_audit_sha256:
@@ -303,7 +365,8 @@ def main(argv: list[str] | None = None) -> int:
                                    post=post, max_pages=args.max_pages,
                                    delay_seconds=args.delay_seconds))
         print(json.dumps({"implementation_date": day, "status": "query_complete"}), flush=True)
-    results = candidate_report(requests, pages, bse_aliases=bse_aliases)
+    results = candidate_report(requests, pages, bse_aliases=bse_aliases,
+                               listing_aliases=listing_aliases)
     report = {"record_version": 1, "kind": "issuer_notice_discovery_diagnostic",
               "source_audit_sha256": source_sha, "ex_window": [args.ex_start, args.ex_end],
               "query_url": QUERY_URL, "query_terms": list(TERMS),
@@ -314,6 +377,12 @@ def main(argv: list[str] | None = None) -> int:
               **({"bse_mapping_source_sha256": args.bse_mapping_sha256,
                   "bse_alias_policy": "pre_2025_05_06_with_paired_source_warning"}
                  if bse_aliases is not None else {}),
+              **({"listing_lineage_bindings": [
+                  {"source_sha256": alias["source_sha256"], "old_code": alias["old_code"],
+                   "new_code": new, "cutover_date": alias["cutover_date"]}
+                  for new, alias in sorted(listing_aliases.items())],
+                  "listing_alias_policy": "pre_cutover_with_paired_source_warning"}
+                 if listing_aliases else {}),
               "source_key_count": len(requests), "implementation_day_count": len(days),
               "results": results, "historical_supplier_vintage_verified": False,
               "issuer_economic_approval": False}
