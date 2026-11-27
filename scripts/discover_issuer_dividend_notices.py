@@ -27,10 +27,10 @@ QUERY_URL = "https://www.cninfo.com.cn/new/hisAnnouncement/query"
 LANDING_URL = "https://www.cninfo.com.cn/new/commonUrl?url=disclosure/list/notice"
 TERMS = ("权益分派实施公告", "分红派息实施公告", "实施公告")
 _DISTRIBUTION_TITLE = re.compile(
-    r"权益.{0,4}(?:分派|分配)|分红|派息|利润分(?:配|派)|现金红利|股息分派|红利分派"
+    r"权益.{0,4}(?:分派|分配)|分红|派息|利润分(?:配|派)|现金红利|股息分派|红利分派|(?:年度|半年度|季度).{0,20}资本公积金转增股本"
 )
 _RELATED_ONLY_TITLE = re.compile(
-    r"暂停转股|调整.*(?:转股|回购|价格|上限|数量)|实施.*后.*调整|说明公告"
+    r"暂停转股|调整.*(?:转股|回购|价格|上限|数量)|实施.*后.*调整|说明公告|重整|破产"
 )
 _CODE = re.compile(r"([0-9]{6})\.(?:XSHG|XSHE|XBSE)")
 
