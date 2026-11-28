@@ -91,6 +91,8 @@ def test_candidate_report_requires_exact_code_date_and_implementation_title() ->
     ("关于重整计划资本公积金转增股本事项实施的公告", "no_exact_candidate"),
     ("关于实施2022年度权益分派导致要约收购价格调整的提示性公告",
      "no_exact_candidate"),
+    ("中国铁建关于2022年度利润分配实施的提示性公告", "no_exact_candidate"),
+    ("中国中铁关于2022年度利润分配实施的提示性公告", "no_exact_candidate"),
 ])
 def test_candidate_report_covers_issuer_title_variants_without_restructuring(
     title: str, expected: str,

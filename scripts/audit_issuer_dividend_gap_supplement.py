@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 from uq.errors import ContractError
 
 
-_HOSTS = {"disc.static.szse.cn", "static.cninfo.com.cn", "epaper.cs.com.cn"}
+_HOSTS = {"disc.static.szse.cn", "static.cninfo.com.cn", "epaper.cs.com.cn", "www.crecg.com"}
 _CODE = re.compile(r"[0-9]{6}\.(?:XSHE|XSHG)")
 _SHA = re.compile(r"[0-9a-f]{64}")
 

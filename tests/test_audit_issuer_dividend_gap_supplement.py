@@ -50,6 +50,18 @@ def test_matching_official_pdf_stays_diagnostic(tmp_path):
     assert report["full_window_coverage_verified"] is False
 
 
+def test_issuer_website_pdf_is_accepted_but_other_host_is_not(tmp_path):
+    source, discovery, manifest, pdf_text = _inputs(tmp_path)
+    manifest["entries"][0]["url"] = "https://www.crecg.com/article.pdf"
+    report = audit_supplement(source, discovery, manifest, source_sha256="b" * 64,
+                              pdf_root=tmp_path, text_reader=lambda _: pdf_text)
+    assert report["checked_count"] == 1
+    manifest["entries"][0]["url"] = "https://example.com/article.pdf"
+    with pytest.raises(ContractError):
+        audit_supplement(source, discovery, manifest, source_sha256="b" * 64,
+                         pdf_root=tmp_path, text_reader=lambda _: pdf_text)
+
+
 @pytest.mark.parametrize("change", ["source_value", "found_status", "pdf_bytes",
                                     "url_port", "cash_anchor", "duplicate_key",
                                     "malformed_key"])
