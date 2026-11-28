@@ -1,6 +1,6 @@
 {
   "captured_on": "2026-11-29",
-  "git_head_at_capture": "80e5fb860d4aeee692d2a764d002bcb9406f9a51",
+  "git_head_at_capture": "3394be843ecbc91aa978f744633d4bf12bf3ae9a",
   "historical_record_note": "Historical records document earlier uncommitted worktrees; their source hashes remain historical. This snapshot verifies current source bytes for every path named by those records.",
   "kind": "trading_grade_current_source_pins",
   "record_version": 1,
@@ -67,7 +67,7 @@
     },
     {
       "path": "docs/subsystems/README.md",
-      "sha256": "7c119fcbd1db9d92a3cc11e30427733d033f164e1290aa7b815b14e408f35312"
+      "sha256": "b1515b4cfb4e8c7f30e4be1444a2b1c86106deea4dfb1bcb57e36e3730869118"
     },
     {
       "path": "docs/subsystems/model-layer.md",
@@ -75,7 +75,7 @@
     },
     {
       "path": "docs/subsystems/portfolio-backtest-risk-execution.md",
-      "sha256": "bbb4e717bc1e103d3d32893f0c01efec69270d9869d19f509dac9fa34e2e17ae"
+      "sha256": "213daaf9ac52d4613d16b50bcd20547624a6cbd3bf1d7494b1f98a7217bcf9f1"
     },
     {
       "path": "docs/subsystems/research-chain.md",
@@ -83,19 +83,19 @@
     },
     {
       "path": "docs/subsystems/training-evaluation.md",
-      "sha256": "1fb8ff92a067570fdd073cba847680ed3b8e9ac14b7642a69fee6d1b5c49aba2"
+      "sha256": "5070a4b489ed568e73d77b9185b76953646e71446db35caa8dbdf25e7e2b6e1a"
     },
     {
       "path": "docs/trading-grade-progress.md",
-      "sha256": "3ea4d7e470ccb2582593d275afb3b1364f3002a4e21185c0ec696efe4a1ee551"
+      "sha256": "6e55944f048bc61964cfb38420940268290a29b95be63449243a9ec435f09aa8"
     },
     {
       "path": "docs/trading-grade-training-plan.md",
-      "sha256": "c46a1c983ea939d48a326a0a45904fd203aaf7ec3936af532f8aa21b4ff28bfb"
+      "sha256": "61a3f356f6355fab482b88d5765591fffdb36a20baae9d10a3179e2afb2e3935"
     },
     {
       "path": "docs/user-guide.md",
-      "sha256": "f4985e35d3945902d75fcbeb2d5913f90655489e28a7665f01e7f4bdc450e299"
+      "sha256": "a242d04116e80de4f4f2214c3074c1e77a53cfd49552dc5ea343d84258cd62b6"
     },
     {
       "path": "evidence/paper-execution-research-integration/phase-0/evidence-index.json",
@@ -127,7 +127,7 @@
     },
     {
       "path": "scripts/build_annual_corporate_action_review.py",
-      "sha256": "6e930f33df17433eab56d044d7eec9263ce11161cf4b1b4ed528d9c6b919c34c"
+      "sha256": "1675c4a3e73022e763fe3fe2a7a4af98143592ce10fb2e0e7eef8a0bd97e598a"
     },
     {
       "path": "scripts/build_annual_tax_review.py",
@@ -163,7 +163,7 @@
     },
     {
       "path": "scripts/publish_backtest_config.py",
-      "sha256": "7460b013537cac1a659a997039f35d59c56b420cca85c7b66fb364e11aee4624"
+      "sha256": "02be146d76fb61496890c320ff6f8f54397fd62ca091d7d9d486f1b57d5a77ab"
     },
     {
       "path": "scripts/publish_backtest_execution_facts.py",
@@ -175,7 +175,7 @@
     },
     {
       "path": "scripts/reconcile_paper_backtest.py",
-      "sha256": "3097201f10dcac2841528a91f39a0a121233e6bbd130d8ce30bd897932a9d6d5"
+      "sha256": "9d057e779c80c616e1938384aea3b71fdc185e75e0e00cd683f6f6438588d09f"
     },
     {
       "path": "scripts/run_annual_continuous_backtests.py",
@@ -207,7 +207,7 @@
     },
     {
       "path": "src/uq/backtest/engine_v3.py",
-      "sha256": "b17a9f63ee23d628f720e74d2c7765473e39d2868b8b97bab0ebd39b4d9a2553"
+      "sha256": "e348abe3ac3c7898327bee099f93a8ed22fd50f5282c946cc5d94998664b8928"
     },
     {
       "path": "src/uq/backtest/execution_facts.py",
@@ -343,7 +343,7 @@
     },
     {
       "path": "tests/test_backtest_v3.py",
-      "sha256": "7e6700a542b19a99b0efd690aada28994062afa7935e6a95cf8c53515b40d29f"
+      "sha256": "b91192ffb419daa6444906a40bfe017f72b305b0d03fa2ee567c06cf6af23fdc"
     },
     {
       "path": "tests/test_build_annual_corporate_action_review.py",

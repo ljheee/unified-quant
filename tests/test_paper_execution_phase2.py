@@ -258,6 +258,32 @@ def test_decision_close_estimate_fills_at_plan_limit_price(tmp_path: Path) -> No
     assert filled["price"] == float(plan_frame.loc[plan_frame["side"] == "buy", "limit_price"].iloc[0])
 
 
+def test_execution_open_replay_fills_at_bound_next_session_open(tmp_path: Path) -> None:
+    config, _ = _publish_config(tmp_path)
+    target = _target()
+    config["price_policy"]["order_pricing_basis"] = "execution_open_replay"
+    _recompute(config)
+    with pytest.raises(ContractError, match='execution-day buy limit'):
+        PaperOrderPlanner().plan(
+            config, target, None, _decision_prices(),
+            opening_cash=config["initial_state"]["cash"],
+        )
+    plan_frame, _ = PaperOrderPlanner().plan(
+        config, target, None, _decision_prices(),
+        opening_cash=config["initial_state"]["cash"],
+        execution_facts={
+            "000001.XSHE": {"limit_up": 11., "limit_down": 9.},
+        },
+    )
+    market = _execution_market(open_price=9.8)
+    events = PaperExecutionEngine()._execute_orders(
+        config, plan_frame, market, set(), set(),
+        config["initial_state"]["cash"],
+    )
+    assert {event["order_state"] for event in events} == {"filled"}
+    assert {event["price"] for event in events} == {9.8}
+
+
 def test_non_trading_suspension_and_corporate_action_reject(tmp_path: Path) -> None:
     config, _ = _publish_config(tmp_path)
     target = _target()

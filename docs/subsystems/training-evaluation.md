@@ -1,6 +1,6 @@
 # Training Evaluation Diagnostics
 
-> Current behavior reference. Last checked: `2026-11-25` for v11 fold preflight against the worktree based on HEAD `9b7b7d910628e95617a7d18f88ed731cf0c62773`. Earlier paths retain their recorded verification; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-29` for real v5 paper/backtest window reconciliation against the worktree based on HEAD `3394be843ecbc91aa978f744633d4bf12bf3ae9a`. Earlier paths retain their recorded verification; live-source and release certification remain separate.
 
 This subsystem adds recomputable research diagnostics and a fixed walk-forward
 protocol for the trading-grade training plan. Its metric readers consume
@@ -517,9 +517,22 @@ review rows, including the special source-document SHA-256 and, for a v4 event
 panel, the resolution-review document digest. It reports each
 execution day's fills and the five account balances, plus maximum account
 gaps. A numeric budget pass is only a deterministic simulation diagnostic;
-the comparator does not yet establish that raw market bars, execution facts,
-fee models or historical PIT quality are identical. Those inputs must be
-checked separately before treating the comparison as strategy evidence.
+the comparator checks that paper bars name the backtest's exact canonical
+generation/checksum per session, but it does not equate fee and fill models.
+The paper planner reserves explicit fees while the backtest clips at execution;
+paper fills are all-or-none while the backtest supports liquidity clipping and
+impact/slippage. Their quantity and account differences therefore remain in the
+report even when price sources and maximum execution-price differences are
+small. Historical PIT quality still requires separate evidence.
+
+`--account-version 5` selects the v3 paper stores, the v5 tax ledger and ten
+account budgets. It requires the same tax-review binding, execution-facts
+binding and corporate-action model as the backtest and reports cumulative tax,
+sale-day accrual, next-session debit and spendable cash alongside NAV fields.
+`--read-cache` is an opt-in process-local optimization that validates each
+immutable record once, indexes generation paths once plus new publications,
+and keeps tax-review revisions in the cache key. It does not relax tamper,
+lineage, signature or account checks.
 
 ```sh
 .venv/bin/python scripts/reconcile_paper_backtest.py \

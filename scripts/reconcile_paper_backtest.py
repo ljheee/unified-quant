@@ -10,11 +10,11 @@ from uq.errors import ContractError
 from uq.evaluation.paper_reconciliation import (
     compare_published_execution, compare_published_execution_window,
 )
+from uq.evaluation.paper_read_cache import install_paper_read_caches
 from uq.evaluation.paper_v4_reconciliation import (
     compare_published_v4_paper_backtest_window,
     compare_published_v5_paper_backtest_window,
 )
-
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -37,8 +37,12 @@ def main(argv: list[str] | None = None) -> int:
                         help='account comparison version for --paper-pairs-json')
     parser.add_argument('--paper-tax-review-json', type=Path,
                         help='issuer review document required for v5 account comparison')
+    parser.add_argument('--read-cache', action='store_true',
+                        help='cache each immutable paper record after one full validation')
     args = parser.parse_args(argv)
     try:
+        if args.read_cache:
+            install_paper_read_caches()
         budget = json.loads(args.budget_json.read_text(encoding='utf-8'))
         common = dict(backtest_root=args.backtest_root,
                       backtest_generation=args.backtest_generation,

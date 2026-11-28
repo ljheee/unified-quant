@@ -284,8 +284,12 @@ def main(argv: list[str] | None = None) -> int:
             if (calendar_dates != price_dates or price_dates[0] != args.start.isoformat()
                     or price_dates[-1] != args.end.isoformat()):
                 raise ContractError("v3 raw prices must exactly cover the governed calendar/window")
-            if sorted(fact_frame["date"].unique().tolist()) != calendar_dates:
-                raise ContractError("v3 execution facts must exactly cover the governed calendar")
+            fact_dates = sorted(fact_frame["date"].unique().tolist())
+            if (fact_manifest["window_start"] > calendar_dates[0]
+                    or fact_manifest["window_end"] < calendar_dates[-1]):
+                raise ContractError("v3 execution facts do not cover the governed calendar/window")
+            if not set(calendar_dates).issubset(fact_dates):
+                raise ContractError("v3 execution facts omit governed sessions")
         if dataset_type == "corporate_action_events":
             from uq.backtest.corporate_actions import ACTION_EVENT_COLUMNS, normalize_action_events
 

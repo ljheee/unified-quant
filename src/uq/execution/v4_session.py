@@ -246,6 +246,7 @@ def build_v4_order_plan(
     decision_prices: Mapping[str, Mapping[str, Any]], *,
     previous_state_manifest: Mapping[str, Any] | None = None,
     previous_state_frame: pd.DataFrame | None = None,
+    execution_facts: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], pd.DataFrame]:
     """Plan against the bound execution-day action and tax settlement."""
     opening = prepare_v4_paper_opening(
@@ -258,6 +259,7 @@ def build_v4_order_plan(
         decision_prices, opening_cash=opening.settled_cash,
         carry_forward_prices=opening.previous_prices,
         settled_holdings=opening.settled_holdings,
+        execution_facts=execution_facts,
     )
     manifest = {
         "contract_version": config["contract_version"],

@@ -208,8 +208,9 @@ def _run_versioned(
         raise ContractError('v3 price calendar must exactly cover the configured window')
     if terminal_liquidation and len(dates) < 2:
         raise ContractError('terminal liquidation requires a prior session for T+1 execution')
-    if sorted(set(facts.index.get_level_values('date'))) != dates:
-        raise ContractError('v3 execution facts must exactly cover the price calendar')
+    fact_dates = set(facts.index.get_level_values('date'))
+    if not set(dates).issubset(fact_dates):
+        raise ContractError('v3 execution facts omit governed sessions')
     if not weight_partitions or not set(weight_partitions) <= set(dates):
         raise ContractError('v3 decisions must be nonempty and inside the price calendar')
     if contract_version in {4, 5}:

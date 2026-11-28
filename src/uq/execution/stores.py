@@ -570,8 +570,9 @@ class _PaperV2ActionStore:
             if (partition["generation_id"] != binding["generation_id"]
                     or partition["manifest_digest_sha256"] != binding["manifest_digest_sha256"]):
                 raise ContractError(f"v2 paper {field} differs from owning market partition")
-            if (partition["window_start"], partition["window_end"]) != bounds:
-                raise ContractError(f"v2 paper {field} window differs from action calendar")
+            if (partition["window_start"] > bounds[0]
+                    or partition["window_end"] < bounds[1]):
+                raise ContractError(f"v2 paper {field} does not cover the action calendar")
             if frame["instrument"].astype(str).duplicated().any():
                 raise ContractError(f"v2 paper {field} has duplicate instruments")
             if "date" in frame.columns and not frame["date"].astype(str).eq(day).all():
@@ -617,9 +618,10 @@ class _PaperV2ActionStore:
         )
         if facts_binding(facts_manifest) != bound_facts:
             raise ContractError("v2 paper execution facts binding mismatch")
-        if (facts_manifest["window_start"], facts_manifest["window_end"]) != bounds:
-            raise ContractError("v2 paper execution facts window differs from action calendar")
-        if sorted(facts["date"].unique().tolist()) != book.trading_dates:
+        if (facts_manifest["window_start"] > bounds[0]
+                or facts_manifest["window_end"] < bounds[1]):
+            raise ContractError("v2 paper execution facts do not cover the action calendar")
+        if not set(book.trading_dates).issubset(facts["date"].unique().tolist()):
             raise ContractError("v2 paper execution facts omit governed sessions")
         return book
 

@@ -110,6 +110,8 @@ def _special_decisions(
     restructuring: dict[str, Any],
     mixed: dict[str, Any],
     sources_root: Path,
+    start: str,
+    end: str,
 ) -> list[dict[str, Any]]:
     if (restructuring.get("kind") != "annual_pure_share_issuer_crosscheck_v2"
             or restructuring.get("candidate_count") != 20
@@ -137,7 +139,7 @@ def _special_decisions(
     ]
     if len(implementation) != 1:
         raise ContractError("mixed restructuring implementation notice is ambiguous")
-    raw_entries.append({
+    mixed_entry = {
         "instrument": mixed["instrument"],
         "ex_date": mixed["ex_date"],
         "record_id": mixed["source_record_id"],
@@ -146,7 +148,10 @@ def _special_decisions(
         "source_sha256": implementation[0]["sha256"],
         "reason": mixed["retrospective_economic_classification"],
         "expected_stock": mixed["tushare_stock_div_per_share"],
-    })
+    }
+    if start <= mixed_entry["ex_date"] <= end:
+        raw_entries.append(mixed_entry)
+    raw_entries = [entry for entry in raw_entries if start <= entry["ex_date"] <= end]
     decisions = []
     seen = set()
     for entry in raw_entries:
@@ -181,6 +186,8 @@ def _pure_share_decisions(
     source_rows: dict[tuple[str, str], list[dict]],
     triage: dict[str, Any],
     sources_root: Path,
+    start: str,
+    end: str,
 ) -> list[dict[str, Any]]:
     if (triage.get("kind") != "annual_pure_share_economic_triage_v1"
             or triage.get("candidate_count") != 59
@@ -190,6 +197,8 @@ def _pure_share_decisions(
     seen = set()
     for row in triage["rows"]:
         instrument, ex_date = row.get("instrument"), row.get("ex_date")
+        if not start <= str(ex_date) <= end:
+            continue
         key = (instrument, ex_date)
         if (_CODE.fullmatch(str(instrument)) is None or key in seen
                 or row.get("source_cash_fields_both_null") is not True):
@@ -241,6 +250,8 @@ def _cross_decisions(
     report: dict[str, Any],
     report_root: Path,
     sources_root: Path,
+    start: str,
+    end: str,
 ) -> list[dict[str, Any]]:
     if (report.get("kind") != "cross_announcement_fiscal_plan_issuer_diagnostic"
             or not isinstance(report.get("rows"), list)):
@@ -249,6 +260,8 @@ def _cross_decisions(
     seen = set()
     for row in report["rows"]:
         instrument, ex_date = row.get("instrument"), row.get("ex_date")
+        if not start <= str(ex_date) <= end:
+            continue
         key = (instrument, ex_date)
         if _CODE.fullmatch(str(instrument)) is None or key in seen:
             raise ContractError("cross-announcement key is invalid or duplicated")
@@ -344,18 +357,17 @@ def build_review(
     try:
         source_rows = _source_rows(dividend_root, window_start, window_end)
         special = _special_decisions(
-            source_rows, reports["restructurings"], reports["mixed"], sources_root
+            source_rows, reports["restructurings"], reports["mixed"], sources_root,
+            window_start, window_end,
         )
         pure_share = _pure_share_decisions(
-            source_rows, reports["pure_share"], sources_root
+            source_rows, reports["pure_share"], sources_root, window_start, window_end
         )
         cross = _cross_decisions(
-            source_rows, reports["cross_announcement"], report_root, sources_root
+            source_rows, reports["cross_announcement"], report_root, sources_root,
+            window_start, window_end,
         )
         exclusions = _exclusions(reports["rights"])
-        if not (len(special) == 21 and len(pure_share) == 59
-                and len(cross) == 4 and len(exclusions) == 5):
-            raise ContractError("annual corporate-action decision count is incomplete")
         review = {
             "review_version": 5,
             "window_start": window_start,

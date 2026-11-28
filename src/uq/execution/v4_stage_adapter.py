@@ -230,9 +230,12 @@ class PaperV4StageAdapter(PaperExecutionStageAdapter):
             config = self.config_store.read(config["generation_id"])
             snapshot = None if previous_state is None else previous_state["action_book_snapshot"]
             decision_prices = market.decision_prices(date.fromisoformat(decision_day))
+            execution_session = date.fromisoformat(execution_day)
+            execution_facts = market.execution_facts_for_session(execution_session)
             plan_manifest, plan_frame = build_v4_order_plan(
                 config, target_frame, market.new_action_book(snapshot), decision_prices,
                 previous_state_manifest=previous_state, previous_state_frame=previous_frame,
+                execution_facts=execution_facts,
             )
             recovered_plan = _publish_once(lambda: self.plan_store.publish(
                 plan_manifest, plan_frame,
@@ -242,12 +245,11 @@ class PaperV4StageAdapter(PaperExecutionStageAdapter):
             if recovered_plan is not None:
                 plan_manifest["generation_id"] = recovered_plan
             plan_manifest, plan_frame = self.plan_store.read(plan_manifest["generation_id"])
-            execution_session = date.fromisoformat(execution_day)
             draft = build_v4_paper_session(
                 config, plan_manifest, plan_frame, target_frame,
                 market.new_action_book(snapshot), decision_prices,
                 market.execution_market(execution_session),
-                market.execution_facts_for_session(execution_session),
+                execution_facts,
                 suspended=market.suspended(execution_session),
                 previous_state_manifest=previous_state,
                 previous_state_frame=previous_frame,

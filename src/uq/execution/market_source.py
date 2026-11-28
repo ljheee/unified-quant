@@ -248,9 +248,11 @@ class PublishedPaperV4MarketData(PublishedPaperMarketData):
         )
         if facts_binding(facts_manifest) != self.execution_facts_binding:
             raise ContractError('v4 paper execution facts binding mismatch')
-        if (facts_manifest['window_start'], facts_manifest['window_end']) != (sessions[0], sessions[-1]):
-            raise ContractError('v4 paper execution facts window differs from calendar')
-        if sorted(facts_frame['date'].unique().tolist()) != sessions:
+        if (facts_manifest['window_start'] > sessions[0]
+                or facts_manifest['window_end'] < sessions[-1]):
+            raise ContractError('v4 paper execution facts do not cover the calendar')
+        fact_sessions = sorted(facts_frame['date'].unique().tolist())
+        if not set(sessions).issubset(fact_sessions):
             raise ContractError('v4 paper execution facts omit governed sessions')
         self.execution_facts = facts_frame.set_index(['date', 'instrument'])
         self.action_sessions = sessions
@@ -347,9 +349,9 @@ class PublishedPaperV5MarketData(PublishedPaperV4MarketData):
         review = load_domestic_individual_tax_review(self.action_root, tax_review_path)
         if (review['event_panel_generation_id'] != action_generation_id
                 or review['event_panel_checksum_sha256'] != action_checksum_sha256
-                or review['window_start'] != window_start.isoformat()
-                or review['window_end'] != window_end.isoformat()):
-            raise ContractError('v5 paper tax review differs from the governed window')
+                or review['window_start'] > window_start.isoformat()
+                or review['window_end'] < window_end.isoformat()):
+            raise ContractError('v5 paper tax review does not cover the governed window')
         self.tax_review = review
         self.tax_review_binding = {
             key: review[key] for key in (

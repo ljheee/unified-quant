@@ -143,10 +143,13 @@ def _market(root: Path, days: list[str], instrument: str = '000001.XSHE') -> Pub
 
 def _published_config(paper_root: Path, action_root: Path,
                       dividend_event: dict | None = None,
-                      days: list[str] | None = None) -> tuple[dict, dict, dict, dict]:
+                      days: list[str] | None = None,
+                      facts_days: list[str] | None = None) -> tuple[dict, dict, dict, dict]:
     paper_root.mkdir()
     days = days or ['2026-01-05', '2026-01-06']
     calendar, actions, facts = _actions(action_root, dividend_event, days)
+    if facts_days is not None:
+        facts = _facts(action_root, facts_days)
     market_root = paper_root.parent / 'market'
     market = _market(market_root, days)
     config = _v2_paper('execution_config')
@@ -275,6 +278,29 @@ def test_v2_config_store_publishes_only_with_signed_review_and_live_action_readb
     fact_data.write_bytes(fact_data.read_bytes() + b'bad')
     with pytest.raises(ContractError, match='checksum'):
         store.read(config['generation_id'])
+
+
+def test_v2_config_accepts_facts_covering_a_broader_window(tmp_path: Path) -> None:
+    paper_root, action_root = tmp_path / 'paper', tmp_path / 'actions'
+    days = ['2026-01-05', '2026-01-06']
+    config, _, _, _ = _published_config(
+        paper_root, action_root, days=days,
+        facts_days=[*days, '2026-01-07'],
+    )
+    facts_manifest, _ = ExecutionFactsStore(action_root).read(
+        config['execution_facts_binding']['generation_id']
+    )
+    assert facts_manifest['window_start'] == days[0]
+    assert facts_manifest['window_end'] == '2026-01-07'
+
+
+def test_v2_config_rejects_facts_that_omit_a_governed_session(tmp_path: Path) -> None:
+    paper_root, action_root = tmp_path / 'paper', tmp_path / 'actions'
+    with pytest.raises(ContractError, match='omit governed sessions'):
+        _published_config(
+            paper_root, action_root,
+            facts_days=['2026-01-05', '2026-01-07'],
+        )
 
 
 def _published_plan(tmp_path: Path, dividend_event: dict | None = None,

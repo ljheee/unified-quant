@@ -141,6 +141,18 @@ class PaperCorporateActionBook:
             from ..backtest.dividend_tax_review import load_domestic_individual_tax_review
 
             tax_review = load_domestic_individual_tax_review(root, tax_review_path)
+            schedule_ids = {
+                event['event_id'] for event in schedule['dividend_events']
+            }
+            if not schedule_ids.issubset(tax_review['events']):
+                raise ContractError('paper tax review omits an in-window event')
+            tax_review = {
+                **tax_review,
+                'events': {
+                    event_id: tax_review['events'][event_id]
+                    for event_id in schedule_ids
+                },
+            }
         else:
             tax_review = None
         return cls(schedule, trading_dates, panel_generation_id=action_generation_id,

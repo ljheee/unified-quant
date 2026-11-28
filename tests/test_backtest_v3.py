@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import copy
+
 import pandas as pd
 import pytest
 
@@ -56,6 +58,48 @@ def run(root, config, prices, facts, *, targets=None, **kwargs):
     return BacktestEngine(root).run(config=config, portfolio_definition={'generation_id': 'b' * 64},
         weight_partitions=targets or {DAYS[0]: weights(.1), DAYS[1]: weights(0.)},
         price_panel=prices, execution_facts=facts, **kwargs)
+
+
+def with_execution_facts(root, config, facts):
+    manifest = ExecutionFactsStore(root).publish(
+        facts, source_id='isolated-exchange-fixture-expanded',
+        source_approval_ref='test-only-not-production',
+    )
+    changed = copy.deepcopy(config)
+    changed['execution_facts_binding'] = facts_binding(manifest)
+    changed['generation_id'] = changed['manifest_digest_sha256'] = '0' * 64
+    changed['quality_report_checksum_sha256'] = '0' * 64
+    return BacktestConfigStore(root).publish(
+        changed, quality_decision=_config_decision()
+    )
+
+
+def test_execution_facts_may_cover_a_broader_window(tmp_path):
+    config, prices, facts = inputs(tmp_path)
+    broader = pd.concat([
+        facts,
+        pd.DataFrame([{
+            **facts.iloc[-1].to_dict(),
+            'date': '2025-01-09',
+            'visible_at': '2025-01-09T09:00:00+08:00',
+        }]),
+    ], ignore_index=True)
+    broader_config = with_execution_facts(tmp_path, config, broader)
+    manifest, artifacts = run(
+        tmp_path, broader_config, prices, broader,
+        targets={DAYS[0]: weights(.1)},
+    )
+    assert manifest['summary_metrics']['cumulative_return'] < 0
+    assert artifacts['equity_curve']['date'].tolist() == DAYS
+    assert len(artifacts['equity_curve']) == len(DAYS)
+
+
+def test_execution_facts_still_reject_a_missing_governed_session(tmp_path):
+    config, prices, facts = inputs(tmp_path)
+    missing = facts.loc[facts['date'] != DAYS[1]].reset_index(drop=True)
+    missing_config = with_execution_facts(tmp_path, config, missing)
+    with pytest.raises(ContractError, match='omit governed sessions'):
+        run(tmp_path, missing_config, prices, missing)
 
 
 def test_both_sides_pay_slippage_and_minimum_commission_and_nav_reconciles(tmp_path):

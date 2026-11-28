@@ -37,6 +37,7 @@ class PaperOrderPlanner:
         opening_cash: float,
         carry_forward_prices: Mapping[str, float] | None = None,
         settled_holdings: list[Mapping[str, Any]] | None = None,
+        execution_facts: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> tuple[pd.DataFrame, list[int]]:
         ModelContractLoader.validate("execution_config", config)
         required = {"instrument", "weight"}
@@ -140,11 +141,6 @@ class PaperOrderPlanner:
         for instrument in sorted(instruments):
             market = effective_prices[instrument]
             close = float(market["close"])
-            basis = config["price_policy"]["order_pricing_basis"]
-            limit_price = close if basis == "decision_close_estimate" else market.get("open")
-            if limit_price is None or not math.isfinite(float(limit_price)) or limit_price <= 0:
-                raise ContractError(f"missing order limit price for {instrument}")
-            limit_price = float(limit_price)
             holding = by_instrument.get(instrument)
             previous = int(holding["quantity"]) if holding else 0
             target_row = target_weights.loc[target_weights["instrument"] == instrument]
@@ -158,6 +154,17 @@ class PaperOrderPlanner:
             if target_delta == 0:
                 continue
             side = "sell" if target_delta < 0 else "buy"
+            basis = config["price_policy"]["order_pricing_basis"]
+            if basis == "decision_close_estimate":
+                limit_price = close
+            else:
+                fact = (execution_facts or {}).get(instrument)
+                limit_key = "limit_up" if side == "buy" else "limit_down"
+                limit_price = None if fact is None else fact.get(limit_key)
+            if (limit_price is None or not math.isfinite(float(limit_price))
+                    or float(limit_price) <= 0):
+                raise ContractError(f"missing execution-day {side} limit price for {instrument}")
+            limit_price = float(limit_price)
             sellable = int(holding["sellable_quantity"]) if holding else 0
             requested = abs(target_delta) // board_lot * board_lot
             if side == "sell":

@@ -1,13 +1,16 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 from datetime import date
 
 import pandas as pd
 import pytest
 
 from uq.backtest.corporate_actions import (
-    ACTION_EVENT_COLUMNS, dividend_coverage_row, normalize_action_events,
+    ACTION_EVENT_COLUMNS, dividend_coverage_row, dividend_resolution_coverage_row,
+    normalize_action_events, pure_share_cash_coverage_row,
     rights_issue_coverage_row, special_action_coverage_row,
     special_action_exclusion_row,
 )
@@ -73,6 +76,115 @@ def test_paper_book_reads_bound_event_and_calendar_panels(tmp_path):
     with pytest.raises(ContractError, match='checksum'):
         PaperCorporateActionBook.from_bound_panels(
             tmp_path, **{**kwargs, 'action_checksum_sha256': 'f' * 64})
+
+
+def test_scoped_paper_book_discards_tax_review_events_outside_its_calendar(
+    tmp_path, monkeypatch,
+):
+    store = BacktestMarketDatasetStore(tmp_path)
+    window = {
+        'window_start': date.fromisoformat(DAYS[0]),
+        'window_end': date.fromisoformat(DAYS[-1]),
+        'sources': {'fixture': 'paper-v5-scoped-tax'},
+        'producer': 'test',
+    }
+    panel = _panel()
+    panel.loc[panel['event_type'].eq('dividend'), 'instrument'] = '600000.XSHG'
+    second = panel.loc[panel['event_type'].eq('dividend')].iloc[0].to_dict()
+    second.update({
+        'event_id': 'b' * 64,
+        'source_record_id': 'b' * 64,
+        'record_date': DAYS[3],
+        'ex_date': DAYS[4],
+        'pay_date': DAYS[4],
+        'div_listdate': DAYS[4],
+        'source_announcement_date': DAYS[2],
+        'implementation_announcement_date': DAYS[2],
+    })
+    panel = pd.concat([
+        panel,
+        pd.DataFrame([second]),
+        pd.DataFrame([
+            special_action_coverage_row(
+                start_date=DAYS[0], end_date=DAYS[-1],
+                source_approval_ref='synthetic-special-review',
+            ),
+            dividend_resolution_coverage_row(
+                start_date=DAYS[0], end_date=DAYS[-1],
+                source_approval_ref='synthetic-cross-review',
+                review_digest='c' * 64,
+            ),
+            pure_share_cash_coverage_row(
+                start_date=DAYS[0], end_date=DAYS[-1],
+                source_approval_ref='synthetic-pure-share-review',
+                review_digest='d' * 64,
+            ),
+        ]),
+    ], ignore_index=True)[ACTION_EVENT_COLUMNS]
+    calendar = store.publish(
+        pd.DataFrame({'date': DAYS, 'instrument': ['__calendar__'] * len(DAYS)}),
+        dataset_type='calendar', **window,
+    )
+    action = store.publish(
+        panel, dataset_type='corporate_action_events',
+        dataset_version='6.0.0', **window,
+    )
+
+    review_root = tmp_path / 'tax-review'
+    review_root.mkdir()
+    notice = review_root / 'issuer.txt'
+    notice.write_text('synthetic gross cash and bonus terms\n', encoding='utf-8')
+    digest = hashlib.sha256(notice.read_bytes()).hexdigest()
+    decisions = []
+    for event in panel.loc[panel['event_type'].eq('dividend')].to_dict(orient='records'):
+        decisions.append({
+            'event_id': event['event_id'],
+            'instrument': event['instrument'],
+            'record_date': event['record_date'],
+            'ex_date': event['ex_date'],
+            'gross_cash_per_share': .5,
+            'bonus_shares_per_share': .1,
+            'bonus_face_value_cny': 1.,
+            'issuer_notice_date': event['source_announcement_date'],
+            'source_document_path': 'issuer.txt',
+            'source_document_sha256': digest,
+        })
+    review_path = review_root / 'review.json'
+    review_path.write_text(json.dumps({
+        'review_version': 1,
+        'account_class': 'domestic_individual_ordinary_a_share',
+        'window_start': DAYS[0],
+        'window_end': DAYS[-1],
+        'event_panel_generation_id': action['generation_id'],
+        'event_panel_checksum_sha256': action['data_checksum_sha256'],
+        'source_approval_ref': 'synthetic-scoped-review',
+        'decisions': decisions,
+    }), encoding='utf-8')
+
+    from uq.backtest import corporate_actions
+
+    scoped_panel = panel.loc[
+        panel['event_type'].ne('dividend') | panel['event_id'].eq(EVENT_ID)
+    ].reset_index(drop=True)
+    normalize = corporate_actions.normalize_action_events
+
+    def scoped_normalize(_events, *, start_date, end_date, trading_dates):
+        return normalize(
+            scoped_panel, start_date=start_date, end_date=end_date,
+            trading_dates=trading_dates,
+        )
+
+    monkeypatch.setattr(corporate_actions, 'normalize_action_events', scoped_normalize)
+    book = PaperCorporateActionBook.from_bound_panels(
+        tmp_path,
+        action_generation_id=action['generation_id'],
+        action_checksum_sha256=action['data_checksum_sha256'],
+        calendar_generation_id=calendar['generation_id'],
+        calendar_checksum_sha256=calendar['data_checksum_sha256'],
+        start_date=DAYS[0], end_date=DAYS[-1],
+        tax_review_path=review_path,
+    )
+    assert set(book.tax_review['events']) == {EVENT_ID}
 
 
 @pytest.mark.parametrize("dataset_version", ["6.0.0", "7.0.0"])

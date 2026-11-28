@@ -5,6 +5,7 @@ reported against explicit budgets; this does not certify live execution.
 """
 from __future__ import annotations
 
+import json
 import math
 import re
 from pathlib import Path
@@ -12,6 +13,8 @@ from pathlib import Path
 import pandas as pd
 
 from ..backtest.corporate_actions import ACTION_EVENT_COLUMNS
+from ..backtest.execution_facts import RawExecutionPriceStore
+from ..contracts.gate_contracts import validate_contract
 from ..contracts.model_layer import model_manifest_identities
 from ..errors import ContractError
 from ..execution.stores import (
@@ -102,6 +105,45 @@ def _same_action_inputs(
     )
     if _event_rows(backtest, start=start, end=end) != _event_rows(paper, start=start, end=end):
         raise ContractError("v4 paper and backtest corporate-action inputs differ")
+
+
+def _same_price_inputs(
+    backtest_root: Path, paper_market_root: Path, config: dict, sessions: list[str],
+) -> None:
+    """Require the paper bars to be published from the backtest's raw partitions."""
+    publisher = MarketDatasetPublisher(paper_market_root)
+    paper_binding = publisher.build_set_binding(
+        "bars_daily_v2",
+        window_start=pd.Timestamp(sessions[0]).date(),
+        window_end=pd.Timestamp(sessions[-1]).date(),
+    )
+    if config["price_source_binding"] == paper_binding:
+        return
+    RawExecutionPriceStore(backtest_root).read_window(
+        sessions[0], sessions[-1], config["price_source_binding"],
+    )
+    paper_sessions = [
+        day.isoformat()
+        for day in publisher.list_partition_dates("bars_daily_v2")
+        if pd.Timestamp(sessions[0]).date() <= day <= pd.Timestamp(sessions[-1]).date()
+    ]
+    if paper_sessions != sessions:
+        raise ContractError("v5 paper and backtest price sessions differ")
+    canonical_root = backtest_root / "canonical" / "bars_daily" / "v2"
+    for session in sessions:
+        paper = publisher.read_partition_frame("bars_daily_v2", pd.Timestamp(session).date())[0]
+        path = canonical_root / f"date={session}" / "manifest.json"
+        try:
+            canonical = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ContractError("v5 backtest canonical price manifest is unavailable") from exc
+        validate_contract("canonical_manifest.v2.json", canonical)
+        if (
+            paper["source_generation_id"] != canonical["generation_id"]
+            or paper["source_data_checksum_sha256"] != canonical["data_checksum_sha256"]
+            or paper["data_checksum_sha256"] != canonical["data_checksum_sha256"]
+        ):
+            raise ContractError("v5 paper and backtest price sources differ")
 
 
 def _compare_published_paper_backtest_window(
@@ -336,12 +378,7 @@ def _compare_published_paper_backtest_window(
         first_equity_tax = float(first_equity["dividend_tax_payable"])
         if first_equity_tax != 0.:
             raise ContractError("v5 paper comparison must start without tax payable")
-        price_binding = MarketDatasetPublisher(market_root).build_set_binding(
-            "bars_daily_v2", window_start=pd.Timestamp(sessions[0]).date(),
-            window_end=pd.Timestamp(sessions[-1]).date(),
-        )
-        if config["price_source_binding"] != price_binding:
-            raise ContractError("v5 paper and backtest price sources differ")
+        _same_price_inputs(backtest_root, market_root, config, sessions)
     _same_action_inputs(
         backtest_root, action_root, config["corporate_action_binding"], first_action,
         start=expected[0], end=daily[-1]["execution_date"],
