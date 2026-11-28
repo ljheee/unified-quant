@@ -983,6 +983,60 @@ def test_v7_cross_announcement_issuer_review_binds_all_source_ids_and_totals(
         )
 
 
+def test_v5_domestic_account_panel_excludes_b_share_distributions(tmp_path: Path) -> None:
+    from uq.contracts.dividend_events import DividendEventStore
+
+    dividend_root = tmp_path / "dividends"
+    DividendEventStore(dividend_root).publish(
+        ann_date=dt.date(2026, 1, 2), source="test:dividend",
+        source_fetched_at=dt.datetime(2026, 1, 2, 9, tzinfo=dt.timezone.utc),
+        frame=pd.DataFrame([
+            {
+                "ts_code": "600000.SH", "end_date": "2025-12-31", "div_proc": "实施",
+                "ann_date": "2026-01-02", "imp_ann_date": "2026-01-02",
+                "record_date": SESSIONS[0].isoformat(),
+                "ex_date": SESSIONS[1].isoformat(),
+                "pay_date": SESSIONS[2].isoformat(), "div_listdate": None,
+                "cash_div": 0.1, "cash_div_tax": 0.1, "stk_div": 0.0,
+                "stk_bo_rate": 0.0, "stk_co_rate": 0.0,
+            },
+            {
+                "ts_code": "900901.SH", "end_date": "2025-12-31", "div_proc": "实施",
+                "ann_date": "2026-01-02", "imp_ann_date": "2026-01-02",
+                "record_date": SESSIONS[1].isoformat(),
+                "ex_date": SESSIONS[0].isoformat(),
+                "pay_date": SESSIONS[2].isoformat(), "div_listdate": None,
+                "cash_div": 0.01, "cash_div_tax": 0.01, "stk_div": 0.0,
+                "stk_bo_rate": 0.0, "stk_co_rate": 0.0,
+            },
+        ]),
+    )
+    review = tmp_path / "review-v5.json"
+    review.write_text(json.dumps({
+        "review_version": 5,
+        "account_class": "domestic_individual_ordinary_a_share",
+        "window_start": SESSIONS[0].isoformat(),
+        "window_end": SESSIONS[-1].isoformat(),
+        "coverage_complete": True, "source_approval_ref": "rights-review",
+        "dividend_coverage_complete": True,
+        "dividend_source_approval_ref": "dividend-review",
+        "special_action_coverage_complete": True,
+        "special_source_approval_ref": "special-review",
+        "exclusions": [], "special_exclusions": [], "same_day_resolutions": [],
+        "pure_share_zero_cash_resolutions": [],
+        "cross_announcement_resolutions": [],
+    }), encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("publish_backtest_market_data", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    panel = module._corporate_action_events_frame(
+        dividend_root, SESSIONS[0], SESSIONS[-1], SESSIONS, review,
+        allow_bonus_tax_account=True,
+    )
+    dividends = panel.loc[panel["event_type"].eq("dividend")]
+    assert dividends["instrument"].tolist() == ["600000.XSHG"]
+
+
 def test_v5_pure_share_null_cash_requires_exact_issuer_review(tmp_path: Path) -> None:
     from uq.backtest.corporate_actions import normalize_action_events
     from uq.contracts.dividend_events import DividendEventStore
@@ -1230,6 +1284,82 @@ def test_v4_rejects_unexplained_adjustment_factor_change_before_publication(tmp_
     frame.to_parquet(first, index=False)
     _reseal_canonical_bars(tmp_path, SESSIONS[1])
     module._validate_adjustment_event_coverage(tmp_path, SESSIONS, panel)
+
+
+def test_adjustment_scope_ignores_names_outside_the_reviewed_universe(tmp_path: Path) -> None:
+    _canonical_bars(tmp_path, SESSIONS)
+    directory = tmp_path / "canonical" / "bars_daily" / "v2"
+    for session in SESSIONS:
+        path = directory / f"date={session.isoformat()}" / "data.parquet"
+        frame = pd.read_parquet(path)
+        frame["adj_factor"] = 1.0
+        frame.to_parquet(path, index=False)
+        _reseal_canonical_bars(tmp_path, session)
+    path = (
+        directory
+        / f"date={SESSIONS[1].isoformat()}" / "data.parquet"
+    )
+    frame = pd.read_parquet(path)
+    frame.loc[frame["instrument"].eq("600000.XSHG"), "adj_factor"] = float("nan")
+    frame.to_parquet(path, index=False)
+    _reseal_canonical_bars(tmp_path, SESSIONS[1])
+    spec = importlib.util.spec_from_file_location("publish_backtest_market_data", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    panel = pd.DataFrame([
+        {"event_type": "dividend_coverage", "instrument": "__DIVIDEND_COVERAGE__"},
+        {"event_type": "rights_issue_coverage", "instrument": "__RIGHTS_COVERAGE__"},
+    ])
+    module._validate_adjustment_event_coverage(
+        tmp_path, SESSIONS, panel, scope_instruments={"600519.XSHG"},
+    )
+    with pytest.raises(ContractError, match="invalid adjustment factor for 600000.XSHG"):
+        module._validate_adjustment_event_coverage(
+            tmp_path, SESSIONS, panel, scope_instruments={"600000.XSHG"},
+        )
+
+
+def test_corporate_action_scope_keeps_coverage_markers_and_drops_external_names() -> None:
+    spec = importlib.util.spec_from_file_location("publish_backtest_market_data", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    frame = pd.DataFrame([
+        {"event_type": "dividend", "instrument": "600000.XSHG"},
+        {"event_type": "dividend", "instrument": "920751.XBSE"},
+        {"event_type": "special_action_exclusion", "instrument": "900901.XSHG"},
+        {"event_type": "dividend_coverage", "instrument": "__DIVIDEND_COVERAGE__"},
+    ])
+    scoped = module._scope_corporate_actions(frame, {"600000.XSHG"})
+    assert scoped["instrument"].tolist() == ["600000.XSHG", "__DIVIDEND_COVERAGE__"]
+
+
+def test_reviewed_precision_edit_only_covers_its_exact_factor_pair(tmp_path: Path) -> None:
+    _canonical_bars(tmp_path, SESSIONS)
+    directory = tmp_path / "canonical" / "bars_daily" / "v2"
+    for index, session in enumerate(SESSIONS):
+        path = directory / f"date={session.isoformat()}" / "data.parquet"
+        frame = pd.read_parquet(path)
+        frame["adj_factor"] = 1.0
+        if index >= 1:
+            frame.loc[frame["instrument"].eq("600000.XSHG"), "adj_factor"] = 1.001
+        frame.to_parquet(path, index=False)
+        _reseal_canonical_bars(tmp_path, session)
+    spec = importlib.util.spec_from_file_location("publish_backtest_market_data", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    panel = pd.DataFrame([
+        {"event_type": "dividend_coverage", "instrument": "__DIVIDEND_COVERAGE__"},
+        {"event_type": "rights_issue_coverage", "instrument": "__RIGHTS_COVERAGE__"},
+    ])
+    exact = {("600000.XSHG", SESSIONS[0].isoformat(), SESSIONS[1].isoformat())}
+    module._validate_adjustment_event_coverage(
+        tmp_path, SESSIONS, panel, precision_changes=exact,
+    )
+    wrong = {("600000.XSHG", SESSIONS[0].isoformat(), SESSIONS[2].isoformat())}
+    with pytest.raises(ContractError, match="unexplained adjustment-factor change"):
+        module._validate_adjustment_event_coverage(
+            tmp_path, SESSIONS, panel, precision_changes=wrong,
+        )
 
 
 def test_v4_main_blocks_missing_action_before_any_dataset_publish(tmp_path: Path) -> None:

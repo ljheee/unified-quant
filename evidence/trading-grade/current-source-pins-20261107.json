@@ -1,6 +1,6 @@
 {
   "captured_on": "2026-11-28",
-  "git_head_at_capture": "82cbdb1933c66a7f5fce941a91cfd7a046445cec",
+  "git_head_at_capture": "225eaae9484a0621b2a124a850e84dc3f27c942e",
   "historical_record_note": "Historical records document earlier uncommitted worktrees; their source hashes remain historical. This snapshot verifies current source bytes for every path named by those records.",
   "kind": "trading_grade_current_source_pins",
   "record_version": 1,
@@ -87,11 +87,11 @@
     },
     {
       "path": "docs/trading-grade-progress.md",
-      "sha256": "f2cf6c1a9c62a3d9b59bf5a1bd9e22a79a520f1d3c368392da85704ba33d0fde"
+      "sha256": "4771ed4712a007abaa54b217d3fc66050a97bda6eb317b991f72c97ed15e204a"
     },
     {
       "path": "docs/trading-grade-training-plan.md",
-      "sha256": "1eb9bc5d4884df4d0d797f1bc0d92f82f125ab8b7c33b7a3755fa408571b335b"
+      "sha256": "5f3d454a0f1876d3364725e911ce49d838a1b8113bc1c504459630e82d917d0f"
     },
     {
       "path": "docs/user-guide.md",
@@ -118,8 +118,20 @@
       "sha256": "46ce36d1e482e906efc9a4b5db79c6e81c9365d9551c4aaa282cf402fc51355e"
     },
     {
+      "path": "scripts/audit_factor_precision_anomalies.py",
+      "sha256": "6363b76873a5d6f37d99c27b447e0e3f43e1b307ff873fba7b9766af08b72e4b"
+    },
+    {
       "path": "scripts/audit_label_design.py",
       "sha256": "b771cc3b2fb44c0ed6d8b884aebc4c428d957a7e8373b83bca1387dbea41d6ba"
+    },
+    {
+      "path": "scripts/build_annual_corporate_action_review.py",
+      "sha256": "6e930f33df17433eab56d044d7eec9263ce11161cf4b1b4ed528d9c6b919c34c"
+    },
+    {
+      "path": "scripts/build_annual_tax_review.py",
+      "sha256": "6991db8dac1c9e8a0a25f184ef8a25535cacfef1373a0bbd3dc59b4ac7439583"
     },
     {
       "path": "scripts/build_label_sets.py",
@@ -140,6 +152,10 @@
     {
       "path": "scripts/publish_backtest_execution_facts.py",
       "sha256": "6becf05f3fc9ace0d44406cd8daa8449ab7d525af75467a8f0707af2f1c1e642"
+    },
+    {
+      "path": "scripts/publish_backtest_market_data.py",
+      "sha256": "f0e313663b41f8a54e152b7c1e9fe9adfa088e73dc36a568dc118455a84b2021"
     },
     {
       "path": "scripts/reconcile_paper_backtest.py",
@@ -294,6 +310,10 @@
       "sha256": "472a6cee371f8d64696464901d8d599f023fd6de7de43072f1bc3fdc1ee526f6"
     },
     {
+      "path": "tests/test_audit_factor_precision_anomalies.py",
+      "sha256": "3fef512097434d20f8737a559ce66bfb45dfd38bce4ffb176c059b91e2be428a"
+    },
+    {
       "path": "tests/test_backtest_execution_facts.py",
       "sha256": "22a2fd01c606880091ea417280ee3be103349d6ea47a82baa2ef668329650a8e"
     },
@@ -304,6 +324,14 @@
     {
       "path": "tests/test_backtest_v3.py",
       "sha256": "7e6700a542b19a99b0efd690aada28994062afa7935e6a95cf8c53515b40d29f"
+    },
+    {
+      "path": "tests/test_build_annual_corporate_action_review.py",
+      "sha256": "4b4839dfba78501c22c9dd45e59a3f98012c128a17072b5251a366db1dbd44c6"
+    },
+    {
+      "path": "tests/test_build_annual_tax_review.py",
+      "sha256": "900f836b2b78aa39577103e01ccc69262d0a92cd0b40ebf3b5352aeb357f926d"
     },
     {
       "path": "tests/test_build_label_sets.py",
@@ -354,6 +382,10 @@
       "sha256": "86a5286b6a118d8ce1bcef1ce129264e2cdb5e91f6bb413d86ed7faa2fc5e4b0"
     },
     {
+      "path": "tests/test_publish_backtest_market_data.py",
+      "sha256": "c9c7956f7a095c76dad933fc257168280316e20aaf9280e58f6a7e9e36ca80a2"
+    },
+    {
       "path": "tests/test_research_chain_phase5.py",
       "sha256": "5d392e29a6b589a77d684a5a3a8be7de812fb2dce325c9ab014887b8f2dae57a"
     },
@@ -380,6 +412,7 @@
   ],
   "supersedes": [
     "evidence/trading-grade/actual-exposures-v1.json",
+    "evidence/trading-grade/annual-event-panel-tax-review-implementation-v1.json",
     "evidence/trading-grade/annual-rights-coverage-implementation-v1.json",
     "evidence/trading-grade/backtest-risk-controls-v1.json",
     "evidence/trading-grade/backtest-v3-implementation-v1.json",

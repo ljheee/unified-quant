@@ -69,6 +69,7 @@ import pandas as pd
 
 from uq.contracts.dividend_events import DividendEventStore
 from uq.contracts.canonical_v2 import read_canonical_partition
+from uq.contracts.artifacts import UniverseSnapshotStore
 from uq.contracts.gate_contracts import sha256_json, validate_contract
 from uq.contracts.paths import reject_symlinks_within
 from uq.contracts.schema import load_schema
@@ -87,6 +88,30 @@ from uq.backtest.corporate_actions import (
 
 PRODUCER = "scripts/publish_backtest_market_data.py"
 _BARS_SCHEMA = load_schema(Path(__file__).resolve().parents[1] / "config/schemas/bars_daily.v2.yaml")
+
+
+def _is_domestic_individual_a_share(instrument: str) -> bool:
+    """Return whether a canonical instrument belongs to the reviewed account class."""
+    code, separator, exchange = instrument.partition(".")
+    if separator != "." or len(code) != 6 or not code.isdigit():
+        return False
+    if exchange == "XSHG":
+        return not code.startswith("900")
+    if exchange == "XSHE":
+        return not code.startswith(("200", "201"))
+    return exchange == "XBSE"
+
+
+def _scope_corporate_actions(
+    frame: pd.DataFrame, instruments: set[str] | None,
+) -> pd.DataFrame:
+    """Keep coverage markers and rows for members of the reviewed run universe."""
+    if instruments is None:
+        return frame
+    keep = frame["instrument"].astype(str).str.startswith("__") | frame["instrument"].isin(
+        instruments
+    )
+    return frame.loc[keep].reset_index(drop=True)
 
 
 def _canonical_sessions(data_root: Path, start: dt.date, end: dt.date) -> list[dt.date]:
@@ -497,6 +522,9 @@ def _corporate_action_events_frame(
             implementation_date = source.get("imp_ann_date")
             if not implementation_date or str(implementation_date) > str(ex_date):
                 raise ContractError("implemented dividend lacks an implementation announcement visible by ex-date")
+            if review_version == 5 and not _is_domestic_individual_a_share(
+                    str(source["instrument"])):
+                continue
             if source_exdates is not None:
                 source_exdates.add((str(source["instrument"]), str(ex_date)))
             if str(source["instrument"]) in special_names:
@@ -727,6 +755,8 @@ def _corporate_action_events_frame(
 def _validate_adjustment_event_coverage(
     data_root: Path, sessions: list[dt.date], action_events: pd.DataFrame,
     *, source_exdates: set[tuple[str, str]] | None = None,
+    scope_instruments: set[str] | None = None,
+    precision_changes: set[tuple[str, str, str]] | None = None,
 ) -> None:
     """Reject an observable adjustment with no reviewed event in its bar gap.
 
@@ -755,6 +785,8 @@ def _validate_adjustment_event_coverage(
         for instrument, value in frame[["instrument", "adj_factor"]].itertuples(index=False, name=None):
             if not isinstance(instrument, str) or not instrument:
                 raise ContractError(f"canonical bars partition {session} has an invalid instrument")
+            if scope_instruments is not None and instrument not in scope_instruments:
+                continue
             try:
                 factor = float(value)
             except (TypeError, ValueError) as exc:
@@ -765,7 +797,12 @@ def _validate_adjustment_event_coverage(
             if prior is not None:
                 prior_date, prior_factor = prior
                 if abs(factor - prior_factor) > max(1e-10, abs(prior_factor) * 1e-8):
-                    covered = instrument in excluded_names or any(
+                    precision_covered = (
+                        abs(factor - prior_factor) <= 0.0010000001
+                        and (instrument, prior_date, session.isoformat())
+                        in (precision_changes or set())
+                    )
+                    covered = precision_covered or instrument in excluded_names or any(
                         prior_date < date <= session.isoformat()
                         for date in event_dates.get(instrument, ())
                     )
@@ -775,6 +812,54 @@ def _validate_adjustment_event_coverage(
                             f"between {prior_date} and {session.isoformat()}"
                         )
             previous[instrument] = (session.isoformat(), factor)
+
+
+def _load_factor_precision_review(
+    path: Path,
+) -> tuple[dict[str, Any], set[tuple[str, str, str]]]:
+    try:
+        raw = path.read_bytes()
+        document = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeError, ValueError) as exc:
+        raise ContractError("factor precision review is unavailable or malformed") from exc
+    if (not isinstance(document, dict)
+            or document.get("kind") != "annual_factor_precision_review"
+            or document.get("status") != "reviewed_for_factor_change_scope_only"
+            or document.get("complete_candidate_set_recomputed") is not True
+            or document.get("economic_event_approval") is not False
+            or document.get("report_digest_sha256")
+            != sha256_json({key: value for key, value in document.items()
+                            if key != "report_digest_sha256"})
+            or not isinstance(document.get("precision_change_allowlist"), list)):
+        raise ContractError("factor precision review lineage is invalid")
+    changes = set()
+    for row in document["precision_change_allowlist"]:
+        if not isinstance(row, dict):
+            raise ContractError("factor precision review row is malformed")
+        instrument = row.get("instrument")
+        prior = row.get("previous_bar_date")
+        current = row.get("current_bar_date")
+        try:
+            prior_date = dt.date.fromisoformat(prior)
+            current_date = dt.date.fromisoformat(current)
+        except (TypeError, ValueError) as exc:
+            raise ContractError("factor precision review date is invalid") from exc
+        key = (instrument, prior, current)
+        if (not isinstance(instrument, str) or not instrument
+                or prior_date.isoformat() != prior
+                or current_date.isoformat() != current
+                or prior_date >= current_date or key in changes):
+            raise ContractError("factor precision review key is invalid or duplicated")
+        changes.add(key)
+    if len(changes) != document.get("candidate_count"):
+        raise ContractError("factor precision review candidate count differs")
+    summary = {
+        "path": str(path),
+        "sha256": hashlib.sha256(raw).hexdigest(),
+        "report_digest_sha256": document["report_digest_sha256"],
+        "candidate_count": len(changes),
+    }
+    return summary, changes
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -790,11 +875,54 @@ def main(argv: list[str] | None = None) -> int:
                         help="v4/v5 versioned review including special-action exclusions")
     parser.add_argument("--start", type=dt.date.fromisoformat, required=True)
     parser.add_argument("--end", type=dt.date.fromisoformat, required=True)
+    parser.add_argument("--adjustment-scope-universe-root", type=Path,
+                        help="optional reviewed universe used to scope factor-change checks")
+    parser.add_argument("--adjustment-scope-universe-id",
+                        help="universe identifier paired with the adjustment scope root")
+    parser.add_argument("--adjustment-scope-universe-generation-id",
+                        help="immutable universe generation paired with the adjustment scope root")
+    parser.add_argument("--factor-precision-review-json", type=Path,
+                        help="reviewed allowlist of sub-tick factor edits with unchanged raw prices")
     parser.add_argument("--out", type=Path, default=None,
                         help="optional JSON run report path")
     args = parser.parse_args(argv)
+    scope_values = (
+        args.adjustment_scope_universe_root,
+        args.adjustment_scope_universe_id,
+        args.adjustment_scope_universe_generation_id,
+    )
+    if any(value is not None for value in scope_values) and any(
+            value is None for value in scope_values):
+        parser.error("adjustment scope universe root, id and generation are all required together")
 
     sessions = _canonical_sessions(args.data_root, args.start, args.end)
+    adjustment_scope = None
+    adjustment_scope_binding = None
+    if args.adjustment_scope_universe_root is not None:
+        universe_store = UniverseSnapshotStore(args.adjustment_scope_universe_root)
+        members = universe_store.read_members(
+            args.adjustment_scope_universe_generation_id,
+            universe_id=args.adjustment_scope_universe_id,
+            requested_valid_from=args.start,
+            requested_valid_to=args.end,
+        )
+        adjustment_scope = set(members["instrument"].astype(str))
+        universe_manifest = universe_store.read_manifest(
+            args.adjustment_scope_universe_generation_id,
+            universe_id=args.adjustment_scope_universe_id,
+        )
+        adjustment_scope_binding = {
+            "universe_id": args.adjustment_scope_universe_id,
+            "generation_id": args.adjustment_scope_universe_generation_id,
+            "members_checksum_sha256": universe_manifest["members_artifact"]["checksum_sha256"],
+            "instrument_count": len(adjustment_scope),
+        }
+    factor_precision_binding = None
+    factor_precision_changes = None
+    if args.factor_precision_review_json is not None:
+        factor_precision_binding, factor_precision_changes = _load_factor_precision_review(
+            args.factor_precision_review_json
+        )
     store = BacktestMarketDatasetStore(args.data_root)
     review_paths = [path for path in (args.rights_issue_exclusions_json,
                                      args.corporate_action_review_json) if path is not None]
@@ -811,9 +939,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.contract_version in {4, 5}
         else _corporate_action_frame(args.dividend_root, args.start, args.end)
     )
+    corporate_actions = _scope_corporate_actions(corporate_actions, adjustment_scope)
     if args.contract_version in {4, 5}:
         _validate_adjustment_event_coverage(
             args.data_root, sessions, corporate_actions, source_exdates=source_exdates,
+            scope_instruments=adjustment_scope,
+            precision_changes=factor_precision_changes,
         )
     corporate_action_type = "corporate_action_events" if args.contract_version in {4, 5} else "corporate_action"
     frames = {
@@ -833,7 +964,10 @@ def main(argv: list[str] | None = None) -> int:
         },
         corporate_action_type: {
             "primary": "DividendEventStore:implemented_ex_date",
-            "note": "the same disclosure store the adjustment chain derives factors from",
+            "note": (
+                "the same disclosure store the adjustment chain derives factors from; "
+                "event rows are scoped to the reviewed adjustment universe when supplied"
+            ),
         },
     }
     manifests: dict[str, dict[str, Any]] = {}
@@ -880,6 +1014,10 @@ def main(argv: list[str] | None = None) -> int:
         },
         "row_counts": {key: int(value["row_count"]) for key, value in manifests.items()},
     }
+    if adjustment_scope_binding is not None:
+        report["adjustment_scope_universe_binding"] = adjustment_scope_binding
+    if factor_precision_binding is not None:
+        report["factor_precision_review_binding"] = factor_precision_binding
     print(json.dumps(report, indent=2, ensure_ascii=False))
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)

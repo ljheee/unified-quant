@@ -1,0 +1,112 @@
+{
+  "record_version": 1,
+  "kind": "trading_grade_annual_event_panel_tax_review_implementation",
+  "date": "2026-11-28",
+  "git_head": "225eaae9484a0621b2a124a850e84dc3f27c942e",
+  "worktree_status": "uncommitted implementation on the reviewed HEAD",
+  "files": [
+    {
+      "path": "scripts/build_annual_corporate_action_review.py",
+      "sha256": "6e930f33df17433eab56d044d7eec9263ce11161cf4b1b4ed528d9c6b919c34c"
+    },
+    {
+      "path": "tests/test_build_annual_corporate_action_review.py",
+      "sha256": "4b4839dfba78501c22c9dd45e59a3f98012c128a17072b5251a366db1dbd44c6"
+    },
+    {
+      "path": "scripts/audit_factor_precision_anomalies.py",
+      "sha256": "6363b76873a5d6f37d99c27b447e0e3f43e1b307ff873fba7b9766af08b72e4b"
+    },
+    {
+      "path": "tests/test_audit_factor_precision_anomalies.py",
+      "sha256": "3fef512097434d20f8737a559ce66bfb45dfd38bce4ffb176c059b91e2be428a"
+    },
+    {
+      "path": "scripts/publish_backtest_market_data.py",
+      "sha256": "f0e313663b41f8a54e152b7c1e9fe9adfa088e73dc36a568dc118455a84b2021"
+    },
+    {
+      "path": "tests/test_publish_backtest_market_data.py",
+      "sha256": "c9c7956f7a095c76dad933fc257168280316e20aaf9280e58f6a7e9e36ca80a2"
+    },
+    {
+      "path": "scripts/build_annual_tax_review.py",
+      "sha256": "6991db8dac1c9e8a0a25f184ef8a25535cacfef1373a0bbd3dc59b4ac7439583"
+    },
+    {
+      "path": "tests/test_build_annual_tax_review.py",
+      "sha256": "900f836b2b78aa39577103e01ccc69262d0a92cd0b40ebf3b5352aeb357f926d"
+    }
+  ],
+  "artifacts": {
+    "corporate_action_review": {
+      "path": "data/trading-grade-history/reviews/annual-corporate-action-review-v5-20261128/review.json",
+      "sha256": "c446eb0347e761ee7d32a864a3a3c1313b2de062ddc0bbcac3dda24cc035ffa5"
+    },
+    "factor_precision_review": {
+      "path": "data/trading-grade-history/reports/history-annual-factor-precision-review-v1-20261128.json",
+      "sha256": "359e688cda5e996a474616290f2ab0481cee1ba7f9b89cd47028989dd628b9ca"
+    },
+    "market_panel_report": {
+      "path": "data/trading-grade-history/reports/history-annual-market-panel-v5-scoped-20261128.json",
+      "sha256": "ff40712e04dd400fd391eb1801e3333fd287bf027b3d5268938ea8a3514bbd49"
+    },
+    "tax_review": {
+      "path": "data/trading-grade-history/reviews/annual-tax-review-v1-20261128/review.json",
+      "sha256": "500e9f93ee74b196aa67e5f6ca933c328c537eb10fe7a8947d5f83ab351fdc02"
+    }
+  },
+  "bindings": {
+    "calendar_generation_id": "5db6a9d36558dd505e3cc61228e0141548cd5c5cb24db05fa0f96b9545833384",
+    "suspension_generation_id": "ff79443746b69b7b5f010c1db8c4a32389b4112e9098dcbb6f0c0b928a37a841",
+    "corporate_action_generation_id": "e85328a8836dd1d6ec80711c63db6fcb389157578ddb0bdabc816d493e3c472f",
+    "corporate_action_data_checksum_sha256": "0c23f7f8dfb6195639397ca81cdf21831ec99f7cc174b6c4c126cd452f0cf9f8"
+  },
+  "checks": [
+    {
+      "command": ".venv/bin/python -m pytest tests/test_build_annual_corporate_action_review.py tests/test_audit_factor_precision_anomalies.py tests/test_build_annual_tax_review.py tests/test_publish_backtest_market_data.py::test_v5_domestic_account_panel_excludes_b_share_distributions tests/test_publish_backtest_market_data.py::test_adjustment_scope_ignores_names_outside_the_reviewed_universe tests/test_publish_backtest_market_data.py::test_corporate_action_scope_keeps_coverage_markers_and_drops_external_names tests/test_publish_backtest_market_data.py::test_reviewed_precision_edit_only_covers_its_exact_factor_pair --tb=short",
+      "exit_code": 0,
+      "passed": 10
+    },
+    {
+      "command": ".venv/bin/python -m pytest --tb=short",
+      "exit_code": 0,
+      "passed": 2086,
+      "skipped": 44,
+      "warnings": 389,
+      "elapsed_seconds": 384.11
+    },
+    {
+      "command": ".venv/bin/python scripts/publish_backtest_market_data.py ... --contract-version 5 --adjustment-scope-universe-root ... --factor-precision-review-json ...",
+      "exit_code": 0,
+      "row_counts": {
+        "calendar": 249,
+        "suspension": 46340,
+        "corporate_action_events": 3416
+      }
+    },
+    {
+      "command": ".venv/bin/python scripts/build_annual_tax_review.py ...",
+      "exit_code": 0,
+      "event_count": 3393,
+      "positive_cash_events": 3338,
+      "positive_bonus_events": 33
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0
+    }
+  ],
+  "scope": {
+    "account_class": "domestic_individual_ordinary_a_share",
+    "event_panel_published": "isolated diagnostic canonical root",
+    "tax_review_readback": "passed",
+    "historical_supplier_vintage_verified": false,
+    "historical_open_visibility_verified": false,
+    "st_industry_pit_history_verified": false,
+    "independent_tax_approval": false,
+    "bonus_face_value_assumption_cny": 1,
+    "release_certification_matrix": "not_run"
+  },
+  "archive_checksum_sha256": "4d624abb5eaf6836667d19aefcdb4273bdbf27801dc7ec26bf5c70c033f8d7cd"
+}
