@@ -16,6 +16,7 @@ import pandas as pd
 
 from ..backtest.execution_facts import ExecutionFactsStore, RawExecutionPriceStore, facts_binding
 from ..errors import ContractError
+from ..models.factor_exposures import normalize_exposure_panel
 from .exposures import calculate_position_exposures
 from .report import _verified_result
 
@@ -44,6 +45,7 @@ def calculate_nav_attribution(
     corporate_actions: pd.DataFrame | None = None,
     tax_ledger: pd.DataFrame | None = None,
     daily_metrics: pd.DataFrame | None = None,
+    industry_exposures: pd.DataFrame | None = None,
 ) -> dict[str, Any]:
     """Attribute NAV deltas to securities, costs, receivables and v5 dividend tax.
 
@@ -130,6 +132,15 @@ def calculate_nav_attribution(
         if row.industry is not None and not (isinstance(row.industry, str) and row.industry.strip()):
             raise ContractError('invalid attribution industry classification')
         industry[key] = row.industry
+    if industry_exposures is not None:
+        normalized = normalize_exposure_panel(industry_exposures, ["industry"])
+        for row in normalized.loc[
+            normalized["instrument"].isin(relevant), ["datetime", "instrument", "industry"]
+        ].itertuples(index=False):
+            key = str(row.datetime), str(row.instrument)
+            if key[0] not in day_set:
+                raise ContractError("industry exposure lies outside the attribution calendar")
+            industry[key] = str(row.industry)
 
     by_security: dict[str, float] = defaultdict(float)
     by_industry: dict[str, float] = defaultdict(float)
@@ -299,13 +310,21 @@ def calculate_nav_attribution(
             **({'dividend_tax_cny': total_dividend_tax,
                 'terminal_dividend_tax_payable_cny': previous_tax_payable}
                if version == 5 else {}),
-            'industry_source_status': 'source_declared_not_historical_pit_verified',
+            'industry_source_status': (
+                'reviewed_exposure_panel_not_historical_pit_verified'
+                if industry_exposures is not None
+                else 'source_declared_not_historical_pit_verified'
+            ),
             'market_cap_and_style_attribution_status': 'unavailable_without_governed_exposures',
         },
     }
 
 
-def evaluate_published_attribution(*, backtest_root: Path, backtest_generation: str) -> dict[str, Any]:
+def evaluate_published_attribution(
+    *, backtest_root: Path, backtest_generation: str,
+    factor_exposure_generation_id: str | None = None,
+    factor_exposure_root: Path | None = None,
+) -> dict[str, Any]:
     """Read reviewed v3/v4/v5 artifacts and recompute the accounting attribution."""
     root = Path(backtest_root)
     backtest, config, artifacts = _verified_result(root, backtest_generation)
@@ -319,12 +338,38 @@ def evaluate_published_attribution(*, backtest_root: Path, backtest_generation: 
     )
     if facts_binding(facts_manifest) != config['execution_facts_binding']:
         raise ContractError('attribution execution facts differ from reviewed config')
+    industry_exposures = None
+    exposure_binding = None
+    if factor_exposure_generation_id is not None:
+        from ..research_chain.owning_contracts import FactorExposureStore
+
+        exposure_root = Path(factor_exposure_root or root).resolve()
+        exposures = FactorExposureStore(exposure_root)
+        exposure_manifest, industry_exposures = exposures.read_frame(
+            factor_exposure_generation_id
+        )
+        if exposure_manifest["controls"] != ["industry"]:
+            raise ContractError("NAV attribution exposure panel must declare only industry")
+        if (
+            exposure_manifest["coverage_start_date"] > config["start_date"]
+            or exposure_manifest["coverage_end_date"] < config["end_date"]
+        ):
+            raise ContractError("NAV attribution exposure panel does not cover the backtest")
+        exposure_binding = {
+            "generation_id": factor_exposure_generation_id,
+            "manifest_digest_sha256": exposure_manifest["manifest_digest_sha256"],
+            "data_checksum_sha256": exposure_manifest["data_checksum_sha256"],
+            "source_id": exposure_manifest["source_id"],
+            "source_approval_ref": exposure_manifest["source_approval_ref"],
+            "store_root": str(exposure_root),
+        }
     report = calculate_nav_attribution(
         config=config, equity=artifacts['equity_curve'], fills=artifacts['fills'],
         raw_prices=raw, execution_facts=facts,
         corporate_actions=artifacts.get('corporate_actions') if backtest['contract_version'] in {4, 5} else None,
         tax_ledger=artifacts.get('dividend_tax_ledger') if backtest['contract_version'] == 5 else None,
         daily_metrics=artifacts['daily_metrics'],
+        industry_exposures=industry_exposures,
     )
     summary = report['summary']['costs_cny']
     for report_field, result_field in (
@@ -353,4 +398,6 @@ def evaluate_published_attribution(*, backtest_root: Path, backtest_generation: 
         report['source_bindings']['corporate_action'] = config['corporate_action_binding']
     if backtest['contract_version'] == 5:
         report['source_bindings']['dividend_tax_review'] = config['dividend_tax_review_binding']
+    if exposure_binding is not None:
+        report['source_bindings']['factor_exposure_panel'] = exposure_binding
     return report

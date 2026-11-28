@@ -16,13 +16,22 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--backtest-generation", required=True)
     parser.add_argument("--report-root", type=Path, required=True)
     parser.add_argument("--project-root", type=Path, default=Path.cwd())
+    parser.add_argument("--factor-exposure-generation-id")
+    parser.add_argument("--factor-exposure-root", type=Path)
     args = parser.parse_args(argv)
     try:
+        if ((args.factor_exposure_generation_id is None)
+                != (args.factor_exposure_root is None)):
+            raise ContractError(
+                "factor exposure generation and root must be supplied together"
+            )
         store = NavAttributionStore(args.report_root)
         manifest = store.publish(
             backtest_root=args.backtest_root,
             backtest_generation=args.backtest_generation,
             project_root=args.project_root,
+            factor_exposure_generation_id=args.factor_exposure_generation_id,
+            factor_exposure_root=args.factor_exposure_root,
         )
     except (ContractError, OSError, ValueError, TypeError, KeyError) as exc:
         print(json.dumps({"status": "attribution_rejected", "errors": [str(exc)]},

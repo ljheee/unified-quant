@@ -18,8 +18,11 @@ from ..research_chain.provenance import capture_environment
 from .attribution import evaluate_published_attribution
 
 
-_SCHEMAS = {1: "backtest_nav_attribution.v1.json",
-            2: "backtest_nav_attribution.v2.json"}
+_SCHEMAS = {
+    1: "backtest_nav_attribution.v1.json",
+    2: "backtest_nav_attribution.v2.json",
+    3: "backtest_nav_attribution.v3.json",
+}
 _FAMILY = "backtest_nav_attributions"
 
 
@@ -64,17 +67,26 @@ class NavAttributionStore:
 
     def publish(
         self, *, backtest_root: Path | str, backtest_generation: str,
-        project_root: Path | str,
+        project_root: Path | str, factor_exposure_generation_id: str | None = None,
+        factor_exposure_root: Path | str | None = None,
     ) -> dict[str, Any]:
         """Recompute a reviewed v3/v4/v5 result, then atomically publish its report."""
         _generation(backtest_generation)
         report = evaluate_published_attribution(
             backtest_root=Path(backtest_root), backtest_generation=backtest_generation,
+            factor_exposure_generation_id=factor_exposure_generation_id,
+            factor_exposure_root=(
+                None if factor_exposure_root is None else Path(factor_exposure_root)
+            ),
         )
         environment = capture_environment(project_root)
         daily = report["daily"]
         manifest: dict[str, Any] = {
-            "record_version": 2 if report['profile'] == 'backtest_nav_attribution_v2' else 1,
+            "record_version": (
+                3 if factor_exposure_generation_id is not None
+                else 2 if report['profile'] == 'backtest_nav_attribution_v2'
+                else 1
+            ),
             "kind": "backtest_nav_attribution",
             "publication_scope": "diagnostic_only_no_quality_authorization",
             "calculator_profile": report["profile"],
@@ -127,6 +139,15 @@ class NavAttributionStore:
         source = evaluate_published_attribution(
             backtest_root=Path(backtest_root),
             backtest_generation=manifest["source_bindings"]["backtest"]["generation_id"],
+            factor_exposure_generation_id=(
+                manifest["source_bindings"].get("factor_exposure_panel", {}).get(
+                    "generation_id"
+                )
+            ),
+            factor_exposure_root=(
+                None if "factor_exposure_panel" not in manifest["source_bindings"]
+                else Path(manifest["source_bindings"]["factor_exposure_panel"]["store_root"])
+            ),
         )
         expected = {
             "calculator_profile": source["profile"],

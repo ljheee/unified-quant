@@ -450,10 +450,12 @@ split、模型类型不符、回测成本/约束不一致时会拒绝发布。�
 ```bash
 .venv/bin/python scripts/publish_nav_attribution.py \
   --backtest-root "$DATA_ROOT" --backtest-generation <result-generation> \
-  --report-root "$DATA_ROOT/attribution-reports" --project-root .
+  --report-root "$DATA_ROOT/attribution-reports" --project-root . \
+  --factor-exposure-generation-id <industry-panel-generation> \
+  --factor-exposure-root "$EXPOSURE_ROOT"
 ```
 
-发布时按 owning stores 重建证券、来源声明行业、费用及 v4 应收归因，并逐日与 NAV 对账；归档读者再次从已评审源计算时须完全一致。报告标明历史行业和市值/风格输入未验证，不能由诊断发布推断正式质量通过。
+发布时按 owning stores 重建证券、费用及 v4 应收归因，并逐日与 NAV 对账。默认行业来自 execution facts；同时提供 exposure generation 与 root 时，改用已评审 industry exposure panel，并在 v3 source binding 中记录两者。两条参数必须成对提供。归档读者再次从已评审源计算时须完全一致。即使使用 exposure panel，报告仍标明 historical PIT/vendor vintage 未验证，不能由诊断发布推断正式质量通过。
 
 ## 8. 结果在哪里看
 

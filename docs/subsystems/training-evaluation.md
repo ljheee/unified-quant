@@ -418,16 +418,21 @@ and terminal payable against the reviewed result summary.
 
 The report gives per-session and whole-window security PnL, industry PnL,
 unclassified industry PnL, cash settlement and ending claim values, and a cost
-breakdown. Industry uses each session's source-declared execution-fact category;
-it has not been verified against a historical PIT industry source. This is
-accounting attribution, not a causal factor model: there is no governed
-historical market-cap/style attribution yet. The existing evaluation CLI is
-read-only. The separate publisher writes a versioned, content-addressed
+breakdown. By default industry uses each session's source-declared execution
+fact category. A caller may bind an owned `factor_exposure_panel_v1` generation
+and store root; the panel's industry values then replace fact categories for
+matching keys, while missing panel keys remain explicitly unclassified. This
+still does not prove the historical provider vintage was point-in-time
+available. This is accounting attribution, not a causal factor model: there is
+no governed historical market-cap/style attribution yet. The existing
+evaluation CLI is read-only. The separate publisher writes a versioned, content-addressed
 diagnostic manifest under `backtest_nav_attributions/generation=<id>` after
 recomputing the reviewed input. It binds the backtest, config, raw prices,
-execution facts, v4/v5 action panel if applicable, v5 issuer tax review, code
-fingerprint and lockfile. V5 uses attribution record version 2 with explicit
-tax fields; existing v1 reports remain readable with their original semantics.
+execution facts, v4/v5 action panel if applicable, v5 issuer tax review,
+optional exposure panel and store root, code fingerprint and lockfile. V5 uses
+attribution record version 2 with explicit tax fields; an attributed industry
+panel uses version 3, which adds that source binding. Existing v1/v2 reports
+remain readable with their original semantics.
 Publication checks the staged manifest before atomic rename; the CLI does not
 re-run the full source calculation immediately afterward. A repeated
 publication with the same identity returns the existing manifest. The reader
@@ -438,11 +443,15 @@ Missing, tampered or unreconcilable inputs are rejected with exit status 2.
 
 ```sh
 .venv/bin/python scripts/evaluate_return_attribution.py \
-  --backtest-root <reviewed-v3-v4-or-v5-store> --backtest-generation <result-id>
+  --backtest-root <reviewed-v3-v4-or-v5-store> --backtest-generation <result-id> \
+  [--factor-exposure-root <exposure-store> \
+   --factor-exposure-generation-id <industry-panel-id>]
 
 .venv/bin/python scripts/publish_nav_attribution.py \
   --backtest-root <reviewed-v3-v4-or-v5-store> --backtest-generation <result-id> \
-  --report-root <diagnostic-report-store> --project-root <repository-root>
+  --report-root <diagnostic-report-store> --project-root <repository-root> \
+  [--factor-exposure-root <exposure-store> \
+   --factor-exposure-generation-id <industry-panel-id>]
 ```
 
 `tests/test_nav_attribution_store.py` uses actual published v3/v4/v5 stores to
