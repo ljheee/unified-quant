@@ -14,12 +14,14 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import uuid
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import pandas as pd
 
@@ -80,6 +82,18 @@ def _missing(value: Any) -> bool:
     return value is None or value == "" or bool(pd.isna(value))
 
 
+def _nonnegative_decimal(value: Any, label: str) -> Decimal:
+    if type(value) is bool:
+        raise ContractError(f"{label} must be a non-negative finite number")
+    try:
+        result = Decimal(str(value))
+    except (TypeError, ValueError, ArithmeticError) as exc:
+        raise ContractError(f"{label} must be a non-negative finite number") from exc
+    if not result.is_finite() or result < 0:
+        raise ContractError(f"{label} must be a non-negative finite number")
+    return result
+
+
 def _source_events(dividend_root: Path) -> dict[str, dict[str, Any]]:
     store = DividendEventStore(dividend_root)
     result = {}
@@ -96,6 +110,84 @@ def _source_events(dividend_root: Path) -> dict[str, dict[str, Any]]:
     return result
 
 
+def _additional_issuer_notices(
+    path: Path | None, expected_sha256: str | None, report_root: Path,
+) -> dict[tuple[str, str], dict[str, Any]]:
+    if (path is None) != (expected_sha256 is None):
+        raise ContractError(
+            "additional issuer notices path and checksum must be supplied together"
+        )
+    if path is None:
+        return {}
+    assert expected_sha256 is not None
+    document = _read_json(path, expected_sha256, "additional issuer notices")
+    if (
+        document.get("record_version") != 1
+        or document.get("kind") != "annual_tax_issuer_supplement"
+        or not isinstance(document.get("entries"), list)
+    ):
+        raise ContractError("additional issuer notice report has invalid identity")
+    output = {}
+    for entry in document["entries"]:
+        if not isinstance(entry, dict):
+            raise ContractError("additional issuer notice entry is malformed")
+        instrument = entry.get("instrument")
+        ex_date = entry.get("ex_date")
+        record_id = entry.get("source_record_id")
+        notice_id = entry.get("announcement_id")
+        source_url = entry.get("source_url")
+        relative = entry.get("source_document_path")
+        digest = entry.get("source_document_sha256")
+        key = (instrument, ex_date)
+        if (
+            not isinstance(instrument, str)
+            or re.fullmatch(r"[0-9]{6}\.(?:XSHG|XSHE|XBSE)", instrument) is None
+            or not isinstance(ex_date, str)
+            or not isinstance(record_id, str)
+            or re.fullmatch(r"[0-9a-f]{64}", record_id) is None
+            or not isinstance(notice_id, str)
+            or not notice_id.isdigit()
+            or not isinstance(source_url, str)
+            or not isinstance(relative, str)
+            or not isinstance(digest, str)
+            or re.fullmatch(r"[0-9a-f]{64}", digest) is None
+            or key in output
+        ):
+            raise ContractError("additional issuer notice identity is invalid or duplicated")
+        try:
+            if date.fromisoformat(ex_date).isoformat() != ex_date:
+                raise ValueError
+            issuer_date = date.fromisoformat(entry["issuer_notice_date"]).isoformat()
+            implementation_date = date.fromisoformat(
+                entry["implementation_announcement_date"]
+            ).isoformat()
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ContractError("additional issuer notice dates are invalid") from exc
+        url = urlsplit(source_url)
+        if (
+            url.scheme != "https"
+            or url.netloc != "static.cninfo.com.cn"
+            or not url.path.startswith("/finalpage/")
+            or url.query
+            or url.fragment
+            or notice_id not in url.path
+        ):
+            raise ContractError("additional issuer notice URL is invalid")
+        relative_path = Path(relative)
+        if relative_path.is_absolute() or ".." in relative_path.parts:
+            raise ContractError("additional issuer notice document path is unsafe")
+        source = report_root / relative_path
+        if source.is_symlink() or not source.is_file():
+            raise ContractError("additional issuer notice document is unavailable")
+        output[key] = {
+            **entry,
+            "issuer_notice_date": issuer_date,
+            "implementation_announcement_date": implementation_date,
+            "source_path": source,
+        }
+    return output
+
+
 def build_tax_review(
     *,
     market_root: Path,
@@ -106,6 +198,8 @@ def build_tax_review(
     output_directory: Path,
     window_start: str,
     window_end: str,
+    additional_issuer_notices_path: Path | None = None,
+    additional_issuer_notices_sha256: str | None = None,
 ) -> dict[str, Any]:
     panel = BacktestMarketDatasetStore(market_root).read_frame(
         panel_generation_id,
@@ -152,6 +246,18 @@ def build_tax_review(
     cross = {(row["instrument"], row["ex_date"]): row
              for row in reports["cross"]["rows"]}
     source_events = _source_events(dividend_root)
+    additional = _additional_issuer_notices(
+        additional_issuer_notices_path,
+        additional_issuer_notices_sha256,
+        report_root,
+    )
+    if set(additional) & (set(discovery) | set(capture)):
+        raise ContractError(
+            "additional issuer notice overlaps the primary discovery/capture report"
+        )
+    panel_keys = set(zip(dividends["instrument"], dividends["ex_date"]))
+    if not set(additional).issubset(panel_keys):
+        raise ContractError("additional issuer notice lies outside the tax event panel")
 
     if output_directory.exists():
         raise ContractError("annual tax review already exists")
@@ -168,7 +274,33 @@ def build_tax_review(
             gross = Decimal(0)
             bonus = Decimal(0)
             issuer_date = str(event["implementation_announcement_date"])
-            if reason == "reviewed_pure_share_zero_cash":
+            supplemental = additional.get(key)
+            if supplemental is not None:
+                if reason.startswith("reviewed_"):
+                    raise ContractError(
+                        "additional issuer notice conflicts with a reviewed special decision"
+                    )
+                record_id = str(event["event_id"])
+                if (
+                    supplemental["source_record_id"] != record_id
+                    or supplemental["implementation_announcement_date"] != issuer_date
+                    or record_id not in source_events
+                ):
+                    raise ContractError(
+                        "additional issuer notice source record or date differs"
+                    )
+                gross = _nonnegative_decimal(
+                    supplemental.get("gross_cash_per_share"),
+                    "additional issuer gross cash",
+                )
+                bonus = _nonnegative_decimal(
+                    supplemental.get("bonus_shares_per_share"),
+                    "additional issuer bonus shares",
+                )
+                issuer_date = supplemental["issuer_notice_date"]
+                source = supplemental["source_path"]
+                source_digest = supplemental["source_document_sha256"]
+            elif reason == "reviewed_pure_share_zero_cash":
                 audited = triage[key]
                 if audited["source_record_id"] != source_events[
                     str(audited["source_record_id"])
@@ -279,6 +411,7 @@ def build_tax_review(
         "positive_bonus_events": sum(
             Decimal(str(row["bonus_shares_per_share"])) > 0 for row in decisions
         ),
+        "additional_issuer_notice_count": len(additional),
     }
 
 
@@ -292,6 +425,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--start", type=date.fromisoformat, required=True)
     parser.add_argument("--end", type=date.fromisoformat, required=True)
+    parser.add_argument("--additional-issuer-notices-json", type=Path)
+    parser.add_argument("--additional-issuer-notices-sha256")
     args = parser.parse_args(argv)
     result = build_tax_review(
         market_root=args.market_root,
@@ -302,6 +437,8 @@ def main(argv: list[str] | None = None) -> int:
         output_directory=args.out_dir,
         window_start=args.start.isoformat(),
         window_end=args.end.isoformat(),
+        additional_issuer_notices_path=args.additional_issuer_notices_json,
+        additional_issuer_notices_sha256=args.additional_issuer_notices_sha256,
     )
     print(json.dumps(result, ensure_ascii=False, sort_keys=True))
     return 0

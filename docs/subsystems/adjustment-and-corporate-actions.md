@@ -94,6 +94,21 @@ caller consumes `checked_events` today — the adjusted-window publisher records
 `skipped_events` only (`scripts/publish_adjusted_window.py:292`).
 
 ## Constraints, Failures, and Compatibility
+
+The annual factor-precision auditor has a complete-window mode in addition to
+the legacy fixed diagnostic. It scans every adjacent canonical partition in a
+requested window and admits an edit only when the factor delta is at most
+`0.0010000001`, the previous raw close equals the next raw pre-close, and no
+implemented dividend lies between the dates. The 252-session diagnostic found
+753 such rows, including `000998.XSHE` on 2024-01-02. A separate 10% jump in
+`600610.XSHG` had no matching raw-price ex-right gap or implemented dividend and
+therefore remains unexplained; the market-data publisher correctly refuses to
+publish that window rather than treating it as precision drift.
+
+The 2026-11-29 incremental audit and tax-supplement focused tests passed,
+including a complete two-session window scan and tampered supplemental issuer
+URL rejection. The ordinary full suite passed 2,101 tests with 44 skips; no
+Qlib-specific code was changed by this increment.
 - **Semantic changes require a new snapshot version.** Documented precedents: v1→v2 for a factor-basis change, v2→v3 for the `.XBSE` pattern widening, v3→v5 for the TDX lineage. Each older version stays readable and keeps rejecting what it rejected, so existing partitions are never silently relabelled.
 - **Tolerance is physical, not arbitrary.** The exchange publishes ex-right reference price at 0.01 CNY resolution and providers publish `adj_factor` at four decimals, so a purely relative jump tolerance consumed up to 89 % of the `1e-3` budget on a measured low-priced name and outright rejected a legal one. The gate now adds a floor of `tick / previous_close` (`src/uq/pipeline/adjusted_price.py`), which absorbs rounding without masking a genuine drift.
 - **Structural gaps are declared, not counted as failures.** Because Tushare carries no rights-issue fields, `peigu`/`peigujia` `amount_diverged` rows only state that the disclosure side lacks the data; `fenhong`/`songzhuangu` divergences are the real two-source disagreements. For the audit only, an implemented pure-bonus/transfer disclosure with both cash fields absent and explicit share rates is mapped as zero cash plus its share amount; this keeps factor-production's stricter cash-field rule unchanged. Ambiguous or dirty disclosures remain `uncovered` or `refused` and are not silently dropped.

@@ -395,6 +395,8 @@ v11 执行还要将请求改为 v11 JSON，并增加 `--paper-tax-review-json /p
 
 年度诊断可运行 `scripts/run_annual_paper_replay.py`，把已发布的目标权重逐日送入 v3 paper owning stores。该入口的 `diagnostic-test-key` 只允许研究/诊断模式；`external-command` 仍调用独立 reviewer 命令。2026-11-29 使用的年度口径显式设置 `execution_open_replay`，从受治理执行 facts 取得买卖两侧当日限价，并在下一会话开盘成交；模板默认的 `decision_close_estimate` 是另一种模拟，不能拿来与次开盘 backtest 直接对账。年度脚本在单进程内缓存首次完整验证后的不可变记录；独立 `reconcile_paper_backtest.py` 入口需显式传 `--read-cache` 才启用同样优化。
 
+当扩充年度窗口遇到主 discovery/capture 报告生成后新增的单一发行人事件时，`scripts/build_annual_tax_review.py` 可接收成对的 `--additional-issuer-notices-json` 与 `--additional-issuer-notices-sha256`。输入必须是 `annual_tax_issuer_supplement` v1；每一项绑定来源 record ID、实施公告日/发行人公告日、税前现金、送股比例、巨潮公告 ID、HTTPS 静态文件 URL、相对 PDF 路径和 SHA-256。它只补原报告之外的单一事件，拒绝对特殊评审的覆盖或重复键，不把新事件回写到历史报告。
+
 - `--membership-root`:已发布的指数成分快照 store(数据集阶段按"当日可见成员"过滤因子,缺它直接报错,不会静默退回原始因子分区)。
 - `--market-dataset-root`:Phase 0.5 的 `MarketDatasetPublisher` store。研究窗口的交易日历由此处的 `trading_calendar_snapshot_v1` 家族导出;窗口没有覆盖到的日历快照会 fail-closed。
 
