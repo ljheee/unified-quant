@@ -1,6 +1,6 @@
 # 2022–2023 年度公司行为回溯诊断
 
-> 2026-11-28 当前 A/H 实施提示公告排除及九键发行人补查基于已提交 HEAD `1dd14dd778a1084972380892cf7fca8f44395b84` 的工作树；v8 北交所索引重复候选核对基于已提交 HEAD `2c5a79015ce823259a3b2d1b3b575f0d027c8721` 的工作树；早期贝特瑞发行人原件及送红股税额算术核对基于 HEAD `1ec27153ad4e9eb9d86b6c2ce5a794fbaa4a8d38` 的工作树；此前精确查询及北交所代码对照基于 HEAD `ea1ba542d9e6133511516e61d3fc5bb2977d3a15`，面值初查基于 HEAD `b38870717debf4d10b96d036a2d72b49aa26eba7`，配股核验基于 HEAD `b5c6b0311f20935ecd84ca2efb75116d602a780f`，纯送转核验基于 HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` 的未提交工作树与本机 gitignored 源快照。本文是回溯数据核验，不是历史时点合格证明、完整事件面板或独立质量决定。
+> 2026-11-28 当前 A/H 实施提示公告排除及九键发行人补查基于已提交 HEAD `82cbdb1933c66a7f5fce941a91cfd7a046445cec` 的工作树；v8 北交所索引重复候选核对基于已提交 HEAD `2c5a79015ce823259a3b2d1b3b575f0d027c8721` 的工作树；早期贝特瑞发行人原件及送红股税额算术核对基于 HEAD `1ec27153ad4e9eb9d86b6c2ce5a794fbaa4a8d38` 的工作树；此前精确查询及北交所代码对照基于 HEAD `ea1ba542d9e6133511516e61d3fc5bb2977d3a15`，面值初查基于 HEAD `b38870717debf4d10b96d036a2d72b49aa26eba7`，配股核验基于 HEAD `b5c6b0311f20935ecd84ca2efb75116d602a780f`，纯送转核验基于 HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` 的未提交工作树与本机 gitignored 源快照。本文是回溯数据核验，不是历史时点合格证明、完整事件面板或独立质量决定。
 
 ## 批量实施公告发现诊断
 
@@ -186,7 +186,9 @@ TDX 回溯报告为本机 `data/trading-grade-history/reports/history-annual-pur
 
 ## 五个配股候选的发行人结果公告
 
-2026-11-25 对既有 TDX 回溯报告中的五个配股候选逐项取得发行人披露主机上的**发行结果公告原始 PDF**，核对公告载明发行成功、除权基准日与 TDX 候选日期相同；五个标的均在年度预测样本的证券集合中。原始 CNINFO 查询响应、五份 PDF 字节与摘录分别保存在 gitignored 的 `data/trading-grade-history/reports/history-annual-rights-issuer-{query,result,crosscheck}-20261125.json` 及其 `sources/`；交叉报告 SHA-256 为 `77ba25dc3f119d6f63a0b827b1b737139d83f2fc414845543dc951a7121202a6`。本轮只验证**这五个已观察键**，尚未证明窗口内不存在其他配股。
+2026-11-25 对既有 TDX 回溯报告中的五个配股候选逐项取得发行人披露主机上的**发行结果公告原始 PDF**，核对公告载明发行成功、除权基准日与 TDX 候选日期相同；五个标的均在年度预测样本的证券集合中。原始 CNINFO 查询响应、五份 PDF 字节与摘录分别保存在 gitignored 的 `data/trading-grade-history/reports/history-annual-rights-issuer-{query,result,crosscheck}-20261125.json` 及其 `sources/`；交叉报告 SHA-256 为 `77ba25dc3f119d6f63a0b827b1b737139d83f2fc414845543dc951a7121202a6`。该轮只验证**这五个已观察键**，当时尚未证明窗口内不存在其他配股。
+
+2026-11-28 新增 `scripts/audit_annual_rights_coverage.py`，对缓存的上交所和深交所 2023 年统计年鉴正文及 PDF 逐字节校验。年鉴“上市公司配股”完整年度表在上交所给出 `600081/600459/601916` 三个除权日、深交所给出 `300475/000049` 两个除权日；五个代码、除权日与 TDX 候选集合完全相同，且五份发行人发行结果公告也逐键相同。因此 **2022-12-22～2023-12-29 的完整窗口配股集合已由两个独立官方年鉴截面与 TDX/发行人结果三方交叉证明**。正文 SHA-256 分别为 `15bdb2e2daa044fc88a6856436a30077001f673b926c7151dcf4fd199f6108e0`、`2b44d938e8f11cd22d101a513a5753dd4ed49020786e3a9daef6702b9e0549ab`，PDF SHA-256 分别为 `f1bdf5dca340c85a475f9131e501d16057ccc2ade03347e0a995bf45b552c023`、`954a719859b3767ffa3ed4d1ca3b50803549bcaca6366925a194d27f12be0bb4`。报告 `data/trading-grade-history/reports/history-annual-rights-complete-coverage-v2-20261128.json` SHA-256 为 `ff16ac2ed12ebc35774fdb57b98ec079f30b4f850491c3a3a6d7a96d29ff2e29`，内部摘要 `393b087ad24d347b94e93107f62d0178e90fa6ca80ea00ab3a44175b508fc5e3`，明确 `complete_window_rights_coverage_verified=true`、`issuer_result_notice_coverage_verified=true`、`historical_open_visibility_verified=false`。年度年鉴证明发行集合，不证明 09:00 前可见，也不能作为配股参与收益；事件面板仍按既定全窗口排除口径处理。
 
 | 标的 / 除权日 | 发行人原始结果公告 | 来源侧核对 |
 | --- | --- | --- |
@@ -218,5 +220,5 @@ TDX 回溯报告为本机 `data/trading-grade-history/reports/history-annual-pur
 四份发行人实施公告的逐键回溯比对另存 `data/trading-grade-history/reports/history-cross-announcement-issuer-audit-20261126.json`（SHA-256 `5da17e5d627d07c8c25d27e59623f9e0a7ca0d8fc61d862fed74b32370358da3`），绑定每条 `DividendEventStore` 来源记录 ID、分区代次、事件字节摘要及公告 PDF 字节。[青岛啤酒 `600600.XSHG`](https://static.cninfo.com.cn/finalpage/2023-07-07/1217228358.PDF) 的每股 1.80 元已包括 0.50 元特别红利，不能再叠加；[赛维时代 `301381.XSHE`](https://static.cninfo.com.cn/finalpage/2023-11-22/1218392266.PDF) 只实施一笔每股 0.25 元特别分红，来源的两条 0.25 元不能相加。[美凯龙 `601828.XSHG`](https://static.cninfo.com.cn/finalpage/2023-07-18/1217315307.PDF) 的境内个人 A 股股东每股实际获现金 0.08 元，而两条来源记录均写 0.046 元；这不是可通过来源求和得到的金额，必须用发行人原文裁决。以上均为事后取得的原文和合成链验证，尚不证明当年开盘前可见、完整窗口来源质量或独立经济批准。
 
 - 余下 59 个 TDX 数值一致键虽均已取得披露主机或指定报纸实施文本，仍须逐项裁定经济含义，尤其是 31 份未命中明确零现金文本的完整方案、12 个非零回购专户排除、`688466` 送红股税务及实际登记股东的获配比例；不得仅凭 TDX 数值一致签发 review v4 决定。
-- 20 个不向原持有人分配的重整候选与 `002021` 混合重整候选须与完整窗口的评审文档及事件面板逐事件绑定，核对来源代次、公告字节、历史时点和整窗口排除口径；五个已观察配股键还须证明完整窗口覆盖并落实排除评审，现金分红、同日多记录和因子微小变化也须保持各自审计。当前没有真实完整的年度 v5 事件面板。
+- 20 个不向原持有人分配的重整候选与 `002021` 混合重整候选须与完整窗口的评审文档及事件面板逐事件绑定，核对来源代次、公告字节、历史时点和整窗口排除口径。五个配股键的完整集合现由官方年鉴、TDX 和发行人结果报告三方证明，下一步是在 review 中落实全窗口排除；现金分红、同日多记录和因子微小变化仍须保持各自审计。当前没有真实完整的年度 v5 事件面板。
 - 旧年度 canonical、预测和样本是测试密钥回溯诊断。历史供应商版本、开盘前可见性、独立质量批准、同成本连续账户及可执行收益比较均未由本次交叉核验取得。

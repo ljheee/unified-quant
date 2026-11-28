@@ -1,0 +1,51 @@
+{
+  "record_version": 1,
+  "kind": "trading_grade_annual_rights_coverage_implementation",
+  "date": "2026-11-28",
+  "git_head": "82cbdb1933c66a7f5fce941a91cfd7a046445cec",
+  "worktree_status": "uncommitted implementation on the reviewed HEAD",
+  "files": [
+    {
+      "path": "scripts/audit_annual_rights_coverage.py",
+      "sha256": "46ce36d1e482e906efc9a4b5db79c6e81c9365d9551c4aaa282cf402fc51355e"
+    },
+    {
+      "path": "tests/test_audit_annual_rights_coverage.py",
+      "sha256": "472a6cee371f8d64696464901d8d599f023fd6de7de43072f1bc3fdc1ee526f6"
+    }
+  ],
+  "checks": [
+    {
+      "command": ".venv/bin/python -m pytest tests/test_audit_annual_rights_coverage.py --tb=short",
+      "exit_code": 0,
+      "passed": 5
+    },
+    {
+      "command": ".venv/bin/python -m pytest --tb=short",
+      "exit_code": 0,
+      "passed": 2076,
+      "skipped": 44,
+      "warnings": 389,
+      "elapsed_seconds": 361.33
+    },
+    {
+      "command": ".venv/bin/python scripts/audit_annual_rights_coverage.py --sse-text data/trading-grade-history/reports/sources/official-rights-2023/sse-2023-yearbook.txt --sse-pdf data/trading-grade-history/reports/sources/official-rights-2023/sse-2023-yearbook.pdf --szse-text data/trading-grade-history/reports/sources/official-rights-2023/szse-2023-yearbook.txt --szse-pdf data/trading-grade-history/reports/sources/official-rights-2023/szse-2023-yearbook.pdf --tdx-report data/trading-grade-history/reports/history-annual-rights-tdx-20261122.json --issuer-result-report data/trading-grade-history/reports/history-annual-rights-issuer-crosscheck-20261125.json --start 2022-12-22 --end 2023-12-29 --out data/trading-grade-history/reports/history-annual-rights-complete-coverage-v2-20261128.json",
+      "exit_code": 0,
+      "event_count": 5,
+      "report_sha256": "ff16ac2ed12ebc35774fdb57b98ec079f30b4f850491c3a3a6d7a96d29ff2e29",
+      "report_digest_sha256": "393b087ad24d347b94e93107f62d0178e90fa6ca80ea00ab3a44175b508fc5e3"
+    },
+    {
+      "command": "git diff --check",
+      "exit_code": 0
+    }
+  ],
+  "scope": {
+    "complete_window_rights_coverage_verified": true,
+    "issuer_result_notice_coverage_verified": true,
+    "historical_open_visibility_verified": false,
+    "event_panel_published": false,
+    "release_certification_matrix": "not_run"
+  },
+  "archive_checksum_sha256": "264e26d399529f3048070728a2f5d8baa8cf4a0d46eb70a133c27680ab0ac8f7"
+}

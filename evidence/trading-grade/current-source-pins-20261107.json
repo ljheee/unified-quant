@@ -1,6 +1,6 @@
 {
   "captured_on": "2026-11-28",
-  "git_head_at_capture": "1dd14dd778a1084972380892cf7fca8f44395b84",
+  "git_head_at_capture": "82cbdb1933c66a7f5fce941a91cfd7a046445cec",
   "historical_record_note": "Historical records document earlier uncommitted worktrees; their source hashes remain historical. This snapshot verifies current source bytes for every path named by those records.",
   "kind": "trading_grade_current_source_pins",
   "record_version": 1,
@@ -87,11 +87,11 @@
     },
     {
       "path": "docs/trading-grade-progress.md",
-      "sha256": "219ba61be25224c966baf18bdefbc50ac908dc39f2ad7d8fc6c9a597856925d7"
+      "sha256": "f2cf6c1a9c62a3d9b59bf5a1bd9e22a79a520f1d3c368392da85704ba33d0fde"
     },
     {
       "path": "docs/trading-grade-training-plan.md",
-      "sha256": "400cb1995efdeabf63fedd74efd3fb98ed71ccf2dfbc98fb7d12554bb47f6fe1"
+      "sha256": "1eb9bc5d4884df4d0d797f1bc0d92f82f125ab8b7c33b7a3755fa408571b335b"
     },
     {
       "path": "docs/user-guide.md",
@@ -112,6 +112,10 @@
     {
       "path": "scripts/archive_trading_experiment.py",
       "sha256": "f8fa63533203c37c45e3c39af6a6d79d0e78424b8b9fc035ef89ba5a46411139"
+    },
+    {
+      "path": "scripts/audit_annual_rights_coverage.py",
+      "sha256": "46ce36d1e482e906efc9a4b5db79c6e81c9365d9551c4aaa282cf402fc51355e"
     },
     {
       "path": "scripts/audit_label_design.py",
@@ -286,6 +290,10 @@
       "sha256": "0ba287dcd9daa91b0dc5333599b1fe6781ffb1206e29d64ac57d0192ec322c0f"
     },
     {
+      "path": "tests/test_audit_annual_rights_coverage.py",
+      "sha256": "472a6cee371f8d64696464901d8d599f023fd6de7de43072f1bc3fdc1ee526f6"
+    },
+    {
       "path": "tests/test_backtest_execution_facts.py",
       "sha256": "22a2fd01c606880091ea417280ee3be103349d6ea47a82baa2ef668329650a8e"
     },
@@ -372,6 +380,7 @@
   ],
   "supersedes": [
     "evidence/trading-grade/actual-exposures-v1.json",
+    "evidence/trading-grade/annual-rights-coverage-implementation-v1.json",
     "evidence/trading-grade/backtest-risk-controls-v1.json",
     "evidence/trading-grade/backtest-v3-implementation-v1.json",
     "evidence/trading-grade/evaluation-implementation-v1.json",
