@@ -1,6 +1,6 @@
 {
   "captured_on": "2026-11-29",
-  "git_head_at_capture": "41042e1542618581b222f59820855ac2bb99081c",
+  "git_head_at_capture": "09a1464e61b40dfbbada8e5a7776abf8a9d275c8",
   "historical_record_note": "Historical records document earlier uncommitted worktrees; their source hashes remain historical. This snapshot verifies current source bytes for every path named by those records.",
   "kind": "trading_grade_current_source_pins",
   "record_version": 1,
@@ -63,7 +63,7 @@
     },
     {
       "path": "cr.md",
-      "sha256": "1de8fe7da8741a3c20e5d8db42ef9868c39ae501d47985cdbd903f3dbc0dfe0a"
+      "sha256": "599e497d51623d5e40036f29849950e3436b22f4f0cd5cc3ff8099c3c7a48828"
     },
     {
       "path": "docs/subsystems/README.md",
