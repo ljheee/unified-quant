@@ -1,6 +1,6 @@
 # Training Evaluation Diagnostics
 
-> Current behavior reference. Last checked: `2026-11-29` for real v5 paper/backtest window reconciliation against the worktree based on HEAD `3394be843ecbc91aa978f744633d4bf12bf3ae9a`. Earlier paths retain their recorded verification; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-29` for explicit exposure coverage in full-market neutralization candidates against the worktree based on HEAD `a655592c2d58a223dfb8055d04b2bc5c6dec958e`. Earlier paths retain their recorded verification; live-source and release certification remain separate.
 
 This subsystem adds recomputable research diagnostics and a fixed walk-forward
 protocol for the trading-grade training plan. Its metric readers consume
@@ -853,7 +853,16 @@ rank deficiency, malformed exposures, PIT exposure store publication/readback,
 preprocessing-v2 dataset replay and tamper rejection. The active quality registry
 registers both passed-only review families, and the active trust anchor pins the
 registry digest. Reviewed publication is enabled when approved source data and
-quality decisions are supplied; no real PIT panel is available. The 2026-10-31 worktree ran the four
+quality decisions are supplied; no real PIT panel is available.
+`tests/test_publish_feature_preprocessing.py` additionally verifies that an
+explicit `--drop-missing-exposure-rows` request removes only keys absent from the
+reviewed exposure panel and records source, matched and missing row/instrument
+counts in the candidate report. Without that flag, exact-key misses still refuse.
+A real 2022-12-22 full-market Alpha158 diagnostic then reduced 4,901 source rows
+to 4,873 matched rows and disclosed 28 fully dropped instruments; the 4,873-row
+frame had no null cells or duplicate keys. Its 26.69-second/1.48-GiB process
+observation is diagnostic, and the panel remains ineligible for strict PIT.
+The 2026-10-31 worktree ran the four
 related suites (`test_evaluation_benchmark`, `test_factor_neutralization`,
 `test_factor_screening`, `test_experiment_archive`) with `43 passed`; the
 continuous replay related suites had `69 passed, 1 skipped`. After adding the

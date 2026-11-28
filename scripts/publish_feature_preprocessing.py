@@ -168,7 +168,7 @@ def _publish_schema(store: FeatureSchemaStore, schema: dict[str, Any]) -> dict[s
 def _write_review_candidate(
     *, report_path: Path, frame_path: Path, manifest: dict[str, Any],
     output_frame: pd.DataFrame, input_schema: dict[str, Any],
-    output_schema: dict[str, Any],
+    output_schema: dict[str, Any], exposure_coverage: dict[str, Any] | None,
 ) -> dict[str, Any]:
     """Persist review material without issuing a quality decision or publishing."""
     if frame_path.exists() or frame_path.is_symlink():
@@ -200,6 +200,7 @@ def _write_review_candidate(
         "preprocessing_manifest": manifest,
         "input_feature_schema": input_schema,
         "output_feature_schema": output_schema,
+        "exposure_coverage": exposure_coverage,
         "frame_artifact": {
             "path": str(frame_path.relative_to(report_path.parent))
             if frame_path.is_relative_to(report_path.parent) else str(frame_path),
@@ -232,6 +233,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--factor-exposure-generation", default=None)
     parser.add_argument("--neutralization-control", action="append", default=None,
                         choices=("industry", "market_cap", "liquidity"))
+    parser.add_argument(
+        "--drop-missing-exposure-rows",
+        action="store_true",
+        help="drop factor rows whose exact instrument/session has no reviewed exposure",
+    )
     parser.add_argument(
         "--partition-set",
         type=Path,
@@ -291,6 +297,8 @@ def main(argv: list[str] | None = None) -> int:
         return _refuse("factor exposure options are only valid for neutralize_factor_panel")
     elif args.min_group_observations != 2:
         return _refuse("--min-group-observations is only valid for standardize/rank transforms")
+    if args.transform != "neutralize_factor_panel" and args.drop_missing_exposure_rows:
+        return _refuse("--drop-missing-exposure-rows is only valid for neutralize_factor_panel")
 
     if (args.sample_construction_root is None) != (args.sample_construction_generation is None):
         return _refuse(
@@ -411,29 +419,69 @@ def main(argv: list[str] | None = None) -> int:
 
     exposure_manifest: dict[str, Any] | None = None
     exposure_frame: pd.DataFrame | None = None
-    if args.transform == "neutralize_factor_panel":
-        exposure_manifest, exposure_panel = FactorExposureStore(
-            args.factor_exposure_root
-        ).read_frame(args.factor_exposure_generation)
-        if exposure_manifest["controls"] != neutralization_controls:
-            return _refuse("neutralization controls do not match the published exposure panel")
-        exposure_frame = align_exposure_panel(
-            factor_frame, exposure_panel, neutralization_controls
-        )
-        builder = FactorNeutralizationPreprocessorBuilder(
-            preprocess_name=args.preprocess_name,
-            semantic_version=args.semantic_version,
-            controls=neutralization_controls,
-        )
-        transformed = builder.transform(factor_frame, exposure_frame)
-    else:
-        builder = FeaturePreprocessorBuilder(
-            preprocess_name=args.preprocess_name,
-            semantic_version=args.semantic_version,
-            transform=args.transform,
-            min_group_observations=args.min_group_observations,
-        )
-        transformed = builder.transform(factor_frame, ordered_features)
+    exposure_coverage: dict[str, Any] | None = None
+    try:
+        if args.transform == "neutralize_factor_panel":
+            exposure_manifest, exposure_panel = FactorExposureStore(
+                args.factor_exposure_root
+            ).read_frame(args.factor_exposure_generation)
+            if exposure_manifest["controls"] != neutralization_controls:
+                return _refuse("neutralization controls do not match the published exposure panel")
+            source_rows = int(len(factor_frame))
+            source_instruments = int(factor_frame["instrument"].nunique())
+            exposure_keys = set(zip(
+                exposure_panel["instrument"].astype(str),
+                exposure_panel["datetime"].astype(str),
+            ))
+            factor_dates = pd.to_datetime(factor_frame["datetime"]).dt.strftime("%Y-%m-%d")
+            covered = pd.Series([
+                (str(instrument), day) in exposure_keys
+                for instrument, day in zip(factor_frame["instrument"], factor_dates)
+            ], index=factor_frame.index)
+            missing = ~covered
+            dropped_missing_rows = int(missing.sum())
+            missing_instruments = set(factor_frame.loc[missing, "instrument"].astype(str))
+            matched_instruments = set(factor_frame.loc[covered, "instrument"].astype(str))
+            exposure_coverage = {
+                "policy": (
+                    "drop_missing_exposure_rows"
+                    if args.drop_missing_exposure_rows
+                    else "refuse_on_missing_exposure"
+                ),
+                "factor_rows_before_exposure_alignment": source_rows,
+                "factor_instruments_before_exposure_alignment": source_instruments,
+                "matched_rows": int(covered.sum()),
+                "matched_instruments": len(matched_instruments),
+                "dropped_missing_exposure_rows": dropped_missing_rows,
+                "dropped_missing_exposure_instruments": len(missing_instruments),
+                "fully_dropped_missing_exposure_instruments": len(
+                    missing_instruments - matched_instruments
+                ),
+                "source_coverage_complete": dropped_missing_rows == 0,
+            }
+            if args.drop_missing_exposure_rows and dropped_missing_rows:
+                factor_frame = factor_frame.loc[covered].reset_index(drop=True)
+                if factor_frame.empty:
+                    return _refuse("all factor rows lack a reviewed exposure")
+            exposure_frame = align_exposure_panel(
+                factor_frame, exposure_panel, neutralization_controls
+            )
+            builder = FactorNeutralizationPreprocessorBuilder(
+                preprocess_name=args.preprocess_name,
+                semantic_version=args.semantic_version,
+                controls=neutralization_controls,
+            )
+            transformed = builder.transform(factor_frame, exposure_frame)
+        else:
+            builder = FeaturePreprocessorBuilder(
+                preprocess_name=args.preprocess_name,
+                semantic_version=args.semantic_version,
+                transform=args.transform,
+                min_group_observations=args.min_group_observations,
+            )
+            transformed = builder.transform(factor_frame, ordered_features)
+    except ContractError as exc:
+        return _refuse(f"preprocessing transform refused: {exc}")
 
     source_factor_set = manifests[0]["factor_set"]
     source_factor_version = manifests[0]["factor_version"]
@@ -480,6 +528,7 @@ def main(argv: list[str] | None = None) -> int:
                 report_path=args.out, frame_path=args.candidate_frame_out,
                 manifest=manifest, output_frame=transformed,
                 input_schema=input_schema, output_schema=output_schema,
+                exposure_coverage=exposure_coverage,
             )
         except (ContractError, OSError, ValueError) as exc:
             return _refuse(f"preprocessing review candidate failed: {exc}")
@@ -547,6 +596,7 @@ def main(argv: list[str] | None = None) -> int:
         ),
         "dropped_incomplete_rows": dropped,
         "drop_incomplete_rows_enabled": bool(args.drop_incomplete_rows),
+        "exposure_coverage": exposure_coverage,
         "input_frame_sha256": manifest["input_frame_sha256"],
         "output_frame_sha256": manifest["output_frame_sha256"],
         "generation_id": published["generation_id"],
@@ -579,6 +629,10 @@ def main(argv: list[str] | None = None) -> int:
         "rows": len(factor_frame),
         "instruments": int(factor_frame["instrument"].nunique()),
         "dropped": dropped.get("rows", 0),
+        "dropped_missing_exposure_rows": (
+            0 if exposure_coverage is None
+            else exposure_coverage["dropped_missing_exposure_rows"]
+        ),
         "out": str(args.out),
     }, ensure_ascii=False))
     return 0

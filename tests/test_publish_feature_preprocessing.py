@@ -26,11 +26,15 @@ import pytest
 from uq.contracts.artifacts import QualityReportStore
 from uq.contracts.canonical_v2 import file_sha256_bytes
 from uq.contracts.factor_governance import FactorRegistry
-from uq.contracts.model_layer import create_reviewed_quality_decision
+from uq.contracts.model_layer import (
+    ModelQualityReviewRegistry,
+    create_reviewed_quality_decision,
+)
 from uq.errors import ContractError
 from uq.factors.engine import FactorEngine
 from uq.factors.store import FactorStore, factor_generation
 from uq.research_chain.owning_contracts import (
+    FactorExposureStore,
     FeaturePreprocessingStore,
     FeatureSchemaStore,
 )
@@ -157,11 +161,15 @@ def _argv(tmp_path: Path, *, drop: bool, decisions: Path, partition: date) -> li
     ]
 
 
-def _prepare(tmp_path: Path, null_cell: bool = False) -> date:
+def _prepare(
+    tmp_path: Path, null_cell: bool = False, frame: pd.DataFrame | None = None,
+) -> date:
     root = tmp_path / "factors-root"
     root.mkdir(parents=True, exist_ok=True)
     partition = DATES[0].date()
-    _publish_factor(root, _factor_frame(null_cell), partition)
+    _publish_factor(
+        root, _factor_frame(null_cell) if frame is None else frame, partition
+    )
     return partition
 
 
@@ -238,6 +246,106 @@ def test_review_candidate_is_readable_and_does_not_publish(tmp_path: Path) -> No
     assert len(frame) == len(_factor_frame())
     assert not (tmp_path / "governed" / "feature_preprocessing").exists()
     assert not (tmp_path / "governed" / "feature_schemas").exists()
+
+
+def test_neutralization_can_explicitly_drop_rows_without_reviewed_exposure(
+    tmp_path: Path,
+) -> None:
+    extra_rows = []
+    for instrument_index, instrument in enumerate(("601000.XSHG", "601001.XSHG")):
+        for day_index, day in enumerate(DATES):
+            value = float(10 + instrument_index + day_index)
+            extra_rows.append({
+                "instrument": instrument, "datetime": day,
+                "range_ratio_1d": value, "close_location_1d": value,
+                "amount_20d": value, "volume_ratio_20d": value,
+            })
+    source_frame = pd.concat([_factor_frame(), pd.DataFrame(extra_rows)]).sort_values(
+        ["instrument", "datetime"], kind="mergesort"
+    ).reset_index(drop=True)
+    partition = _prepare(tmp_path, frame=source_frame)
+    rows = []
+    for instrument_index, instrument in enumerate(source_frame["instrument"].unique()):
+        for day_index, day in enumerate(DATES):
+            if instrument == "600000.XSHG" and day_index == 1:
+                continue
+            rows.append({
+                "instrument": instrument,
+                "datetime": day,
+                "industry": "sector",
+                "market_cap": float((instrument_index + 1) * 1_000_000),
+                "liquidity": float((instrument_index + 1) * (day_index + 1)),
+                "available_at": f"{day.date().isoformat()}T09:00:00+08:00",
+            })
+    registry = ModelQualityReviewRegistry().bindings["factor_exposure_panel_v1"]
+
+    def quality_decision(generation_id):
+        return create_reviewed_quality_decision(
+            binding_type="factor_exposure_panel_v1",
+            policy=registry["policy"],
+            status="passed",
+            checks=[{
+                "name": name,
+                "threshold": 0,
+                "observed": 0,
+                "level": "error",
+                "result": "passed",
+            } for name in registry["allowed_checks"]],
+            errors=[],
+            warnings=[],
+            producer_code_fingerprint="0" * 64,
+            private_key_pem=REVIEWER_PRIVATE_KEY,
+            subject_generation_id=generation_id,
+        )
+
+    exposure = FactorExposureStore(tmp_path / "exposure").publish(
+        pd.DataFrame(rows),
+        controls=["industry", "market_cap", "liquidity"],
+        source_id="test-effective-interval-exposure",
+        source_approval_ref="diagnostic-test-only",
+        quality_decision=quality_decision,
+    )
+    argv = _argv(
+        tmp_path, drop=False, decisions=tmp_path / "unused.json",
+        partition=partition,
+    )
+    argv[argv.index("--transform") + 1] = "neutralize_factor_panel"
+    argv[argv.index("--preprocess-name") + 1] = "basic-three-control-neutralized"
+    decision_index = argv.index("--quality-decisions-json")
+    argv[decision_index:decision_index + 2] = [
+        "--candidate-frame-out", str(tmp_path / "neutralized.parquet")
+    ]
+    argv.extend([
+        "--factor-exposure-root", str(tmp_path / "exposure"),
+        "--factor-exposure-generation", exposure["generation_id"],
+        "--neutralization-control", "industry",
+        "--neutralization-control", "market_cap",
+        "--neutralization-control", "liquidity",
+    ])
+    assert module.main(argv) == 2
+    assert not (tmp_path / "neutralized.parquet").exists()
+    assert not (tmp_path / "report.json").exists()
+    argv.append("--drop-missing-exposure-rows")
+    assert module.main(argv) == 0
+    frame = pd.read_parquet(tmp_path / "neutralized.parquet")
+    assert len(frame) == len(source_frame) - 1
+    dropped_row = frame.loc[
+        frame["instrument"].eq("600000.XSHG")
+        & frame["datetime"].eq(DATES[1])
+    ]
+    assert dropped_row.empty
+    report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+    assert report["exposure_coverage"] == {
+        "policy": "drop_missing_exposure_rows",
+        "factor_rows_before_exposure_alignment": len(source_frame),
+        "factor_instruments_before_exposure_alignment": source_frame["instrument"].nunique(),
+        "matched_rows": len(source_frame) - 1,
+        "matched_instruments": source_frame["instrument"].nunique(),
+        "dropped_missing_exposure_rows": 1,
+        "dropped_missing_exposure_instruments": 1,
+        "fully_dropped_missing_exposure_instruments": 0,
+        "source_coverage_complete": False,
+    }
 
 
 def test_the_artifact_never_signs_its_own_review(tmp_path: Path) -> None:
