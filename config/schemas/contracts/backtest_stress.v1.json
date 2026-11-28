@@ -32,6 +32,16 @@
       "type": "string",
       "minLength": 1
     },
+    "target_weight_root": {
+      "type": "string",
+      "minLength": 1
+    },
+    "tax_review_path": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "baseline_binding": {
       "type": "object",
       "additionalProperties": false,

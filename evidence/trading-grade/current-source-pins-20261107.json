@@ -1,6 +1,6 @@
 {
-  "captured_on": "2026-11-28",
-  "git_head_at_capture": "225eaae9484a0621b2a124a850e84dc3f27c942e",
+  "captured_on": "2026-11-29",
+  "git_head_at_capture": "80e5fb860d4aeee692d2a764d002bcb9406f9a51",
   "historical_record_note": "Historical records document earlier uncommitted worktrees; their source hashes remain historical. This snapshot verifies current source bytes for every path named by those records.",
   "kind": "trading_grade_current_source_pins",
   "record_version": 1,
@@ -19,7 +19,7 @@
     },
     {
       "path": "config/schemas/contracts/backtest_stress.v1.json",
-      "sha256": "62b2ec0389fdc8d4324bf9cfb4fb9616d0f58e236710a53b7255d8a76a550541"
+      "sha256": "f828f46222813effeeb8e490ab4273da8ae24e369ed606cd63e498819b4d50ce"
     },
     {
       "path": "config/schemas/contracts/factor_screen_report.v1.json",
@@ -87,11 +87,11 @@
     },
     {
       "path": "docs/trading-grade-progress.md",
-      "sha256": "4771ed4712a007abaa54b217d3fc66050a97bda6eb317b991f72c97ed15e204a"
+      "sha256": "3ea4d7e470ccb2582593d275afb3b1364f3002a4e21185c0ec696efe4a1ee551"
     },
     {
       "path": "docs/trading-grade-training-plan.md",
-      "sha256": "5f3d454a0f1876d3364725e911ce49d838a1b8113bc1c504459630e82d917d0f"
+      "sha256": "c46a1c983ea939d48a326a0a45904fd203aaf7ec3936af532f8aa21b4ff28bfb"
     },
     {
       "path": "docs/user-guide.md",
@@ -134,6 +134,10 @@
       "sha256": "6991db8dac1c9e8a0a25f184ef8a25535cacfef1373a0bbd3dc59b4ac7439583"
     },
     {
+      "path": "scripts/build_diagnostic_execution_facts.py",
+      "sha256": "44f1d2407bb14f6587cc0bbd49237f70de37833e19f981dec5b20c70fae500f4"
+    },
+    {
       "path": "scripts/build_label_sets.py",
       "sha256": "027ba3b9b5d0a5e9e62a47f867b29290445e037dadb2b8e520aa799d722b1906"
     },
@@ -146,8 +150,20 @@
       "sha256": "7e5f9935f2cc3dea187fb406ad1a8289093fa65bf26d9714116dc3fc81342d64"
     },
     {
+      "path": "scripts/publish_annual_benchmark_comparison.py",
+      "sha256": "5182f81b3bac065d8501b7f41a24feaff84585542a3478881e29bbaf377c4b5c"
+    },
+    {
+      "path": "scripts/publish_annual_continuous_comparison.py",
+      "sha256": "5cc30da37972beacb77844ccd22c933e7d08159042b4c985bf8860a5f75bd581"
+    },
+    {
+      "path": "scripts/publish_annual_target_candidates.py",
+      "sha256": "a97699a414782c40d3e270d4ddfa49f923a231612e1b1fa6f9e0c96982836848"
+    },
+    {
       "path": "scripts/publish_backtest_config.py",
-      "sha256": "5003f87b5e3f7ff367ca86589b155b096ff7dd96e84e78761df34a11cdacdfae"
+      "sha256": "7460b013537cac1a659a997039f35d59c56b420cca85c7b66fb364e11aee4624"
     },
     {
       "path": "scripts/publish_backtest_execution_facts.py",
@@ -162,8 +178,12 @@
       "sha256": "3097201f10dcac2841528a91f39a0a121233e6bbd130d8ce30bd897932a9d6d5"
     },
     {
+      "path": "scripts/run_annual_continuous_backtests.py",
+      "sha256": "bd539997aa82c17dbe26d3f487e305fa8b87194c24ac50c6aee3ae47b30a1fbf"
+    },
+    {
       "path": "scripts/run_backtest_stress.py",
-      "sha256": "ed5372e6ba25fb12a31459299256a49c946ceb962f2fbe0fd8ad2bb59d9e7fad"
+      "sha256": "50d4c1c1bb3b2237e084a21fc3a7cb0e08fa62aabffe6d8278c7edcfd05f0e00"
     },
     {
       "path": "scripts/run_walk_forward.py",
@@ -235,7 +255,7 @@
     },
     {
       "path": "src/uq/evaluation/stress.py",
-      "sha256": "b65f7e0dcc7fade40dcbcfab7bac0a56720138b0b75df258d43cf012db522b10"
+      "sha256": "e5d2ad82ee0af92c134b603dc9efdff063aa681f96425ad9cde1c021d4662a13"
     },
     {
       "path": "src/uq/evaluation/walk_forward.py",
@@ -319,7 +339,7 @@
     },
     {
       "path": "tests/test_backtest_stress.py",
-      "sha256": "1f31181437adb8952fd65b1854650342b620d872419ab34c5f45ab620fae7d0e"
+      "sha256": "f00784f894c5a4998a6fafc034b949adcbe3cc8edeea549c7952b51517992a22"
     },
     {
       "path": "tests/test_backtest_v3.py",
@@ -332,6 +352,10 @@
     {
       "path": "tests/test_build_annual_tax_review.py",
       "sha256": "900f836b2b78aa39577103e01ccc69262d0a92cd0b40ebf3b5352aeb357f926d"
+    },
+    {
+      "path": "tests/test_build_diagnostic_execution_facts.py",
+      "sha256": "599d090e93232ca0c8b04aa9bc0bf39757277be096fe46172390d7d1d52b52dd"
     },
     {
       "path": "tests/test_build_label_sets.py",
@@ -382,6 +406,14 @@
       "sha256": "86a5286b6a118d8ce1bcef1ce129264e2cdb5e91f6bb413d86ed7faa2fc5e4b0"
     },
     {
+      "path": "tests/test_publish_annual_target_candidates.py",
+      "sha256": "9627359b5974861011ab095e81a3e499931b0a2b593933f24c3c78d8e4a91585"
+    },
+    {
+      "path": "tests/test_publish_backtest_config.py",
+      "sha256": "213d228feb7e851d4a975cf7607823cb1c8acbb8f99ae8b3741047073d4207ef"
+    },
+    {
       "path": "tests/test_publish_backtest_market_data.py",
       "sha256": "c9c7956f7a095c76dad933fc257168280316e20aaf9280e58f6a7e9e36ca80a2"
     },
@@ -398,6 +430,10 @@
       "sha256": "7b105cbe9f5eb7b086f650cbeb9656b0fb018ba01429e7be42dceff7b1f0066d"
     },
     {
+      "path": "tests/test_run_annual_continuous_backtests.py",
+      "sha256": "3512a76d1cd14e7f18402caae7de77a9cfd38174ec1a3c8d93c4d331ebf44731"
+    },
+    {
       "path": "tests/test_walk_forward.py",
       "sha256": "e07561da5e93c37ef31c9ad75cdd4edaddd59dfe8884745b296b05f4b9ff581b"
     },
@@ -412,6 +448,7 @@
   ],
   "supersedes": [
     "evidence/trading-grade/actual-exposures-v1.json",
+    "evidence/trading-grade/annual-continuous-v5-implementation-v1.json",
     "evidence/trading-grade/annual-event-panel-tax-review-implementation-v1.json",
     "evidence/trading-grade/annual-rights-coverage-implementation-v1.json",
     "evidence/trading-grade/backtest-risk-controls-v1.json",

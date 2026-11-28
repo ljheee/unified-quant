@@ -14,6 +14,10 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--data-root', type=Path, required=True)
     parser.add_argument('--baseline-generation', required=True)
+    parser.add_argument('--target-root', type=Path,
+                        help='target-weight store when it differs from the backtest data root')
+    parser.add_argument('--tax-review-json', type=Path,
+                        help='issuer tax review required for a v5 baseline')
     parser.add_argument('--capital-grid', type=float, nargs='+', required=True)
     parser.add_argument('--minimum-fill-ratio', type=float, required=True)
     parser.add_argument('--maximum-risk-breach-sessions', type=int, required=True)
@@ -28,7 +32,8 @@ def main(argv: list[str] | None = None) -> int:
             'require_positive_return': args.require_positive_return,
         }, config_quality_decision=_load_decision(args.quality_decisions_json, 'backtest_config'),
         result_quality_decision=_load_decision(args.quality_decisions_json, 'backtest_result'),
-        report_root=args.report_root)
+        report_root=args.report_root, target_root=args.target_root,
+        tax_review_path=args.tax_review_json)
     print(json.dumps(report, indent=2, ensure_ascii=False))
     return 0
 

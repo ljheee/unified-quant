@@ -71,12 +71,15 @@ def test_result_retry_does_not_depend_on_publisher_error_wording(tmp_path, monke
     assert restored == stored
 
 
-def test_v4_stress_inputs_replay_the_bound_dividend_event_panel(tmp_path, monkeypatch):
+@pytest.mark.parametrize("contract_version", [4, 5])
+def test_event_stress_inputs_replay_the_bound_panel_and_v5_tax_review(
+    tmp_path, monkeypatch, contract_version,
+):
     import uq.evaluation.stress as module
     from tests.test_backtest_v4_corporate_action_engine import DAYS, _action_panel
 
     config = {
-        "contract_version": 4, "start_date": DAYS[0], "end_date": DAYS[1],
+        "contract_version": contract_version, "start_date": DAYS[0], "end_date": DAYS[1],
         "price_source_binding": {"set_digest_sha256": "a" * 64},
         "execution_facts_binding": {"generation_id": "b" * 64},
         "calendar_binding": {"generation_id": "c" * 64, "checksum_sha256": "d" * 64},
@@ -148,9 +151,16 @@ def test_v4_stress_inputs_replay_the_bound_dividend_event_panel(tmp_path, monkey
     monkeypatch.setattr(module, "reject_symlinks_within", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(module, "_verify_review", lambda *_args, **_kwargs: None)
 
-    replay = module._inputs(tmp_path, base, config)
+    tax_review = tmp_path / "tax-review.json"
+    replay = module._inputs(
+        tmp_path, base, config,
+        tax_review_path=tax_review if contract_version == 5 else None,
+    )
     pd.testing.assert_frame_equal(replay["corporate_action_events"], events)
     assert "corporate_action_instruments" not in replay
+    assert ("tax_review_path" in replay) is (contract_version == 5)
+    if contract_version == 5:
+        assert replay["tax_review_path"] == tax_review
 
 
 def test_half_fill_stress_actually_changes_fills_and_is_not_assumed_to_reduce_profit(tmp_path):

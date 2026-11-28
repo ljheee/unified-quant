@@ -148,13 +148,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--start", type=dt.date.fromisoformat, required=True)
     parser.add_argument("--end", type=dt.date.fromisoformat, required=True)
     parser.add_argument("--backtest-name", required=True)
-    parser.add_argument("--contract-version", type=int, choices=(2, 3, 4), default=2)
+    parser.add_argument("--contract-version", type=int, choices=(2, 3, 4, 5), default=2)
     parser.add_argument("--commission-bps", type=float, default=2.5)
     parser.add_argument("--stamp-duty-bps", type=float, default=5.0)
     parser.add_argument("--slippage-bps", type=float, default=1.0)
     parser.add_argument("--volume-participation-cap", type=float, default=None)
     parser.add_argument("--limit-ratio", type=float, default=None, help="v2 only; defaults to 0.1")
     parser.add_argument("--execution-facts-generation", help="v3: published pre-open execution facts")
+    parser.add_argument("--dividend-tax-review-json", type=Path,
+                        help="v5: reviewed domestic-individual tax-input document")
     parser.add_argument("--minimum-commission-cny", type=float)
     parser.add_argument("--impact-type", choices=("linear", "square_root"), default="square_root")
     parser.add_argument("--impact-coefficient-bps", type=float)
@@ -180,7 +182,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.start > args.end:
         parser.error("--start must not follow --end")
-    if args.contract_version in {3, 4}:
+    if args.contract_version in {3, 4, 5}:
         for name in ("execution_facts_generation", "volume_participation_cap", "minimum_commission_cny",
                      "impact_coefficient_bps", "impact_maximum_bps"):
             if getattr(args, name) is None:
@@ -204,12 +206,16 @@ def main(argv: list[str] | None = None) -> int:
                                              args.impact_coefficient_bps, args.impact_maximum_bps,
                                              args.max_industry_weight, args.max_turnover,
                                              args.max_drawdown_stop, args.volatility_target_annualized,
-                                             args.volatility_lookback_sessions,
+                                             args.volatility_lookback_sessions, args.dividend_tax_review_json,
                                              args.volatility_min_history_sessions)) or (
         args.fill_rate_multiplier != 1 or args.rebalance_every_n_sessions != 1
         or args.max_single_weight != 1 or args.cash_reserve != 0
     )):
         parser.error("execution facts, extended costs and risk constraints require v3")
+    if args.contract_version == 5 and args.dividend_tax_review_json is None:
+        parser.error("v5 requires --dividend-tax-review-json")
+    if args.contract_version != 5 and args.dividend_tax_review_json is not None:
+        parser.error("dividend tax review is only valid for v5")
 
     market = _market_bindings(args.market_inputs)
 
@@ -218,7 +224,7 @@ def main(argv: list[str] | None = None) -> int:
     # Reading the frame through its store re-verifies the parquet bytes against the
     # manifest's checksum, so a name that does not resolve -- or a partition whose
     # bytes drifted -- is refused here rather than baked into the config.
-    if args.contract_version in {3, 4}:
+    if args.contract_version in {3, 4, 5}:
         from uq.backtest.execution_facts import ExecutionFactsStore, RawExecutionPriceStore, facts_binding
 
         price_source_binding, price_frame = RawExecutionPriceStore(args.data_root).read_window(
@@ -263,7 +269,8 @@ def main(argv: list[str] | None = None) -> int:
     for name, dataset_type in (
         ("calendar_binding", "calendar"),
         ("suspension_binding", "suspension"),
-        ("corporate_action_binding", "corporate_action_events" if args.contract_version == 4 else "corporate_action"),
+        ("corporate_action_binding", "corporate_action_events"
+         if args.contract_version in {4, 5} else "corporate_action"),
     ):
         binding = market[name]
         generation = binding.get("dataset_generation_id") or binding.get("generation_id")
@@ -272,7 +279,7 @@ def main(argv: list[str] | None = None) -> int:
         # so a market-inputs report that does not match the store is refused here
         # rather than being baked into the config.
         market_frame = market_store.read_frame(generation, checksum, dataset_type=dataset_type)
-        if dataset_type == "calendar" and args.contract_version in {3, 4}:
+        if dataset_type == "calendar" and args.contract_version in {3, 4, 5}:
             calendar_dates = sorted(pd.to_datetime(market_frame["date"]).dt.strftime("%Y-%m-%d").tolist())
             if (calendar_dates != price_dates or price_dates[0] != args.start.isoformat()
                     or price_dates[-1] != args.end.isoformat()):
@@ -334,14 +341,15 @@ def main(argv: list[str] | None = None) -> int:
         "corporate_action_binding": {
             "dataset_generation_id": market["corporate_action_binding"]["dataset_generation_id"],
             "data_checksum_sha256": market["corporate_action_binding"]["data_checksum_sha256"],
-            **({"dataset_type": "corporate_action_events"} if args.contract_version == 4 else {}),
+            **({"dataset_type": "corporate_action_events"}
+               if args.contract_version in {4, 5} else {}),
         },
         "suspension_binding": {
             "dataset_generation_id": market["suspension_binding"]["dataset_generation_id"],
             "data_checksum_sha256": market["suspension_binding"]["data_checksum_sha256"],
         },
     }
-    if args.contract_version in {3, 4}:
+    if args.contract_version in {3, 4, 5}:
         manifest["execution_model"] = {
             "type": "daily_t1_open", "sellable_quantity_rule": "prior_day_holding_only",
             "lot_rule_source": "execution_facts", "volume_participation_cap": args.volume_participation_cap,
@@ -368,7 +376,7 @@ def main(argv: list[str] | None = None) -> int:
                 "lookback_sessions": args.volatility_lookback_sessions,
                 "min_history_sessions": args.volatility_min_history_sessions,
             }
-    if args.contract_version == 4:
+    if args.contract_version in {4, 5}:
         manifest["corporate_action_model"] = {
             "entitlement_rule": "record_date_end_of_session_shares",
             "ex_date_receivables": "included_in_nav_not_available_for_orders",
@@ -377,6 +385,29 @@ def main(argv: list[str] | None = None) -> int:
             "fractional_stock_entitlement": "reject",
             "rights_issue": "reviewed_complete_window_exclusion_list_required",
         }
+    tax_review_binding = None
+    if args.contract_version == 5:
+        from uq.backtest.dividend_tax_review import load_domestic_individual_tax_review
+
+        verified_tax_review = load_domestic_individual_tax_review(
+            args.data_root, args.dividend_tax_review_json,
+        )
+        manifest["dividend_tax_account_model"] = {
+            "account_class": "domestic_individual_ordinary_a_share",
+            "tax_payable_rule": "sale_day_end_of_session",
+            "cash_debit_rule": "next_session_before_orders",
+            "spendable_cash_rule": "reserve_accrued_tax_on_sale_day",
+        }
+        tax_review_binding = {
+            "account_class": verified_tax_review["account_class"],
+            "review_version": verified_tax_review["review_version"],
+            "review_sha256": verified_tax_review["review_sha256"],
+            "event_panel_generation_id": verified_tax_review["event_panel_generation_id"],
+            "event_panel_checksum_sha256": verified_tax_review[
+                "event_panel_checksum_sha256"
+            ],
+        }
+        manifest["dividend_tax_review_binding"] = tax_review_binding
     published = BacktestConfigStore(args.data_root).publish(
         manifest,
         quality_decision=_load_decision(
@@ -396,6 +427,8 @@ def main(argv: list[str] | None = None) -> int:
         "universe_id": args.universe_id,
         "universe_snapshot_generation_id": args.universe_snapshot,
     }
+    if tax_review_binding is not None:
+        report["dividend_tax_review_binding"] = tax_review_binding
     print(json.dumps(report, indent=2, ensure_ascii=False))
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)

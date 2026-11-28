@@ -91,9 +91,16 @@ def _grid(values: list[float]) -> list[float]:
     return sorted(float(value) for value in values)
 
 
-def _inputs(root: Path, base: dict, config: dict) -> dict:
-    if config['contract_version'] not in {3, 4}:
-        raise ContractError('cost/capacity stress requires a v3 or v4 raw execution baseline')
+def _inputs(
+    root: Path,
+    base: dict,
+    config: dict,
+    *,
+    target_root: Path | None = None,
+    tax_review_path: Path | None = None,
+) -> dict:
+    if config['contract_version'] not in {3, 4, 5}:
+        raise ContractError('cost/capacity stress requires a v3, v4 or v5 raw execution baseline')
     _, raw = RawExecutionPriceStore(root).read_window(config['start_date'], config['end_date'],
                                                     config['price_source_binding'])
     raw['date'] = pd.to_datetime(raw['session_date']).dt.strftime('%Y-%m-%d')
@@ -109,7 +116,7 @@ def _inputs(root: Path, base: dict, config: dict) -> dict:
     suspension = market.read_frame(config['suspension_binding']['dataset_generation_id'],
         config['suspension_binding']['data_checksum_sha256'], dataset_type='suspension',
         required_columns={'date', 'instrument', 'suspended'})
-    if config['contract_version'] == 4:
+    if config['contract_version'] in {4, 5}:
         from ..backtest.corporate_actions import ACTION_EVENT_COLUMNS
 
         corporate = market.read_frame(
@@ -122,14 +129,15 @@ def _inputs(root: Path, base: dict, config: dict) -> dict:
             config['corporate_action_binding']['data_checksum_sha256'], dataset_type='corporate_action',
             required_columns={'date', 'instrument'})
     weights = {}
-    store = TargetWeightStore(root)
+    weight_root = root if target_root is None else target_root
+    store = TargetWeightStore(weight_root)
     for binding in base['target_weight_bindings']:
         day, generation = binding['decision_date'], binding['generation_id']
-        directory = root / 'target_weights' / f'date={day}' / f'generation={generation}'
+        directory = weight_root / 'target_weights' / f'date={day}' / f'generation={generation}'
         for name in ('manifest.json', 'data.parquet'):
-            reject_symlinks_within(root, directory / name, label='stress target weights')
+            reject_symlinks_within(weight_root, directory / name, label='stress target weights')
         target, frame = store.read(generation, day)
-        _verify_review(root, target, 'target_weights', 'target_weights_v1')
+        _verify_review(weight_root, target, 'target_weights', 'target_weights_v1')
         if (target['manifest_digest_sha256'] != binding['manifest_digest_sha256']
                 or target['portfolio_definition_generation_id'] != base['portfolio_definition_generation_id']
                 or target['universe_snapshot_generation_id'] != config['universe_binding']['snapshot_generation_id']
@@ -142,23 +150,42 @@ def _inputs(root: Path, base: dict, config: dict) -> dict:
         'suspension_dates': {(str(row.date), str(row.instrument)) for row in
                              suspension.loc[suspension['suspended'].astype(bool)].itertuples(index=False)},
     }
-    if config['contract_version'] == 4:
+    if config['contract_version'] in {4, 5}:
         inputs['corporate_action_events'] = corporate
     else:
         inputs['corporate_action_instruments'] = set(corporate['instrument'].astype(str))
+    if config['contract_version'] == 5:
+        if tax_review_path is None:
+            raise ContractError('v5 stress requires its issuer tax review document')
+        inputs['tax_review_path'] = tax_review_path
     return inputs
 
 
 def _same_frames(left: dict, right: dict) -> None:
     try:
-        names = ('equity_curve', 'daily_metrics', 'fills', 'corporate_actions')
+        names = (
+            'equity_curve', 'daily_metrics', 'fills', 'corporate_actions',
+            'dividend_tax_ledger',
+        )
         for name in names:
             if name not in left and name not in right:
                 continue
             if name not in left or name not in right:
                 raise AssertionError(f'artifact presence differs for {name}')
-            pd.testing.assert_frame_equal(left[name].reset_index(drop=True), right[name].reset_index(drop=True),
-                                          check_dtype=False, check_exact=True)
+            left_frame = left[name].reset_index(drop=True)
+            right_frame = right[name].reset_index(drop=True)
+            keys = [
+                column for column in (
+                    'date', 'decision_date', 'instrument', 'side', 'event', 'event_id',
+                )
+                if column in left_frame and column in right_frame
+            ]
+            if keys:
+                left_frame = left_frame.sort_values(keys, kind='mergesort').reset_index(drop=True)
+                right_frame = right_frame.sort_values(keys, kind='mergesort').reset_index(drop=True)
+            pd.testing.assert_frame_equal(
+                left_frame, right_frame, check_dtype=False, check_exact=True,
+            )
     except AssertionError as exc:
         raise ContractError('baseline replay differs from its published artifacts') from exc
 
@@ -229,7 +256,7 @@ def _publish_result(root: Path, manifest: dict, frames: dict, targets: list, dec
 
 def _derive(root: Path, baseline_binding: dict, grid: list, policy: dict, bindings: list) -> tuple[list, dict]:
     base, config, base_frames = _verified_result(root, baseline_binding['generation_id'])
-    if _binding(base) != baseline_binding or config['contract_version'] not in {3, 4}:
+    if _binding(base) != baseline_binding or config['contract_version'] not in {3, 4, 5}:
         raise ContractError('stress baseline binding/version mismatch')
     expected_names = list(_COST_CASES) + [f'capital_{index}' for index in range(len(grid))]
     if [binding['name'] for binding in bindings] != expected_names:
@@ -266,13 +293,20 @@ def _derive(root: Path, baseline_binding: dict, grid: list, policy: dict, bindin
 def run_backtest_stress(
     data_root: Path | str, baseline_generation: str, *, capital_grid: list[float], capacity_policy: dict,
     config_quality_decision, result_quality_decision, report_root: Path | str | None = None,
+    target_root: Path | str | None = None, tax_review_path: Path | str | None = None,
 ) -> dict:
     root = Path(data_root).resolve()
     policy, grid = _policy(capacity_policy), _grid(capital_grid)
     project = Path(__file__).resolve().parents[3]
     environment = capture_environment(project)
     base, config, frames = _verified_result(root, baseline_generation)
-    replay_inputs = _inputs(root, base, config)
+    replay_inputs = _inputs(
+        root,
+        base,
+        config,
+        target_root=None if target_root is None else Path(target_root).resolve(),
+        tax_review_path=None if tax_review_path is None else Path(tax_review_path).resolve(),
+    )
     engine = BacktestEngine(root)
     replay, replay_frames = engine.run(config=config, **replay_inputs)
     _same_frames(frames, replay_frames)
@@ -298,7 +332,12 @@ def run_backtest_stress(
         raise ContractError('backtest stress implementation/environment changed during execution')
     payload = {
         'contract_version': 1, 'diagnostic_only': True, 'calibration_status': 'assumptions_not_market_calibrated',
-        'data_root': str(root), 'baseline_binding': _binding(base), 'capital_grid': grid, 'capacity_policy': policy,
+        'data_root': str(root),
+        'target_weight_root': str(Path(target_root).resolve() if target_root is not None else root),
+        'tax_review_path': (
+            None if tax_review_path is None else str(Path(tax_review_path).resolve())
+        ),
+        'baseline_binding': _binding(base), 'capital_grid': grid, 'capacity_policy': policy,
         'scenarios': scenarios, 'conclusions': conclusions,
         'execution_environment': {name: environment[name] for name in environment_fields},
     }
@@ -365,7 +404,16 @@ class BacktestStressStore:
             raise ContractError('backtest stress capital grid is not sorted')
         root = Path(manifest['data_root'])
         base, config, _ = _verified_result(root, manifest['baseline_binding']['generation_id'])
-        _inputs(root, base, config)
+        _inputs(
+            root,
+            base,
+            config,
+            target_root=Path(manifest.get('target_weight_root', str(root))),
+            tax_review_path=(
+                None if manifest.get('tax_review_path') is None
+                else Path(manifest['tax_review_path'])
+            ),
+        )
         bindings = [{key: row[key] for key in ('name', 'config_binding', 'result_binding')}
                     for row in manifest['scenarios']]
         scenarios, conclusions = _derive(root, manifest['baseline_binding'], grid, policy, bindings)

@@ -1,0 +1,149 @@
+{
+  "record_version": 1,
+  "kind": "trading_grade_annual_continuous_v5_implementation",
+  "date": "2026-11-29",
+  "git_head": "80e5fb860d4aeee692d2a764d002bcb9406f9a51",
+  "worktree_status": "uncommitted implementation on the reviewed HEAD",
+  "files": [
+    {
+      "path": "config/schemas/contracts/backtest_stress.v1.json",
+      "sha256": "f828f46222813effeeb8e490ab4273da8ae24e369ed606cd63e498819b4d50ce"
+    },
+    {
+      "path": "scripts/publish_backtest_config.py",
+      "sha256": "7460b013537cac1a659a997039f35d59c56b420cca85c7b66fb364e11aee4624"
+    },
+    {
+      "path": "tests/test_publish_backtest_config.py",
+      "sha256": "213d228feb7e851d4a975cf7607823cb1c8acbb8f99ae8b3741047073d4207ef"
+    },
+    {
+      "path": "scripts/run_backtest_stress.py",
+      "sha256": "50d4c1c1bb3b2237e084a21fc3a7cb0e08fa62aabffe6d8278c7edcfd05f0e00"
+    },
+    {
+      "path": "src/uq/evaluation/stress.py",
+      "sha256": "e5d2ad82ee0af92c134b603dc9efdff063aa681f96425ad9cde1c021d4662a13"
+    },
+    {
+      "path": "tests/test_backtest_stress.py",
+      "sha256": "f00784f894c5a4998a6fafc034b949adcbe3cc8edeea549c7952b51517992a22"
+    },
+    {
+      "path": "scripts/build_diagnostic_execution_facts.py",
+      "sha256": "44f1d2407bb14f6587cc0bbd49237f70de37833e19f981dec5b20c70fae500f4"
+    },
+    {
+      "path": "tests/test_build_diagnostic_execution_facts.py",
+      "sha256": "599d090e93232ca0c8b04aa9bc0bf39757277be096fe46172390d7d1d52b52dd"
+    },
+    {
+      "path": "scripts/publish_annual_target_candidates.py",
+      "sha256": "a97699a414782c40d3e270d4ddfa49f923a231612e1b1fa6f9e0c96982836848"
+    },
+    {
+      "path": "tests/test_publish_annual_target_candidates.py",
+      "sha256": "9627359b5974861011ab095e81a3e499931b0a2b593933f24c3c78d8e4a91585"
+    },
+    {
+      "path": "scripts/run_annual_continuous_backtests.py",
+      "sha256": "bd539997aa82c17dbe26d3f487e305fa8b87194c24ac50c6aee3ae47b30a1fbf"
+    },
+    {
+      "path": "tests/test_run_annual_continuous_backtests.py",
+      "sha256": "3512a76d1cd14e7f18402caae7de77a9cfd38174ec1a3c8d93c4d331ebf44731"
+    },
+    {
+      "path": "scripts/publish_annual_continuous_comparison.py",
+      "sha256": "5cc30da37972beacb77844ccd22c933e7d08159042b4c985bf8860a5f75bd581"
+    },
+    {
+      "path": "scripts/publish_annual_benchmark_comparison.py",
+      "sha256": "5182f81b3bac065d8501b7f41a24feaff84585542a3478881e29bbaf377c4b5c"
+    }
+  ],
+  "artifacts": [
+    {
+      "name": "execution_facts",
+      "path": "data/trading-grade-history/reports/history-annual-execution-facts-diagnostic-v3-20261129.json",
+      "sha256": "b0c888c31505024bdf23144ee63afa38e8ab55075edebcdcf98ba5f6530d1629"
+    },
+    {
+      "name": "target_publication",
+      "path": "data/trading-grade-history/reports/history-annual-target-weight-publication-v2-scoped-20261128.json",
+      "sha256": "62c391199d8dd2a0687b1d4c31f3f32fe36bc5587856c2dd763a457c493db0f4"
+    },
+    {
+      "name": "v5_config",
+      "path": "data/trading-grade-history/reports/history-annual-backtest-config-v5b-20261129.json",
+      "sha256": "f74745f774c71f03ede1928b0092b67594f1158f83bce23289c4a1ed971224cb"
+    },
+    {
+      "name": "continuous_pair",
+      "path": "data/trading-grade-history/reports/history-annual-continuous-pair-v5b-20261129.json",
+      "sha256": "527151e6848e05781f0bef779d031927b9f60d188254c9c3825d6db25e1030f1"
+    },
+    {
+      "name": "continuous_comparison",
+      "path": "data/trading-grade-history/reports/history-annual-continuous-comparison-v5b-20261129.json",
+      "sha256": "f4c22678cb5c4c432d0f97074a8900cfb5c0aa73204e41b361dfa79500e5dd79"
+    },
+    {
+      "name": "equal_benchmark",
+      "path": "data/trading-grade-history/reports/history-annual-benchmark-equal-v5b-20261129.json",
+      "sha256": "4f4d58cf6c9ae781650a32a5836bb40e66d1afea59c2f667aeb048a2d868e5c3"
+    },
+    {
+      "name": "lightgbm_benchmark_comparison",
+      "path": "data/trading-grade-history/reports/history-annual-lightgbm-vs-equal-v5-20261129.json",
+      "sha256": "3949c74a3543c9885582dc3e1ea93a39c12a4296e9ce3105b95b807cb0500956"
+    },
+    {
+      "name": "linear_benchmark_comparison",
+      "path": "data/trading-grade-history/reports/history-annual-linear-vs-equal-v5-20261129.json",
+      "sha256": "6b4936693aaa7eea44e2653d326cddcd2c524f193acabfca0d08368c80f7e3a9"
+    },
+    {
+      "name": "stress",
+      "path": "data/trading-grade-history/stress-reports/annual-lightgbm-v5/backtest_stress/generation=9b49be110f91c6849e143889b3e1c0158b4dba0db86ee82281b86c145bdb111d/manifest.json",
+      "sha256": "d14973be88a2494be69b7d334bbe4b112a2c4b3a4a62ce47cd28f73c3c026575"
+    },
+    {
+      "name": "lightgbm_attribution",
+      "path": "data/trading-grade-history/derived/annual-lightgbm-nav-attribution-v5/backtest_nav_attributions/generation=4d346499fc9e12effe53fe9221e987512c36ebc9b5b4bc1ee01dd48d79302884/manifest.json",
+      "sha256": "077aa5a11a6cea7b8e1fa8329d9d43e6ee762826e948402f52d5db0f9bc0c349"
+    },
+    {
+      "name": "linear_attribution",
+      "path": "data/trading-grade-history/derived/annual-linear-nav-attribution-v5/backtest_nav_attributions/generation=7ba9f403de457aeb3b184e744524b0f3f06aef53cbef7a9d03f5b58fc46cbe9c/manifest.json",
+      "sha256": "914c59eb26d73688b2bcca638736d12b4c21872187fc05552dabac959506a32f"
+    }
+  ],
+  "checks": [
+    {
+      "command": ".venv/bin/python -m pytest tests/test_backtest_stress.py::test_event_stress_inputs_replay_the_bound_panel_and_v5_tax_review tests/test_publish_backtest_config.py::test_v5_config_publisher_requires_a_tax_review_document tests/test_build_diagnostic_execution_facts.py tests/test_publish_annual_target_candidates.py tests/test_run_annual_continuous_backtests.py --tb=short",
+      "exit_code": 0,
+      "passed": 7
+    },
+    {
+      "command": ".venv/bin/python -m pytest --tb=short",
+      "exit_code": 0,
+      "passed": 2092,
+      "skipped": 44,
+      "warnings": 389,
+      "elapsed_seconds": 369.34
+    }
+  ],
+  "scope": {
+    "account_class": "domestic_individual_ordinary_a_share",
+    "continuous_account": true,
+    "stitched_fold_pnl": false,
+    "sessions": 249,
+    "one_year_session_requirement_met": false,
+    "historical_pit_complete": false,
+    "industry_pit_complete": false,
+    "formal_quality_authorization": false,
+    "release_certification_matrix": "not_run"
+  },
+  "archive_checksum_sha256": "b74a02d5f8ccf63bcc2f9f97cc7d7ba904d7cfcaf544101940ab01f9472ffeec"
+}

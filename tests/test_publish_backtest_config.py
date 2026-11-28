@@ -194,6 +194,27 @@ def _run(root: Path, market: dict, price: str, universe: str, decisions: Path, *
     return json.loads(result.stdout)
 
 
+def test_v5_config_publisher_requires_a_tax_review_document(tmp_path: Path) -> None:
+    arguments = [
+        sys.executable, str(SCRIPT),
+        "--data-root", str(tmp_path), "--universe-root", str(tmp_path),
+        "--universe-id", UNIVERSE, "--universe-snapshot", UNIVERSE_GENERATION,
+        "--market-inputs", str(tmp_path / "market.json"),
+        "--start", START.isoformat(), "--end", END.isoformat(),
+        "--backtest-name", "domestic-tax-v5",
+        "--contract-version", "5",
+        "--quality-decisions-json", str(tmp_path / "decisions.json"),
+        "--execution-facts-generation", "2" * 64,
+        "--volume-participation-cap", "0.05",
+        "--minimum-commission-cny", "5",
+        "--impact-coefficient-bps", "10",
+        "--impact-maximum-bps", "100",
+    ]
+    result = subprocess.run(arguments, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "v5 requires --dividend-tax-review-json" in result.stderr
+
+
 def test_publishes_a_config_the_store_and_backtest_both_read_back(tmp_path: Path) -> None:
     price = _adjusted_price(tmp_path, SESSIONS)
     market = _market_inputs(tmp_path)
