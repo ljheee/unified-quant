@@ -1,5 +1,7 @@
 import copy
 import json
+import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -14,6 +16,19 @@ from uq.contracts.gate_contracts import (
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "config/schemas/fixtures"
+
+
+def test_lockfile_fallback_python_selector_accepts_python_313(tmp_path):
+    binary = tmp_path / "bin" / "python3.13"
+    binary.parent.mkdir()
+    binary.write_text("#!/bin/sh\nprintf '3.13\\n'\n")
+    binary.chmod(0o755)
+    completed = subprocess.run(
+        ["/bin/bash", str(ROOT / "scripts/python-for-gate.sh")],
+        check=True, capture_output=True, text=True,
+        env={**os.environ, "PYTHON_BIN": str(binary)},
+    )
+    assert completed.stdout.strip() == str(binary)
 
 
 def test_canonical_v2_identity_excludes_run_metadata():

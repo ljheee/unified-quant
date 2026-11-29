@@ -4,7 +4,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GATE_DIR="${UQ_GATE_DIR:-$ROOT/.gate}"
 mkdir -p "$GATE_DIR"
-PYTHON_BIN="${PYTHON_BIN:-$(/usr/bin/env bash "$ROOT/scripts/python-for-gate.sh")}"
+
+file_sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
 
 if [[ "${UQ_GATE_EXTRAS:-}" == "qlib" ]]; then
   gate_extras=(--extra dev --extra real --extra qlib)
@@ -16,15 +23,16 @@ fi
 
 if command -v uv >/dev/null 2>&1; then
   runner="uv"
-  lockfile_digest="$("$PYTHON_BIN" -c 'import hashlib,pathlib; print(hashlib.sha256(pathlib.Path("uv.lock").read_bytes()).hexdigest())')"
+  lockfile_digest="$(file_sha256 uv.lock)"
   uv export --format requirements-txt --no-hashes "${gate_extras[@]}" > "$GATE_DIR/requirements.lock.txt"
 else
   runner="lockfile-fallback"
-  lockfile_digest="$("$PYTHON_BIN" -c 'import hashlib,pathlib; print(hashlib.sha256(pathlib.Path("uv.lock").read_bytes()).hexdigest())')"
+  PYTHON_BIN="${PYTHON_BIN:-$(/usr/bin/env bash "$ROOT/scripts/python-for-gate.sh")}"
+  lockfile_digest="$(file_sha256 uv.lock)"
   "$PYTHON_BIN" scripts/export_locked_requirements.py --extras "${extras_label[@]}" > "$GATE_DIR/requirements.lock.txt"
 fi
 
-requirements_digest="$(sha256sum "$GATE_DIR/requirements.lock.txt" | awk '{print $1}')"
+requirements_digest="$(file_sha256 "$GATE_DIR/requirements.lock.txt")"
 printf '%s\n' "$requirements_digest" > "$GATE_DIR/requirements.lock.txt.sha256"
 
 if [[ "$runner" == "uv" ]]; then
@@ -46,13 +54,15 @@ fi
 git_commit="$(git rev-parse HEAD 2>/dev/null || echo unknown)"
 if [[ "$runner" == "uv" ]]; then
   python_version="$(uv run --no-sync python -c 'import sys; print(sys.version.split()[0])')"
+  report_python=(uv run --no-sync python)
 else
   python_version="$("$GATE_DIR/venv/bin/python" -c 'import sys; print(sys.version.split()[0])')"
+  report_python=("$GATE_DIR/venv/bin/python")
 fi
 
 printf '%s\n' "${install_command[*]} && ${test_command[*]}" > "$GATE_DIR/command.txt"
 
-"$PYTHON_BIN" - \
+"${report_python[@]}" - \
   "$GATE_DIR/command.txt" \
   "$runner" \
   "$python_version" \
