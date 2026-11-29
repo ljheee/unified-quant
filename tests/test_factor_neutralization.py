@@ -394,6 +394,7 @@ def test_research_chain_only_replays_an_exposure_drop_bound_by_input_fingerprint
         )
     ].reset_index(drop=True)
     fingerprint = FeaturePreprocessorBuilder.frame_fingerprint(selected_factors)
+    original_factors = factors.copy(deep=True)
 
     replay_factors, replay_exposures = _select_preprocessing_input(
         factors,
@@ -403,6 +404,7 @@ def test_research_chain_only_replays_an_exposure_drop_bound_by_input_fingerprint
     )
 
     pd.testing.assert_frame_equal(replay_factors, selected_factors)
+    pd.testing.assert_frame_equal(factors, original_factors)
     assert (
         replay_factors[["instrument", "datetime"]].merge(
             replay_exposures[["instrument", "datetime"]],

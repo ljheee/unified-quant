@@ -4909,3 +4909,49 @@ tests/test_lightgbm_selection.py tests/test_publish_feature_preprocessing.py -q 
 逐日读回说明并重钉源码摘要，未重跑完整矩阵。`git diff --check` 与源码摘要定向
 回归在最终工作树再次核对。未运行 `scripts/run_gate.sh`、实时供应商调用或生产
 质量评审；测试密钥签名不构成发布授权。
+
+## 2026-11-29 — v3 三控制样本、受预算 LightGBM 与 v5–v8 批量预检闭合
+
+本轮在当前工作树补上三类缺口，全部仍限定为测试密钥诊断。第一，2022–2023 年
+全市场 exposure 的 10 个 null `turnover_rate_f` 现在只有当 `turnover_rate`、
+`float_share`、`free_share` 和 `total_share` 均有限、换手非负且
+`0 < free_share <= float_share <= total_share` 时，才按官方字段关系
+`turnover_rate * float_share / free_share` 派生；清单逐键保存来源日、输入和结果。
+其中 7 行进入 1,812,339 行样本。剩余 8,392 个样本 exposure 缺口分为 8,320 行
+没有有效 SW2021 行业区间和 72 行前一日明确 `suspend_d(S)`，继续按 listwise
+exclusion 处理并披露，不补零、不猜行业。v3 exposure generation
+`0188e511…`、预处理 `d3b41eeb…`、模型数据集 `c87dc935…` 均经 owning reader
+验证；数据集 1,803,947 行、157 特征、无空特征或重复键。
+
+第二，数据集重建时发现调用方仍绑定上一版 exposure generation；fail-closed
+摘要拒绝阻止了错误发布。修正调用方后，`_select_preprocessing_input` 又从
+“先对全帧对齐、异常后再裁行”改为先一次计算精确覆盖，全命中时直接对齐，部分
+命中时再按输入摘要裁行。真实重放逐步核对 1,812,339→1,803,947 个键和输入摘要
+`62a5f700…`；中性化回归 **18 passed**。这不是放宽门禁，失败时的错误现在同时
+报告期望和实际摘要。
+
+第三，`ResearchFoldExecutor.preflight` 原先把完整 paper 绑定读回仅放在
+v9–v11；v5–v8 虽会在后续检查根目录和风险文档，却未在整批首折前按各自 owning
+reader 重放 market/calendar/suspension/action bindings。现对 v5–v11 全部 request
+先验证 schema 和根输入，再分派 v5–v8 或 v9–v11 的完整 paper binding reader；
+v10/v11 仍额外验证签名 LightGBM selection。新增 v7 第二折市场输入缺失回归，证明
+失败发生在任何 attempt 发布前；`tests/test_walk_forward_runner.py` → **26 passed、
+1 skipped**。
+
+固定切分下的 v3 预测与成本化诊断继续淘汰 LightGBM：Qlib Linear/LightGBM 日均
+RankIC 为 **0.026756/0.021018**，配对差 **-0.005738**（HAC lag 4 t=-0.565）；
+249 日累计收益为 **-8.0464%/-4.8879%**。LightGBM 相对线性年化超额 **+3.1940%**
+（IR 0.1718），但 2023 年超额 **-2.8089%**（IR -0.2353），并落后同成本等权
+基准年化 **4.4323%**（IR -0.1689）。LightGBM 的 3 个候选经数据集代次预算
+流式选择，选中 60 trees/7 leaves/lr=0.08/min_child_samples=30；result
+`2f656c56…` 与测试密钥 credential `bf8b9197…` 已读回。488 个目标、两份 249 日
+v5 账户、逐日 NAV 归因以及三资本/三成本压力网格均完成；LightGBM 仅 100 万资本
+档满足本次 `fill>=95%` 且零越限策略，1,000 万有 24 个越限日，1 亿 fill 74.70%、
+7 个越限和 14 个未定价订单。`market_capacity_certified=false`。
+
+最终当前工作树 `.venv/bin/python -m pytest --tb=short` → **2,110 passed、
+44 skipped、389 warnings**（364.18 秒）；`.venv-qlib/bin/python -m pytest
+--tb=short` → **2,153 passed、1 skipped、454 warnings**（542.76 秒）。
+源码 pin 随后重钉并做了定向复核；`git diff --check` 通过。此项仍不证明历史
+供应商 vintage、严格 PIT、正式质量签名或未观察 OOS，且 paper v4 执行模型升级
+尚未实现。

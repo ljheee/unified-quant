@@ -1,6 +1,6 @@
 # Training Evaluation Diagnostics
 
-> Current behavior reference. Last checked: `2026-11-29` for explicit exposure coverage in full-market neutralization candidates against the worktree based on HEAD `a655592c2d58a223dfb8055d04b2bc5c6dec958e`. Earlier paths retain their recorded verification; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-29` for the v3 neutralized prediction pair, costed continuous accounts, benchmark comparisons, NAV attribution and coverage-first exposure selection against the worktree based on HEAD `e4b673186929a56bfa6235f809199f2403ed1357`. Earlier paths retain their recorded verification; live-source and release certification remain separate.
 
 This subsystem adds recomputable research diagnostics and a fixed walk-forward
 protocol for the trading-grade training plan. Its metric readers consume
@@ -253,45 +253,47 @@ report neither proves three-state coverage when regimes were omitted nor
 authorizes model promotion. The LightGBM selector still caps candidates within
 one call; a program-wide multiple-comparison budget remains unspecified.
 
-The same-dataset 2022–2023 neutralized diagnostic followed the predictive-only
+The same-dataset 2022–2023 v3 neutralized diagnostic followed the predictive-only
 comparison path rather than a costed backtest. It used 244 test sessions and
-1,089,774 matched prediction/label pairs. Mean daily RankIC was 0.026758 for Qlib
-linear and 0.019777 for LightGBM; the paired HAC lag-4 difference was -0.006981
-(t-statistic -0.694). The report is
-`data/trading-grade-history/reports/history-annual-neutralized-predictive-pair-v2-20261129.json`.
+1,089,775 matched prediction/label pairs. Mean daily RankIC was 0.026756 for Qlib
+linear and 0.021018 for LightGBM; the paired HAC lag-4 difference was -0.005738
+(t-statistic -0.565). The report is
+`data/trading-grade-history/reports/history-annual-neutralized-v3-predictive-pair-v2-20261129.json`.
 It preserves same-test keys and both prediction checksums, but has neither costed
 execution nor historical PIT certification and cannot authorize replacement of
 the linear baseline.
 
 The subsequent costed annual comparison reused the same neutralized targets and
 the v5 domestic-individual cost/tax/execution bindings. LightGBM returned
--5.6744% cumulatively (annualized -5.7408%, Sharpe -0.2562, maximum drawdown
-22.0718%); linear returned -8.1407% (annualized -8.2346%, Sharpe -0.2995,
-maximum drawdown 21.9367%). The paired LightGBM-minus-linear annualized excess
-was +2.4938% with IR 0.1194, but its 2023-only excess was -2.1170% with IR
--0.1892. The same-cost equal-weight account returned -0.5069%; LightGBM trailed
-it by 5.2278% annualized with IR -0.2275, and linear trailed by 7.7216% with IR
--0.2760. The reports are diagnostic, use a monthly membership approximation,
+-4.8879% cumulatively (annualized -4.9453%, Sharpe -0.1970, maximum drawdown
+21.3492%); linear returned -8.0464% (annualized -8.1393%, Sharpe -0.2943,
+maximum drawdown 21.7813%). The paired LightGBM-minus-linear annualized excess
+was +3.1940% with IR 0.1718, but its 2023-only excess was -2.8089% with IR
+-0.2353. The same-cost equal-weight account returned -0.5069%; LightGBM trailed
+it by 4.4323% annualized with IR -0.1689, and linear trailed by 7.6263% with IR
+-0.2709. The reports are diagnostic, use a monthly membership approximation,
 and do not certify historical PIT or authorize model replacement.
 
 NAV attribution then bound the same 424-session, industry-only exposure
 projection (`2053a1d8…`) and reconciled all 249 sessions to the published
-results. Linear attribution `e3488962…` classified 232 industries with zero
+results. Linear attribution `77eb39dd…` classified 232 industries with zero
 unclassified PnL and reconciled the ¥196 dividend tax; LightGBM attribution
-`f0034c4a…` classified 319 industries with ¥172.65 unclassified PnL and
-reconciled ¥652.80 tax. The implementation now scopes a wider exposure panel to
+`a297f16d…` classified 313 industries with ¥-293.21 unclassified PnL and
+reconciled ¥548.54 tax. The implementation now scopes a wider exposure panel to
 the attribution calendar before applying it; rows outside the window are ignored
 while missing in-window keys remain fail closed. Both reports retain
 `reviewed_exposure_panel_not_historical_pit_verified`.
 
 The repository stress protocol then replayed commission ×2, slippage ×2, fill
 rate ×0.5 and capital 1m/10m/100m under the same 95% fill and zero-risk-breach
-policy. LightGBM satisfies the policy only at CNY 1m (fill 99.96%, zero
-breaches); at CNY 10m it fills 99.59% with 31 breach sessions, and at CNY 100m
-it fills 74.27% with eight breaches and 14 unpriced orders. Linear already has
-three breach sessions at the CNY 1m baseline and therefore fails every tested
-capital tier. Double commission lowers cumulative return to -11.51% for LightGBM
-and -14.87% for linear. The reports explicitly set
+policy. LightGBM satisfies the policy only at CNY 1m (fill 99.93%, zero
+breaches); at CNY 10m it fills 99.54% with 24 breach sessions, and at CNY 100m
+it fills 74.70% with seven breaches and 14 unpriced orders. Linear already has
+two breach sessions at the CNY 1m baseline and therefore fails every tested
+capital tier; its CNY 10m/100m fills are 99.47%/87.59% with 44/34 breaches.
+Double commission lowers cumulative return to -11.2850% for LightGBM and
+-14.9718% for linear; double slippage produces -7.2886%/-10.9778%. The reports
+explicitly set
 `market_capacity_certified=false`; this is a tested-grid diagnostic, not a
 market-capacity certification.
 
@@ -926,10 +928,13 @@ research choices, while Alphalens drops incomplete factor/group rows and rejects
 missing industry mappings; this supports semantic handling rather than automatic
 zero filling. GICS methodology treats sector classification as coverage expected
 for equity securities. A future sensitivity run may encode an explicit UNKNOWN
-group, but it must not replace the complete-coverage result. The seven null
-free-turnover values can be derived as
-`turnover_rate * float_share / free_share` only after finite, positive and
-share-order validation and with explicit source provenance. See
+group, but it must not replace the complete-coverage result. The v3 full-market
+panel derives all ten null free-turnover values it can prove as
+`turnover_rate * float_share / free_share` only after finite, nonnegative and
+share-order validation (`0 < free_share <= float_share <= total_share`) and
+records every source key. Seven derived observations enter the sample; the
+remaining 8,392 excluded sample rows are the 8,320 industry gaps plus 72 explicit
+suspensions, not additional liquidity failures. See
 [Qlib data](https://qlib.readthedocs.io/en/latest/component/data.html),
 [Alphalens](https://github.com/quantopian/alphalens/blob/master/alphalens/utils.py),
 [GICS](https://www.msci.com/documents/1296102/11185224/GICS+Methodology+2023.pdf)
@@ -945,10 +950,11 @@ and the benchmark-stage full suites passed with `.venv/bin/python -m pytest`
 (`1573 passed, 1 skipped`) at HEAD `cd1befb4b5fcbe954e16aea148cc2332dbc1dc21`. Following
 trust-anchor activation and review fixes, final sequential suites on the same HEAD
 passed with `1563 passed, 33 skipped` and `1595 passed, 1 skipped`, respectively.
-An earlier reviewed worktree based on HEAD `22d2121c2eeab5c6b4b792dcfce7dc388b50b56b`
-passes `.venv/bin/python -m pytest` (`1651 passed, 34 skipped`) and
-`.venv-qlib/bin/python -m pytest` (`1684 passed, 1 skipped`). These are local
-full-suite results, not release-matrix certification.
+The current worktree based on HEAD `e4b673186929a56bfa6235f809199f2403ed1357`
+passes `.venv/bin/python -m pytest --tb=short` (`2110 passed, 44 skipped,
+389 warnings`) and `.venv-qlib/bin/python -m pytest --tb=short` (`2153 passed,
+1 skipped, 454 warnings`). These are local full-suite results, not release-matrix
+certification.
 The 2026-11-07 uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`
 ran the continuous/benchmark targeted suites with `39 passed` and
 `.venv/bin/python -m pytest` with `1703 passed, 38 skipped`. The v4 receipt,
@@ -1030,12 +1036,14 @@ shape and required paired roots/paper-risk document structure are checked too.
 For v9–v11 the backtest config and its governed calendar cover the test split
 plus its following execution session; older requests retain their whole-fold
 config window.
-For v9–v11 the batch also resolves every fold's paper market, action, calendar and
-execution-facts inputs before the first fold publishes; v11 additionally reads
-each fold's issuer tax review. It requires the full
+For every v5–v11 fold the batch also resolves the paper market, action/calendar
+and suspension bindings before the first fold publishes. V9–v11 additionally
+read the newer execution-facts template and require its full
 paper session sequence to equal the protocol test dates followed by exactly
-one execution session. V10/v11 additionally check each fold's signed LightGBM
-selection credential and its split/model template before the first fold. A missing later-fold input, including a v11 tax review, or intermediate test date
+one execution session; v11 additionally reads each fold's issuer tax review.
+V10/v11 additionally check each fold's signed LightGBM selection credential and
+its split/model template before the first fold. A missing later-fold input,
+including a v11 tax review, a v7/v8 market binding, or an intermediate test date
 therefore fails the preflight before any immutable fold result is written.
 Full factor/preprocessing resolution remains with each owning research run.
 `ResearchFoldExecutor` invokes the accepted `_execute` entry without external

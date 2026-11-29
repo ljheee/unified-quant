@@ -63,7 +63,7 @@
     },
     {
       "path": "cr.md",
-      "sha256": "599e497d51623d5e40036f29849950e3436b22f4f0cd5cc3ff8099c3c7a48828"
+      "sha256": "5bb2f11b59fa76597eec89a55c0bca07358c479b562db5e0f13260ca58949e55"
     },
     {
       "path": "docs/subsystems/README.md",
@@ -71,11 +71,11 @@
     },
     {
       "path": "docs/subsystems/model-layer.md",
-      "sha256": "22c0130c0877a86781a86054cdc40f4728b78d36ed866a0bd395442a1bc751b8"
+      "sha256": "703c98a60cc01cf8bf421b761f3d8782acc97797dc7c947e568b78658bb881c4"
     },
     {
       "path": "docs/subsystems/portfolio-backtest-risk-execution.md",
-      "sha256": "ce1317dec623594b67c63625d95a75a73150c31ada7231d61b7349c0dd156d65"
+      "sha256": "c97c6b8f619b211aea5e8116167af40800df24217c123b58066f80211e0ad70c"
     },
     {
       "path": "docs/subsystems/research-chain.md",
@@ -83,15 +83,15 @@
     },
     {
       "path": "docs/subsystems/training-evaluation.md",
-      "sha256": "42b2d2097f0bc26cb3099ea1082a7d80f1e6d8d2aa25849b0cb7b9782dbd691e"
+      "sha256": "26d2d27d4ee2955c7f3c3f3565f303858a0e05e9111ba1cc88d01e93d3b22816"
     },
     {
       "path": "docs/trading-grade-progress.md",
-      "sha256": "afc4152fed83f22b8294c9c9117ad7524d81653b948e8b254c555fa5ba2ce117"
+      "sha256": "3c3e556ae79c87ae789fbcdd42866d4d9c1e0b2bac2d1e27e50895a2e857397d"
     },
     {
       "path": "docs/trading-grade-training-plan.md",
-      "sha256": "abddd440011d7eeb3bbc0fc5bb76c6af9fe3a57d698c6d025c4aa3ceb5412d2c"
+      "sha256": "eacc950a4fa3ea89fb42fa84a91b1ded4cb5ab048b48c72356543d33ee7d5bf9"
     },
     {
       "path": "docs/user-guide.md",
@@ -267,7 +267,7 @@
     },
     {
       "path": "src/uq/evaluation/walk_forward_runner.py",
-      "sha256": "81cc3e5ac9c5622eef4c72bd7f8dc83805064d53ff89ab3d5242325cd1181b15"
+      "sha256": "d559373ebdc0deb4b066db68ea83f466d7690936f41d35d77b62ca1949907ca5"
     },
     {
       "path": "src/uq/models/definition.py",
@@ -299,7 +299,7 @@
     },
     {
       "path": "src/uq/research_chain/adapters.py",
-      "sha256": "7fc6b2d34766d8dd76eb114fbc5d572ce46f4ce7a8a099f14ee2f034201ebe26"
+      "sha256": "66d3aabde39d3726bcca93dd6bbcc757dc8af0a074951dc1fdb04f8212e7b595"
     },
     {
       "path": "src/uq/research_chain/cli.py",
@@ -439,7 +439,7 @@
     },
     {
       "path": "tests/test_walk_forward_runner.py",
-      "sha256": "4ec1b1ae59c4cc98607adf4e7eda8082b731b95906fb708fbe6573b118e751a9"
+      "sha256": "d2b4bf1fe9555aba041150c52bd99a0fa98bd7b1aa2dc61150330e87725513f3"
     },
     {
       "path": "uv.lock",

@@ -323,21 +323,18 @@ def _select_preprocessing_input(
     input_frame_sha256: str,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Reproduce an explicit exposure-row drop only when the fingerprint proves it."""
-    try:
-        exposures = align_exposure_panel(factor_frame, exposure_panel, controls)
-        return factor_frame, exposures
-    except ContractError as exc:
-        if "does not cover preprocessing keys" not in str(exc):
-            raise
-
     covered = exposure_coverage_mask(factor_frame, exposure_panel, controls)
+    if covered.all():
+        return factor_frame, align_exposure_panel(factor_frame, exposure_panel, controls)
     selected = factor_frame.loc[covered].reset_index(drop=True)
     if selected.empty:
         raise ContractError("preprocessing exposure coverage left no factor rows")
-    if FeaturePreprocessorBuilder.frame_fingerprint(selected) != input_frame_sha256:
+    selected_fingerprint = FeaturePreprocessorBuilder.frame_fingerprint(selected)
+    if selected_fingerprint != input_frame_sha256:
         raise ContractError(
             "factor rows missing from the reviewed exposure panel do not reproduce "
-            "the preprocessing input fingerprint"
+            f"the preprocessing input fingerprint: expected {input_frame_sha256}, "
+            f"observed {selected_fingerprint}"
         )
     return selected, align_exposure_panel(selected, exposure_panel, controls)
 

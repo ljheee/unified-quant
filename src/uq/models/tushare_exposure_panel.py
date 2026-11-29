@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+import numpy as np
 import pandas as pd
 
 from ..contracts.gate_contracts import sha256_json
@@ -31,6 +32,39 @@ _INDUSTRY_QUERY = {"level": "L3", "src": "SW2021"}
 class TushareExposurePanelBundle:
     exposures: pd.DataFrame
     manifest: dict[str, Any]
+
+
+def _derive_missing_free_float_turnover(
+    basics: pd.DataFrame,
+) -> tuple[pd.Series, pd.Series]:
+    """Derive null free-float turnover only when official share fields reconcile."""
+    required = {"turnover_rate_f", "turnover_rate", "total_share", "float_share", "free_share"}
+    if required - set(basics):
+        raise ContractError(
+            f"daily_basic lacks free-float turnover fields: {sorted(required - set(basics))}"
+        )
+    liquidity = basics["turnover_rate_f"].copy()
+    missing = liquidity.isna()
+    turnover = basics["turnover_rate"].to_numpy(dtype=float, na_value=np.nan)
+    total_share = basics["total_share"].to_numpy(dtype=float, na_value=np.nan)
+    float_share = basics["float_share"].to_numpy(dtype=float, na_value=np.nan)
+    free_share = basics["free_share"].to_numpy(dtype=float, na_value=np.nan)
+    valid = (
+        missing.to_numpy()
+        & np.isfinite(turnover)
+        & np.isfinite(total_share)
+        & np.isfinite(float_share)
+        & np.isfinite(free_share)
+        & (turnover >= 0)
+        & (free_share > 0)
+        & (free_share <= float_share)
+        & (float_share <= total_share)
+    )
+    derived = np.full(len(basics), np.nan, dtype=float)
+    derived[valid] = turnover[valid] * float_share[valid] / free_share[valid]
+    valid &= np.isfinite(derived) & (derived >= 0)
+    liquidity.loc[valid] = derived[valid]
+    return liquidity, pd.Series(valid, index=basics.index)
 
 
 def _latest_exact_snapshot(
@@ -281,6 +315,7 @@ def build_tushare_industry_exposure_panel(
     frames: list[pd.DataFrame] = []
     daily_basic_bindings: list[dict[str, Any]] = []
     invalid_basic_rows = 0
+    derived_turnover_rate_f_keys: list[dict[str, Any]] = []
     missing_industry_rows = 0
     for source_day, decision_day in target_sessions:
         snapshot = source_map[source_day]
@@ -290,7 +325,10 @@ def build_tushare_industry_exposure_panel(
             dataset="daily_basic",
             expected_day=source_day,
         )
-        required = {"total_mv", "turnover_rate_f"}
+        required = {
+            "total_mv", "turnover_rate_f", "turnover_rate",
+            "total_share", "float_share", "free_share",
+        }
         if required - set(basics):
             raise ContractError(
                 f"daily_basic lacks exposure fields: {sorted(required - set(basics))}"
@@ -301,7 +339,22 @@ def build_tushare_industry_exposure_panel(
                 f"daily_basic instrument keys collide on {source_day.isoformat()}"
             )
         basics["total_mv"] = _number_column(basics, "total_mv")
-        basics["turnover_rate_f"] = _number_column(basics, "turnover_rate_f")
+        for field in (
+            "turnover_rate_f", "turnover_rate",
+            "total_share", "float_share", "free_share",
+        ):
+            basics[field] = _number_column(basics, field)
+        basics["turnover_rate_f"], derived = _derive_missing_free_float_turnover(basics)
+        for row in basics.loc[derived].itertuples(index=False):
+            derived_turnover_rate_f_keys.append({
+                "instrument": row.instrument,
+                "source_date": source_day.isoformat(),
+                "turnover_rate": float(row.turnover_rate),
+                "total_share": float(row.total_share),
+                "float_share": float(row.float_share),
+                "free_share": float(row.free_share),
+                "derived_turnover_rate_f": float(row.turnover_rate_f),
+            })
         invalid = ~(
             basics["total_mv"].gt(0)
             & basics["turnover_rate_f"].ge(0)
@@ -361,6 +414,13 @@ def build_tushare_industry_exposure_panel(
         "market_cap_field": "daily_basic.total_mv*10000",
         "market_cap_unit": "CNY",
         "liquidity_field": "daily_basic.turnover_rate_f",
+        "liquidity_derivation_policy": (
+            "derive null turnover_rate_f as "
+            "turnover_rate*float_share/free_share only when all inputs are finite, "
+            "turnover_rate>=0, free_share>0, free_share<=float_share<=total_share"
+        ),
+        "derived_turnover_rate_f_rows": len(derived_turnover_rate_f_keys),
+        "derived_turnover_rate_f_keys": derived_turnover_rate_f_keys,
         "strict_pit_eligible": False,
         "historical_vendor_vintage_verified": False,
         "coverage_start_date": target_sessions[0][1].isoformat(),

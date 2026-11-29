@@ -265,6 +265,60 @@ def test_v9_later_fold_paper_input_failure_prevents_first_fold_publication(tmp_p
     assert not (tmp_path / 'evidence/walk_forward').exists()
 
 
+def test_v7_later_fold_paper_input_failure_prevents_first_fold_publication(
+    tmp_path, monkeypatch,
+):
+    from uq.contracts.model_layer import research_contract_identities
+    from uq.evaluation.walk_forward import WalkForwardSpec, plan_from_published_calendar
+    from uq.research_chain.resolver import ResearchChainRequestResolver, ResearchResolutionError
+    from tests.test_research_v7_lightgbm import _build_v7_request
+
+    manifest = publish_calendar(tmp_path / 'calendar')
+    plan = plan_from_published_calendar(
+        tmp_path / 'calendar', manifest['generation_id'], manifest['data_checksum_sha256'],
+        WalkForwardSpec(20, 10, 10),
+    )
+    risk_path = tmp_path / 'paper-risk.json'
+    risk_path.write_text('{"policy": {}, "policy_review": {}}', encoding='utf-8')
+    jobs = []
+    for index, fold in enumerate(plan['folds']):
+        request = _build_v7_request()
+        request['dataset_policy_template']['split_policy'] = copy.deepcopy(fold['split_policy'])
+        request['window_start_date'] = fold['train_start']
+        request['window_end_date'] = fold['label_observation_end']
+        request['run_id'] = str(UUID(int=index + 1, version=4))
+        request['request_content_generation_id'] = request['manifest_digest_sha256'] = '0' * 64
+        request['request_content_generation_id'], request['manifest_digest_sha256'] = (
+            research_contract_identities(request, schema_name='research_run_request_v7')
+        )
+        jobs.append(ResearchFoldJob(
+            request, tmp_path / fold['fold_id'], {'quality_decisions': {}},
+            membership_root=tmp_path / 'membership',
+            market_dataset_root=tmp_path / 'market',
+            paper_risk_documents_path=risk_path,
+        ))
+
+    seen = []
+
+    def verify_paper(self, request):
+        seen.append(request['run_id'])
+        if len(seen) == 2:
+            raise ResearchResolutionError(
+                'input_unresolved', 'later fold paper market partition is missing',
+            )
+
+    monkeypatch.setattr(
+        ResearchChainRequestResolver, '_verify_v5_paper_bindings', verify_paper,
+    )
+    with pytest.raises(ContractError, match='later fold paper market partition is missing'):
+        run_walk_forward(
+            plan, jobs, executor=ResearchFoldExecutor(Path(__file__).resolve().parents[1]),
+            store=WalkForwardStore(tmp_path / 'evidence'), allow_short_diagnostic=True,
+        )
+    assert seen == [job.request['run_id'] for job in jobs[:2]]
+    assert not (tmp_path / 'evidence/walk_forward').exists()
+
+
 def test_v10_later_fold_selection_failure_prevents_first_fold_publication(tmp_path, monkeypatch):
     from uq.evaluation.walk_forward import WalkForwardSpec, plan_from_published_calendar
     from uq.models.lightgbm_selection_store import LightGBMSelectionStore

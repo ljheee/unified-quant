@@ -12,6 +12,7 @@ from uq.contracts.gate_contracts import sha256_bytes, sha256_json
 from uq.contracts.tushare_dependency import TushareDependencyStore
 from uq.errors import ContractError
 from uq.models.tushare_exposure_panel import (
+    _derive_missing_free_float_turnover,
     _validate_industry_intervals,
     build_tushare_industry_exposure_panel,
 )
@@ -57,7 +58,11 @@ def _daily_basic(day: str) -> pd.DataFrame:
         "ts_code": ["000001.SZ", "600000.SH", "300001.SZ", "600001.SH"],
         "trade_date": [day] * 4,
         "total_mv": [1000.0, 2000.0, 3000.0, 0.0],
-        "turnover_rate_f": [1.5, 2.5, 3.5, 4.5],
+        "turnover_rate_f": [1.5, None, 3.5, 4.5],
+        "turnover_rate": [3.0, 1.25, 3.5, 4.5],
+        "total_share": [300.0, 300.0, 300.0, 300.0],
+        "float_share": [200.0, 200.0, 200.0, 200.0],
+        "free_share": [100.0, 100.0, 200.0, 100.0],
     })
 
 
@@ -130,6 +135,8 @@ def test_builds_prior_session_three_control_panel_with_industry_intervals(
     assert bundle.manifest["rows"] == 4
     assert bundle.manifest["panel_instruments"] == 2
     assert bundle.manifest["missing_or_invalid_basic_rows"] == 2
+    assert bundle.manifest["derived_turnover_rate_f_rows"] == 2
+    assert len(bundle.manifest["derived_turnover_rate_f_keys"]) == 2
     assert bundle.manifest["missing_industry_rows"] == 2
     assert bundle.manifest["unmappable_industry_rows"] == 2
     assert bundle.manifest["unmappable_industry_provider_codes"] == ["T00018.SH"]
@@ -140,12 +147,27 @@ def test_builds_prior_session_three_control_panel_with_industry_intervals(
     }
     assert frame.loc[("2024-01-03", "000001.XSHE"), "industry"] == "银行"
     assert frame.loc[("2024-01-03", "600000.XSHG"), "industry"] == "软件开发"
+    assert frame.loc[("2024-01-03", "600000.XSHG"), "liquidity"] == pytest.approx(2.5)
     assert frame.loc[
         ("2024-01-03", "000001.XSHE"), "market_cap"
     ] == pytest.approx(10_000_000.0)
     assert frame.loc[("2024-01-03", "000001.XSHE"), "available_at"] == (
         "2024-01-03T01:00:00+00:00"
     )
+
+
+def test_free_float_turnover_derivation_rejects_invalid_share_order() -> None:
+    frame = pd.DataFrame({
+        "turnover_rate_f": [None, None, None],
+        "turnover_rate": [1.0, 1.0, 1.0],
+        "total_share": [100.0, 100.0, 100.0],
+        "float_share": [80.0, 80.0, 80.0],
+        "free_share": [40.0, 90.0, 0.0],
+    })
+    liquidity, derived = _derive_missing_free_float_turnover(frame)
+    assert derived.tolist() == [True, False, False]
+    assert liquidity.iloc[0] == pytest.approx(2.0)
+    assert liquidity.iloc[1:].isna().all()
 
 
 def test_overlapping_industry_intervals_fail_closed() -> None:

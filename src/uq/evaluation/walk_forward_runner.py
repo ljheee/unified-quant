@@ -79,16 +79,16 @@ class ResearchFoldExecutor:
         )
         if canonical_json(loaded) != canonical_json(plan):
             raise ContractError('walk-forward source calendar no longer matches the plan')
-        # Check every v9-v11 paper and selection input before the first fold can publish.
+        # Check every v5-v11 paper and selection input before the first fold can publish.
         # Otherwise a missing later-fold action panel would surface only after
         # earlier folds had already written immutable artifacts.
         for fold, job in zip(plan['folds'], jobs):
-            if job.request['contract_version'] not in {9, 10, 11}:
+            version = job.request['contract_version']
+            if version not in {5, 6, 7, 8, 9, 10, 11}:
                 continue
             if (job.membership_root is None or job.market_dataset_root is None
                     or job.paper_risk_documents_path is None):
                 raise ContractError('walk-forward v5-v11 requires membership, market and paper risk documents')
-            version = job.request['contract_version']
             ModelContractLoader.validate(f'research_run_request_v{version}', job.request)
             if version in {10, 11}:
                 if job.selection_store_root is None:
@@ -99,30 +99,47 @@ class ResearchFoldExecutor:
                     dataset_policy_template=job.request['dataset_policy_template'],
                     environment=job.request['environment'],
                 )
-            test_dates = fold['test_dates']
-            calendar_dates = plan['calendar_dates']
-            if not test_dates or test_dates[-1] not in calendar_dates:
-                raise ContractError('walk-forward v9-v11 test dates are absent from the governed calendar')
-            final_index = calendar_dates.index(test_dates[-1])
-            if final_index + 1 >= len(calendar_dates):
-                raise ContractError('walk-forward v9-v11 test split has no following execution session')
-            template = job.request['paper_execution_template']
-            if version == 11 and job.paper_tax_review_path is None:
-                raise ContractError('walk-forward v11 requires an issuer tax review document')
-            if (template['paper_window_start_date'] != test_dates[0]
-                    or template['paper_window_end_date'] != calendar_dates[final_index + 1]):
-                raise ContractError('walk-forward v9-v11 paper window must cover the test dates and next execution session')
+            resolver = ResearchChainRequestResolver(
+                {'backtest_config': BacktestConfigStore(job.data_root)},
+                market_dataset_store=MarketDatasetPublisher(job.market_dataset_root),
+                paper_action_root=job.data_root,
+                paper_tax_review_path=job.paper_tax_review_path,
+            )
             try:
-                ResearchChainRequestResolver(
-                    {'backtest_config': BacktestConfigStore(job.data_root)},
-                    market_dataset_store=MarketDatasetPublisher(job.market_dataset_root),
-                    paper_action_root=job.data_root,
-                    paper_tax_review_path=job.paper_tax_review_path,
-                )._verify_v9_paper_bindings(
-                    job.request, expected_sessions=(*test_dates, calendar_dates[final_index + 1]),
-                )
+                if version in {9, 10, 11}:
+                    test_dates = fold['test_dates']
+                    calendar_dates = plan['calendar_dates']
+                    if not test_dates or test_dates[-1] not in calendar_dates:
+                        raise ContractError(
+                            'walk-forward v9-v11 test dates are absent from the governed calendar'
+                        )
+                    final_index = calendar_dates.index(test_dates[-1])
+                    if final_index + 1 >= len(calendar_dates):
+                        raise ContractError(
+                            'walk-forward v9-v11 test split has no following execution session'
+                        )
+                    template = job.request['paper_execution_template']
+                    if version == 11 and job.paper_tax_review_path is None:
+                        raise ContractError(
+                            'walk-forward v11 requires an issuer tax review document'
+                        )
+                    if (template['paper_window_start_date'] != test_dates[0]
+                            or template['paper_window_end_date']
+                            != calendar_dates[final_index + 1]):
+                        raise ContractError(
+                            'walk-forward v9-v11 paper window must cover the test dates '
+                            'and next execution session'
+                        )
+                    resolver._verify_v9_paper_bindings(
+                        job.request,
+                        expected_sessions=(*test_dates, calendar_dates[final_index + 1]),
+                    )
+                else:
+                    resolver._verify_v5_paper_bindings(job.request)
             except ResearchResolutionError as exc:
-                raise ContractError(f'walk-forward v9-v11 paper input {exc.reason}: {exc.detail}') from exc
+                raise ContractError(
+                    f'walk-forward v5-v11 paper input {exc.reason}: {exc.detail}'
+                ) from exc
         environment = capture_environment(self.project_root)
         baseline = None
         for fold, job in zip(plan['folds'], jobs):
