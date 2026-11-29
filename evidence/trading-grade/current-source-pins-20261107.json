@@ -1,7 +1,7 @@
 {
   "captured_on": "2026-11-30",
-  "git_head_at_capture": "40dac73e6ffb828a744cbccbf9a2879dd1e85dce",
-  "historical_record_note": "Historical records document earlier uncommitted worktrees; their source hashes remain historical. This snapshot verifies current source bytes for every path named by those records, including the 2026-11-30 governed market-regime implementation.",
+  "git_head_at_capture": "9827c8be08219304ceb41e40bf880dc5a0ab527f",
+  "historical_record_note": "Historical records document earlier uncommitted worktrees; their source hashes remain historical. This snapshot verifies current source bytes for every path named by those records, including the 2026-11-30 governed market-regime implementation and its exact-SHA certification record.",
   "kind": "trading_grade_current_source_pins",
   "record_version": 1,
   "source_files": [
@@ -71,7 +71,7 @@
     },
     {
       "path": "cr.md",
-      "sha256": "d29bb8d30c65aaff56f9975b4302742ecde25d623aee404fdd3e33dde032c219"
+      "sha256": "d00ca0a70a49a1c30c805f1211ccea1a64ed45c88afaa6b0861ead88f5399278"
     },
     {
       "path": "docs/subsystems/README.md",
@@ -79,7 +79,7 @@
     },
     {
       "path": "docs/subsystems/data-sources-and-readiness.md",
-      "sha256": "63739eb58f158ec6b40fa3dac9849d332bbba6f1b2dc1bbe02c558cbc832d47a"
+      "sha256": "1fd227dca63a20b99e153941cff71b08e35927d5b3129410def2bc7200bb8ae9"
     },
     {
       "path": "docs/subsystems/model-layer.md",
@@ -87,7 +87,7 @@
     },
     {
       "path": "docs/subsystems/portfolio-backtest-risk-execution.md",
-      "sha256": "a9218a71126d86b47f048fe341c3a9d440690d443e66bb1843a7d14ddca36520"
+      "sha256": "472cd02c5790857c2905adea1c66a325ea5f895938d85bb23bed1995fca25571"
     },
     {
       "path": "docs/subsystems/research-chain.md",
@@ -95,15 +95,15 @@
     },
     {
       "path": "docs/subsystems/training-evaluation.md",
-      "sha256": "62adf1f50586f3e2b096b5b485e53a689f0bdb0c7afa89542102b0961c6baa68"
+      "sha256": "59204c17ecc8ca605449ce8bbfa3a4f06cc08c9ce2d2526ccd1c9c5bccbf3297"
     },
     {
       "path": "docs/trading-grade-progress.md",
-      "sha256": "ee0f1810ea01618dd499b6f16127876b36e94449db220c92df619026046b4edf"
+      "sha256": "904fe876c9ed3bc50b086c34b52174b2a0776e4f0896d61955013c38ecc541b1"
     },
     {
       "path": "docs/trading-grade-training-plan.md",
-      "sha256": "c83796e72fab664519de6b816a838481a7cdd28cc1ba1f73ae9a79ba5305c8d5"
+      "sha256": "c39d4f8e710c5b25b590aa9550be8e0ef154e01cc2927921f2d24c6631cc56b3"
     },
     {
       "path": "docs/user-guide.md",

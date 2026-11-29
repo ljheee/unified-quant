@@ -1039,8 +1039,11 @@ The final 2026-11-30 worktree based on commit `40dac73` passed
 `.venv/bin/python -m pytest --tb=short` (`2147 passed, 44 skipped, 389 warnings`).
 The Qlib suite's code/behavior portion passed `2189` tests with one skip before
 the expected source-pin refresh; after re-pinning, the source-pin targeted test
-passed. Earlier exact-SHA CI run `46293724726` passed all 10 dev+real cells,
-four Qlib cells and the F4 aggregate.
+passed. Implementation commit `9827c8b` then passed exact-SHA CI run
+`46307492821`: all 10 dev+real and Qlib cells plus the F4 aggregate succeeded;
+every gate artifact recorded that commit and `test_result=passed`, with common
+dev+real lockfile `6bc96735…` and Qlib lockfile `e187bb96…`. Earlier exact-SHA
+CI run `46293724726` remains historical evidence for `e3932c4`.
 The 2026-11-07 uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`
 ran the continuous/benchmark targeted suites with `39 passed` and
 `.venv/bin/python -m pytest` with `1703 passed, 38 skipped`. The v4 receipt,

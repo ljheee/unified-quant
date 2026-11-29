@@ -235,7 +235,7 @@ repaired 252 会话的税务评审 review SHA-256 为 `dd81fda3…`，包含 3,3
 
 2026-11-29 的 v3 全窗口工作树基于提交 `e4b673186929a56bfa6235f809199f2403ed1357` 构建。最终 `.venv/bin/python -m pytest --tb=short` → **2,110 passed、44 skipped、389 warnings**（364.18 秒），`.venv-qlib/bin/python -m pytest --tb=short` → **2,153 passed、1 skipped、454 warnings**（542.76 秒），`git diff --check` 通过。真实中性化候选耗时 583.77 秒/最大 RSS 11.30 GB，测试密钥发布复核 609.15 秒/11.15 GB；模型数据集发布与读回 620.83 秒/8.42 GB。Qlib 线性训练/预测 149.73 秒/7.18 GB，LightGBM 受预算选择 223.49 秒/9.30 GB，预测配对 146.69 秒，两份 NAV attribution 分别 107.64 / 107.62 秒。这些是本地诊断运行，不是 release certification matrix，也不构成正式模型替换结论。
 
-2026-11-30 的 market-regime、tradeability-aware benchmark v3 与 repaired-252 收口工作树在最终树上通过普通完整套件 **2,147 passed、44 skipped、389 warnings**（340.66 秒）。Qlib 完整套件的代码/行为部分为 **2,189 passed、1 skipped、454 warnings**（496.87 秒），唯一失败是当时尚未刷新 trading-grade source pin；重钉后 source-pin 定向测试通过。这里仍不包含 exact-SHA 发布矩阵。
+2026-11-30 的 market-regime、tradeability-aware benchmark v3 与 repaired-252 收口工作树在最终树上通过普通完整套件 **2,147 passed、44 skipped、389 warnings**（340.66 秒）。Qlib 完整套件的代码/行为部分为 **2,189 passed、1 skipped、454 warnings**（496.87 秒），唯一失败是当时尚未刷新 trading-grade source pin；重钉后 source-pin 定向测试通过。实现提交 `9827c8b` 的 exact-SHA CI run [`46307492821`](https://github.com/ljheee/unified-quant/actions/runs/46307492821) 全部成功：10 个 dev+real/Qlib cells 和 F4 汇总共 11 个 jobs 通过；10 份 artifact 均记录该 commit、`test_result=passed`，dev+real 与 Qlib lockfile 摘要分别统一为 `6bc96735…` 和 `e187bb96…`。课程规则检查 run `46307492817` 也通过。
 
 488 个目标分区发布耗时 150.66 秒；双模型共享资本 v5 回放 159.02 秒、最大 RSS 4.02 GB；continuous-comparison、两份等权基准比较均通过。目标候选/发布报告 SHA-256 分别为 `bb9c66ae…`/`72922add…`；成本化结果 generation 为 LightGBM `2f907c61…`、线性 `5a449ff6…`，continuous-comparison `0dc3319a…`。这些运行只用于已观察窗口诊断，不改变模型、可靠性或正式发布状态。
 

@@ -2,9 +2,9 @@
   "record_version": 1,
   "kind": "trading_grade_market_regime_implementation_evidence",
   "captured_on": "2026-11-30",
-  "git_head": "40dac73e6ffb828a744cbccbf9a2879dd1e85dce",
+  "git_head": "9827c8be08219304ceb41e40bf880dc5a0ab527f",
   "uncommitted_worktree": true,
-  "worktree_status": "uncommitted implementation based on git_head; hashes bind this exact worktree",
+  "worktree_status": "implementation committed at git_head; certification documentation updated in the current uncommitted worktree",
   "implementation_files": [
     {
       "path": "config/schemas/contracts/market_regime_map.v1.json",
@@ -52,7 +52,7 @@
     },
     {
       "path": "docs/subsystems/training-evaluation.md",
-      "sha256": "62adf1f50586f3e2b096b5b485e53a689f0bdb0c7afa89542102b0961c6baa68"
+      "sha256": "59204c17ecc8ca605449ce8bbfa3a4f06cc08c9ce2d2526ccd1c9c5bccbf3297"
     },
     {
       "path": "docs/user-guide.md",
@@ -60,15 +60,15 @@
     },
     {
       "path": "docs/trading-grade-training-plan.md",
-      "sha256": "c83796e72fab664519de6b816a838481a7cdd28cc1ba1f73ae9a79ba5305c8d5"
+      "sha256": "c39d4f8e710c5b25b590aa9550be8e0ef154e01cc2927921f2d24c6631cc56b3"
     },
     {
       "path": "docs/trading-grade-progress.md",
-      "sha256": "ee0f1810ea01618dd499b6f16127876b36e94449db220c92df619026046b4edf"
+      "sha256": "904fe876c9ed3bc50b086c34b52174b2a0776e4f0896d61955013c38ecc541b1"
     },
     {
       "path": "cr.md",
-      "sha256": "d29bb8d30c65aaff56f9975b4302742ecde25d623aee404fdd3e33dde032c219"
+      "sha256": "d00ca0a70a49a1c30c805f1211ccea1a64ed45c88afaa6b0861ead88f5399278"
     }
   ]
 }

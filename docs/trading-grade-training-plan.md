@@ -103,7 +103,7 @@ v3 连续回放要求完整窗口采用一致的 v3 公司行为面板；v3 引�
 
 2026-11-29 的全量 Qlib 导出已补齐性能实测：1,803,947 行、4,732 标的、419 sessions、157 特征生成 747,660 个文件、1,304,478,033 字节，generation `5e088e45…`。写入 125.92 秒、清单 28.72 秒、评审绑定 16.49 秒、预发布逐文件哈希 268.23 秒、durable publish 234.39 秒、独立严格读回 330.00 秒、复用查找 360.68 秒，峰值 RSS 5.694 GB。功能已跑通；主要成本明确为几十万小文件的元数据、哈希和 fsync，而不是 Parquet 计算或内存峰值。
 
-2026-11-30 的最终普通测试 `.venv/bin/python -m pytest --tb=short` 为 **2,147 passed、44 skipped、389 warnings**（340.66 秒）。Qlib 完整套件的代码/行为部分为 **2,189 passed、1 skipped、454 warnings**（496.87 秒），唯一失败是当时尚未刷新 source pin；重钉后 source-pin 定向测试通过。这些是本地验证，进入 exact-SHA CI release matrix 前仍按最终提交重跑。
+2026-11-30 的最终普通测试 `.venv/bin/python -m pytest --tb=short` 为 **2,147 passed、44 skipped、389 warnings**（340.66 秒）。Qlib 完整套件的代码/行为部分为 **2,189 passed、1 skipped、454 warnings**（496.87 秒），唯一失败是当时尚未刷新 source pin；重钉后 source-pin 定向测试通过。实现提交 `9827c8b` 的 exact-SHA CI run [`46307492821`](https://github.com/ljheee/unified-quant/actions/runs/46307492821) 随后成功：10 个 dev+real/Qlib cell 与 F4 汇总共 11 个 jobs 全部通过；10 份 gate artifact 均绑定 commit `9827c8b` 和 `test_result=passed`，dev+real lockfile SHA-256 为 `6bc96735…`，Qlib lockfile 为 `e187bb96…`。
 
 提交 `a70f3bfdd675f6ec26d76447f106bbb1f8707e87` 的 exact-SHA CI
 [`46277651739`](https://github.com/ljheee/unified-quant/actions/runs/46277651739)

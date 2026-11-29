@@ -5188,5 +5188,15 @@ phase-0 evidence-index 与 source-pin 过期；重钉后，在不再修改文件
 454 warnings**（496.87 秒），唯一失败是当时尚未刷新的 trading-grade source
 pin；新增源码/测试证据记录与当前快照重钉后，
 `tests/test_trading_grade_source_pins.py` 定向测试在不再改代码的树上通过。
-`git diff --check` 与新增/修改脚本 `py_compile` 通过。尚未运行 exact-SHA
-CI/F4，提交推送后仍须完成十格矩阵。
+`git diff --check` 与新增/修改脚本 `py_compile` 通过。
+
+实现提交 `9827c8be08219304ceb41e40bf880dc5a0ab527f` 推送后，exact-SHA CI
+run [`46307492821`](https://github.com/ljheee/unified-quant/actions/runs/46307492821)
+完成：10 个 dev+real/Qlib cells 和 F4 汇总共 11 个 jobs 全部 success。下载的
+10 份 gate artifacts 均绑定该 commit、`test_result=passed`，sidecar 与当前
+artifact lockfile 摘要一致；六份 dev+real 的 lockfile SHA-256 均为
+`6bc96735746f17aa7d3774a07221ef5f0dde69fadd2f22f96f432d849305b135`，
+四份 Qlib 的锁摘要均为
+`e187bb967a2cd44ecfe81f643e541e7d1aab261e1c0b66c1c45ff1b5cc1043b0`。
+课程规则检查 run `46307492817` 也通过。该矩阵关闭当前精确提交的
+CI/F4 门禁，不改变历史 PIT、正式质量签名或策略有效性仍待独立评审的结论。
