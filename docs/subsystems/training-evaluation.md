@@ -1,6 +1,6 @@
 # Training Evaluation Diagnostics
 
-> Current behavior reference. Last checked: `2026-11-29` for the v3 neutralized prediction pair, costed continuous accounts, listwise benchmark panels and the shared-kernel paper v4/v5 reconciliation against the worktree based on HEAD `604f8e8e4aa3a7c3ef2dbf92a9efd976e828139a`. Earlier paths retain their recorded verification; live-source, independent approval and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-30` for the repaired 252-session continuous accounts, tradeability-aware benchmark v3 and the shared-kernel paper v4/v5 reconciliation against the worktree based on HEAD `251ddbe`. Earlier paths retain their recorded verification; live-source, independent approval and release certification remain separate.
 
 This subsystem adds recomputable research diagnostics and a fixed walk-forward
 protocol for the trading-grade training plan. Its metric readers consume
@@ -33,11 +33,17 @@ order gate. This is additional evidence, not a production approval.
   `BenchmarkWeightStore` publishes immutable panels bound to PIT membership,
   exposure, config and strategy rebalance-schedule inputs. v1 keeps the original
   complete-member requirement; v2 explicitly records listwise exclusions,
-  available-member counts and a research-diagnostic scope.
+  available-member counts and a research-diagnostic scope; v3 adds
+  tradeability-aware exclusions and byte bindings for execution facts and
+  suspension panels.
 - `scripts/run_benchmark_backtest.py`, `evaluation/benchmark_backtest.py`:
   publish a benchmark backtest on a reviewed strategy result's v3/v4/v5 config and
   rebalance dates (including a continuous walk-forward result), re-reading raw
   prices, calendar, execution facts and market guards through their owning stores.
+  For v3, each decision-date member is checked on the next governed execution
+  session: suspension and missing execution facts are explicit exclusions before
+  market-cap or industry controls are applied. The panel records both kinds
+  together and requires `available + excluded == original membership` every day.
   The v3 exclusion set uses only company-action rows inside the reviewed window;
   the v4/v5 rights/special-exclusion set filters constituents but is carried by the reviewed
   event panel, not passed as a separate v3 exclusion argument to the engine. V5
@@ -304,22 +310,30 @@ market-capacity certification.
 The original complete-member benchmark refused market-cap and industry-neutral
 construction at `000045.XSHE`: it was an eligible 2022-12-22 constituent, but
 had no 2022-12-21 `daily_basic` or `daily` row, had an explicit `suspend_d(S)`
-record, and had no effective industry interval for the decision date. Following
-the approved research-diagnostic policy, the explicit `listwise_exclude` mode
-now omits only members missing the required control on that session, renormalizes
-the remaining population, and records every key and reason. It never carries a
-stale value, guesses an industry, or treats `UNKNOWN` as a real sector.
+record, and had no effective industry interval for the decision date. The
+approved `listwise_exclude` mode omits only members without the required control,
+renormalizes the remaining population, and records every key and reason. It never
+carries a stale value, guesses an industry, or treats `UNKNOWN` as a real sector.
 
-The real 244-decision-date v5 diagnostics used the test-key exposure panel
-`0188e511…`. Each panel started with 1,107,723 member-sessions and excluded 5,500:
-all `missing_market_cap` for the market-cap panel and all `missing_industry` for
-the industry-neutral panel. Every decision date disclosed whether it was complete;
-the resulting panels have 1,102,223 weight rows. Their costed v5 cumulative
-diagnostics were +2.3837% for market-cap weighting and -0.2801% for
-industry-neutral weighting, versus -8.0464% for linear and -4.8879% for
-LightGBM. The four strategy-versus-benchmark reports passed immutable
-publication/readback. These are research diagnostic baselines, not official index
-replication and not formal OOS approval.
+The v2 panels from that first run excluded 5,500 control-missing member-sessions
+(+2.3837% market-cap, -0.2801% industry-neutral) and remain readable as historical
+evidence. They do not distinguish a missing control from a member that could not
+be executed. V3 therefore computes tradeability on the next governed execution
+session and records `suspended_on_execution` or `missing_execution_facts` before
+renormalizing. The manifest binds both source panels and stores both exclusion
+families in the same per-day coverage ledger.
+
+For the repaired-252 v5 diagnostics, each v3 panel started with 1,107,723
+member-sessions across 244 decision partitions. Equal weight excluded 1,153
+suspended members and produced cumulative -0.5108%. Market-cap and
+industry-neutral excluded 4,661 missing controls plus the same 1,153 suspended
+members, retained 1,101,909 weights, and produced +2.5785% and -0.1249%,
+respectively. Linear's annualized excess/IR was -11.0342%/-0.4493 versus equal
+weight, -14.1235%/-0.6010 versus market cap and -11.4201%/-0.4906 versus industry
+neutral. LightGBM's corresponding values were -5.6610%/-0.2443,
+-8.7504%/-0.4306 and -6.0469%/-0.2873. All six strategy-versus-benchmark reports
+passed immutable publication/readback. These are research diagnostic baselines,
+not official index replication and not formal OOS approval.
 
 ## Benchmark Weight Construction
 
@@ -332,15 +346,19 @@ equally among its members. Membership may change by session. The default
 `require_complete` mode fails on any missing capitalization or industry.
 
 `build_benchmark_weight_partitions_with_coverage(...,
-coverage_policy="listwise_exclude")` is the separately selected v2 behavior.
-Missing or null control values create canonical per-session exclusion rows;
-industry `UNKNOWN` receives its own `unknown_industry` reason. Present negative,
-zero, non-finite or non-numeric capitalization, non-string industry values,
-duplicate keys and an empty post-exclusion population still fail. The v2
-`BenchmarkWeightStore` manifest binds the exact membership-panel checksum,
-per-day exclusions, counts and `disclosure_checksum_sha256`. On read it proves
-that `weighted instruments + excluded instruments == PIT membership`; v1 keeps
-the stricter exact-coverage rule and remains readable.
+coverage_policy="listwise_exclude")` is the separately selected disclosure path.
+Without tradeability input it preserves v2 behavior: missing or null control
+values create canonical per-session exclusion rows, and industry `UNKNOWN`
+receives its own `unknown_industry` reason. Supplying tradeability input publishes
+v3 and accepts only `missing_execution_facts` and `suspended_on_execution` as its
+additional reasons. Present negative, zero, non-finite or non-numeric
+capitalization, non-string industry values, duplicate keys and an empty
+post-exclusion population still fail. Both v2 and v3 manifests bind the exact
+membership-panel checksum, per-day exclusions, counts and
+`disclosure_checksum_sha256`; v3 additionally binds execution-facts and suspension
+identities. On read they prove that
+`weighted instruments + excluded instruments == PIT membership`; v1 keeps the
+stricter exact-coverage rule and remains readable.
 
 `read_pit_benchmark_membership` builds that membership panel from the governed
 calendar window and `IndexMembershipStore.as_of`, verifies the complete snapshot
@@ -932,7 +950,10 @@ regressions then fail.
 `tests/test_evaluation_benchmark.py` covers changing daily membership, all three
 weighting rules, normalization, complete-policy refusal of missing/invalid
 point-in-time exposures, listwise renormalization/disclosure, `UNKNOWN`
-separation, v2 publication/readback/tamper rejection and v1 compatibility.
+separation, combined control-plus-tradeability accounting, v2/v3
+publication/readback/tamper rejection and v1 compatibility. It also checks that
+tradeability uses the next governed execution session and that suspension takes
+precedence over missing facts for the same key.
 `tests/test_factor_neutralization.py` covers row-aligned same-session
 OLS residualization, null preservation, zero liquidity, unsupported controls,
 rank deficiency, malformed exposures, PIT exposure store publication/readback,
@@ -982,10 +1003,10 @@ and the benchmark-stage full suites passed with `.venv/bin/python -m pytest`
 (`1573 passed, 1 skipped`) at HEAD `cd1befb4b5fcbe954e16aea148cc2332dbc1dc21`. Following
 trust-anchor activation and review fixes, final sequential suites on the same HEAD
 passed with `1563 passed, 33 skipped` and `1595 passed, 1 skipped`, respectively.
-The current worktree based on HEAD `e4b673186929a56bfa6235f809199f2403ed1357`
-passes `.venv/bin/python -m pytest --tb=short` (`2110 passed, 44 skipped,
-389 warnings`) and `.venv-qlib/bin/python -m pytest --tb=short` (`2153 passed,
-1 skipped, 454 warnings`). These are local full-suite results, not release-matrix
+The final 2026-11-30 worktree based on HEAD `251ddbe` passes
+`.venv/bin/python -m pytest --tb=short` (`2139 passed, 44 skipped, 389 warnings`)
+and `.venv-qlib/bin/python -m pytest --tb=short` (`2182 passed, 1 skipped,
+454 warnings`). These are local full-suite results, not release-matrix
 certification.
 The 2026-11-07 uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`
 ran the continuous/benchmark targeted suites with `39 passed` and
@@ -1003,14 +1024,13 @@ the 264-session reset/reinvestment calculation is -13.1926% versus -19.7104%.
 The input remains test-key, historically PIT-unverified evidence. This run
 did not execute a continuous account or obtain independent quality approval.
 
-The benchmark path now publishes complete and listwise v1/v2 panels and reuses
-the reviewed same-config v3/v4/v5 backtest runner. Market-cap and industry-neutral
-annual diagnostics now exist under explicit research-diagnostic disclosure, even
-though the underlying market-cap and industry history is not strict PIT or
-vendor-vintage verified. These paths still do not supply formal one-year OOS
-evidence, a historical delisting/universe audit, calibrated capacity or real
-execution evidence. The trading-grade objective remains open until those and the
-other plan stages are implemented and verified.
+The benchmark path publishes complete and listwise v1/v2/v3 panels and reuses
+the reviewed same-config v3/v4/v5 backtest runner. Equal-weight, market-cap and
+industry-neutral annual v3 diagnostics now use one tradeability disclosure.
+These paths still do not supply formal one-year OOS evidence, a historical
+delisting/universe audit, calibrated capacity, strict PIT history or real
+execution evidence. The trading-grade objective remains open until those
+external conditions and the unobserved confirmation stage are verified.
 
 ## Walk-forward Protocol and Execution
 

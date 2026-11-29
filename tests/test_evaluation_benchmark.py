@@ -15,6 +15,7 @@ from uq.evaluation.benchmark import (
     build_benchmark_weight_partitions_with_coverage,
     read_pit_benchmark_membership,
 )
+from uq.evaluation.benchmark_backtest import _tradeability_exclusions
 
 
 def _members() -> pd.DataFrame:
@@ -229,6 +230,54 @@ def test_industry_listwise_exclusion_separates_missing_and_unknown_labels():
     assert build.coverage[1]["excluded"] == [
         {"instrument": "A", "reason": "unknown_industry"}
     ]
+
+
+@pytest.mark.parametrize(
+    ("scheme", "control_column", "control_reason"),
+    [
+        ("market_cap_weighted", "market_cap", "missing_market_cap"),
+        ("industry_neutral", "industry", "missing_industry"),
+    ],
+)
+def test_control_and_tradeability_exclusions_are_accounted_for_together(
+    scheme, control_column, control_reason
+):
+    controls = pd.DataFrame([
+        {"date": "2025-01-02", "instrument": "A", control_column: 1.0
+         if control_column == "market_cap" else "technology"},
+        {"date": "2025-01-03", "instrument": "A", control_column: 1.0
+         if control_column == "market_cap" else "technology"},
+        {"date": "2025-01-03", "instrument": "C", control_column: 1.0
+         if control_column == "market_cap" else "finance"},
+    ])
+    tradeability = pd.DataFrame([
+        {
+            "date": "2025-01-02",
+            "instrument": "B",
+            "reason": "suspended_on_execution",
+        },
+    ])
+    kwargs = {
+        "market_cap": controls if control_column == "market_cap" else None,
+        "industry": controls if control_column == "industry" else None,
+    }
+
+    build = build_benchmark_weight_partitions_with_coverage(
+        _members(),
+        scheme=scheme,
+        tradeability=tradeability,
+        coverage_policy="listwise_exclude",
+        **kwargs,
+    )
+
+    assert build.coverage[0]["excluded"] == [
+        {"instrument": "B", "reason": "suspended_on_execution"},
+        {"instrument": "C", "reason": control_reason},
+    ]
+    assert build.coverage[0]["membership_count"] == 3
+    assert build.coverage[0]["available_count"] == 1
+    assert build.coverage[0]["excluded_count"] == 2
+    assert build.partitions["2025-01-02"]["instrument"].tolist() == ["A"]
 
 
 def test_listwise_policy_does_not_hide_present_invalid_or_empty_populations():
@@ -468,6 +517,126 @@ def test_benchmark_weight_store_publishes_and_verifies_v2_listwise_disclosure(tm
     manifest_path.parent.rename(store.panel_root / f"generation={generation}")
     with pytest.raises(ContractError, match="coverage counts|account for"):
         store.read(generation, membership_panel=members)
+
+
+def test_benchmark_weight_store_publishes_v3_tradeability_disclosure(tmp_path):
+    calendar = [date(2025, 1, 2), date(2025, 1, 3), date(2025, 1, 6)]
+    membership_store = IndexMembershipStore(tmp_path / "membership")
+    _publish_membership(
+        membership_store,
+        date(2025, 1, 1),
+        ["000001.XSHE", "000002.XSHE"],
+        calendar,
+    )
+    members, membership_set = read_pit_benchmark_membership(
+        membership_store,
+        universe_id="a500",
+        calendar_dates=[day.isoformat() for day in calendar],
+        start_date="2025-01-02",
+        end_date="2025-01-06",
+    )
+    tradeability = pd.DataFrame([
+        {
+            "date": "2025-01-02",
+            "instrument": "000002.XSHE",
+            "reason": "suspended_on_execution",
+        },
+    ])
+    build = build_benchmark_weight_partitions_with_coverage(
+        members,
+        scheme="equal_weight",
+        tradeability=tradeability,
+        coverage_policy="listwise_exclude",
+    )
+    assert build.coverage_contract_version == 3
+    assert build.coverage[0]["excluded"] == [{
+        "instrument": "000002.XSHE",
+        "reason": "suspended_on_execution",
+    }]
+    assert build.partitions["2025-01-02"]["instrument"].tolist() == ["000001.XSHE"]
+
+    tradeability_binding = {
+        "execution_facts": {
+            "generation_id": "a" * 64,
+            "manifest_digest_sha256": "b" * 64,
+            "data_checksum_sha256": "c" * 64,
+            "logical_checksum_sha256": "d" * 64,
+        },
+        "suspension": {
+            "dataset_generation_id": "e" * 64,
+            "data_checksum_sha256": "f" * 64,
+        },
+    }
+    store = BenchmarkWeightStore(tmp_path / "benchmark")
+    manifest = store.publish(
+        build.partitions,
+        scheme="equal_weight",
+        universe_id="a500",
+        membership_set=membership_set,
+        membership_panel=members,
+        backtest_config_binding={
+            "generation_id": "1" * 64,
+            "manifest_digest_sha256": "2" * 64,
+        },
+        strategy_schedule_binding={
+            "generation_id": "3" * 64,
+            "manifest_digest_sha256": "4" * 64,
+            "decision_dates": ["2025-01-02", "2025-01-03", "2025-01-06"],
+        },
+        strategy_universe_binding={
+            "generation_id": "5" * 64,
+            "universe_id": "a500",
+            "members_checksum_sha256": "6" * 64,
+        },
+        terminal_liquidation=False,
+        exposure_binding=None,
+        coverage_policy="listwise_exclude",
+        coverage=build.coverage,
+        coverage_contract_version=3,
+        tradeability_binding=tradeability_binding,
+    )
+    restored, partitions = store.read(
+        manifest["generation_id"], membership_panel=members
+    )
+    assert restored == manifest
+    assert restored["contract_version"] == 3
+    assert restored["schema_version"] == "3.0.0"
+    assert restored["tradeability_binding"] == tradeability_binding
+    assert partitions["2025-01-02"]["instrument"].tolist() == ["000001.XSHE"]
+
+
+def test_benchmark_tradeability_exclusions_use_next_execution_session():
+    membership = pd.DataFrame([
+        {"date": "2025-01-02", "instrument": "000001.XSHE"},
+        {"date": "2025-01-02", "instrument": "000002.XSHE"},
+        {"date": "2025-01-02", "instrument": "000003.XSHE"},
+    ])
+    facts = pd.DataFrame([
+        {"date": "2025-01-03", "instrument": "000001.XSHE"},
+    ])
+    suspension = pd.DataFrame([
+        {"date": "2025-01-03", "instrument": "000002.XSHE", "suspended": True},
+    ])
+
+    exclusions = _tradeability_exclusions(
+        membership,
+        calendar_dates=["2025-01-02", "2025-01-03"],
+        execution_facts=facts,
+        suspension=suspension,
+    )
+
+    assert exclusions.to_dict("records") == [
+        {
+            "date": "2025-01-02",
+            "instrument": "000002.XSHE",
+            "reason": "suspended_on_execution",
+        },
+        {
+            "date": "2025-01-02",
+            "instrument": "000003.XSHE",
+            "reason": "missing_execution_facts",
+        },
+    ]
 
 
 def test_benchmark_panel_refuses_cap_weighting_without_pit_exposure_binding():

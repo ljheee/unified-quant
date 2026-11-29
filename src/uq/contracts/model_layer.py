@@ -488,7 +488,9 @@ def validate_model_contract(schema_name: str, payload: dict[str, Any]) -> None:
         validate_contract("feature_schema.v2.json", payload)
     elif schema_name == "benchmark_weight_panel":
         validate_contract(
-            "benchmark_weight_panel.v2.json"
+            "benchmark_weight_panel.v3.json"
+            if payload.get("contract_version") == 3
+            else "benchmark_weight_panel.v2.json"
             if payload.get("contract_version") == 2
             else "benchmark_weight_panel.v1.json",
             payload,

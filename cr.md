@@ -5078,3 +5078,60 @@ exact-SHA CI [`46277651739`](https://github.com/ljheee/unified-quant/actions/run
 下载的 10 份 dev gate 与 4 份 Qlib gate artifacts 均绑定同一 commit 和
 lockfile `399c2e87…`，`test_result=passed`。结论关闭当前 CI/F4 门禁；它
 仍不是独立数据质量批准或正式模型替换结论。
+
+## 2026-11-30 — tradeability-aware benchmark v3 与 repaired-252 收口
+
+维护者确认三项口径：`600610.XSHG` 采用区段级替代复权；
+行业和停牌缺失采用当日 listwise exclusion 并完整披露；正式质量签名暂缓，
+继续以测试密钥完成 paper v4 和全量 Qlib 性能验证。实现和当前诊断均按这三项
+执行，所有结果保持 `test-key diagnostic`，没有升级为正式质量结论。
+
+v3 benchmark 先按下一治理执行日判定可交易性。`suspended_on_execution` 优先于
+`missing_execution_facts`，随后才应用市值或行业控制缺失；manifest 绑定
+membership、backtest config、strategy schedule、execution facts、suspension、
+control exposure 和逐日 coverage。每个决策日必须满足
+`available_count + excluded_count == membership_count`，且可用总体不能为空。
+v1 完整成员行为和 v2 控制缺失清单继续按原版本读取；v3 是纯追加的新 schema。
+
+首轮真实市值 v3 重跑在两处剔除汇合时拒绝。参数化回归
+`control_and_tradeability_exclusions_are_accounted_for_together` 暴露
+`missing_market_cap`/`missing_industry` 列表赋值覆盖了先前的停牌清单，导致
+coverage 计数无法闭合。修复为追加两类原因，并覆盖市值、行业两条路径；首次
+失败点发生在任何 v3 panel 发布前。定向
+`.venv/bin/python -m pytest tests/test_evaluation_benchmark.py -q` →
+**28 passed**，`py_compile`、schema JSON 解析与 `git diff --check` 通过。
+
+真实 repaired-252 v3 基准均为 244 个决策分区：
+
+- 等权 panel `c352393d…` / result `2b8d26e6…`：剔除 1,153 个停牌成员，
+  cumulative `-0.5108%`；
+- 市值 panel `28dfc734…` / result `a258f9c2…`：4,661 个
+  `missing_market_cap` + 1,153 个停牌，cumulative `+2.5785%`；
+- 行业中性 panel `df7838a4…` / result `b1bb8c9b…`：4,661 个
+  `missing_industry` + 1,153 个停牌，cumulative `-0.1249%`。
+
+六份策略基准比较的年化超额/IR 为：线性对等权/市值/行业
+`-11.0342%/-0.4493`、`-14.1235%/-0.6010`、`-11.4201%/-0.4906`；
+LightGBM 为 `-5.6610%/-0.2443`、`-8.7504%/-0.4306`、
+`-6.0469%/-0.2873`。旧 v2 面板和比较保持不可变，但不再用于当前
+“三套基准同口径”的描述。
+
+同一轮确认 repaired-252 连续账户与 paper v4 对账已经闭环。连续账户线性/
+LightGBM cumulative `-11.5450%/-6.1719%`，Sharpe `-0.4722/-0.2721`，
+max drawdown `21.7813%/21.3492%`，税 `196/548.54` CNY；两模型各 252 行，
+期末应收和税应付为零。paper v4 与同输入 v5 backtest 各 244 决策日，
+订单 `6,603/6,350`，未配对、数量与成交价差均为零，费用/账户差在
+`1e-12`～`1e-9` CNY，低于声明预算。
+
+本轮没有调用新的 live vendor，没有提交 `data/`、Qlib `.bin`、凭据或临时
+provider。`HEAD 251ddbe` 的 exact-SHA CI run `46279722959` 已在上一轮通过
+11/11 jobs；本工作树仍需在提交后重跑 exact-SHA CI/F4，才能把当前代码称为
+认证矩阵覆盖的版本。
+
+最终冻结工作树验证：`.venv/bin/python -m pytest --tb=short` →
+**2,139 passed、44 skipped、389 warnings**（380.89 秒）；
+`.venv-qlib/bin/python -m pytest --tb=short` →
+**2,182 passed、1 skipped、454 warnings**（559.50 秒）；
+`git diff --check` 通过。首次完整运行只暴露了 `model_layer.py` 新分派导致的
+phase-0 evidence-index 与 source-pin 过期；重钉后，在不再修改文件的最终树上
+重新运行并通过。该结果不是 exact-SHA CI/F4。

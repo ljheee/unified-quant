@@ -26,6 +26,47 @@ from .benchmark import (
 from .report import _verified_result
 
 
+def _tradeability_exclusions(
+    membership: pd.DataFrame,
+    *,
+    calendar_dates: list[str],
+    execution_facts: pd.DataFrame,
+    suspension: pd.DataFrame,
+) -> pd.DataFrame:
+    """Disclose members that cannot be bought on the next governed session."""
+    next_session = dict(zip(calendar_dates, calendar_dates[1:]))
+    fact_keys = set(zip(
+        execution_facts["date"].astype(str),
+        execution_facts["instrument"].astype(str),
+    ))
+    suspended_keys = set(zip(
+        suspension.loc[suspension["suspended"].astype(bool), "date"].astype(str),
+        suspension.loc[suspension["suspended"].astype(bool), "instrument"].astype(str),
+    ))
+    rows = []
+    for row in membership.itertuples(index=False):
+        execution_day = next_session.get(str(row.date))
+        if execution_day is None:
+            # A terminal-date target has no execution opportunity and therefore
+            # cannot contribute a fill to exclude.
+            continue
+        key = (execution_day, str(row.instrument))
+        if key in suspended_keys:
+            reason = "suspended_on_execution"
+        elif key not in fact_keys:
+            reason = "missing_execution_facts"
+        else:
+            continue
+        rows.append({
+            "date": str(row.date),
+            "instrument": str(row.instrument),
+            "reason": reason,
+        })
+    return pd.DataFrame(
+        rows, columns=["date", "instrument", "reason"]
+    )
+
+
 def _terminal_liquidation_mode(
     walk_forward_root: Path | str | None,
     strategy: dict[str, Any],
@@ -168,6 +209,11 @@ def publish_benchmark_backtest(
         dataset_type="suspension",
         required_columns={"date", "instrument", "suspended"},
     )
+    fact_manifest, execution_facts = ExecutionFactsStore(root).read(
+        config["execution_facts_binding"]["generation_id"]
+    )
+    if facts_binding(fact_manifest) != config["execution_facts_binding"]:
+        raise ContractError("benchmark execution facts binding mismatch")
     corporate_action_events = None
     if config["contract_version"] in {4, 5}:
         from ..backtest.corporate_actions import ACTION_EVENT_COLUMNS, normalize_action_events
@@ -211,6 +257,16 @@ def publish_benchmark_backtest(
     ].reset_index(drop=True)
     if membership.empty:
         raise ContractError("benchmark membership has no strategy-universe constituents on its schedule")
+    tradeability = _tradeability_exclusions(
+        membership,
+        calendar_dates=calendar_dates,
+        execution_facts=execution_facts,
+        suspension=suspension,
+    )
+    tradeability_binding = {
+        "execution_facts": dict(config["execution_facts_binding"]),
+        "suspension": dict(config["suspension_binding"]),
+    }
 
     exposure_binding = None
     exposure_panel = None
@@ -248,6 +304,7 @@ def publish_benchmark_backtest(
             membership,
             scheme=scheme,
             market_cap=exposure_panel[["date", "instrument", "market_cap"]],
+            tradeability=tradeability,
             coverage_policy=coverage_policy,
         )
     elif scheme == "industry_neutral":
@@ -257,12 +314,14 @@ def publish_benchmark_backtest(
             membership,
             scheme=scheme,
             industry=exposure_panel[["date", "instrument", "industry"]],
+            tradeability=tradeability,
             coverage_policy=coverage_policy,
         )
     else:
         build = build_benchmark_weight_partitions_with_coverage(
             membership,
             scheme=scheme,
+            tradeability=tradeability,
             coverage_policy=coverage_policy,
         )
     weights = build.partitions
@@ -288,6 +347,10 @@ def publish_benchmark_backtest(
         exposure_binding=exposure_binding,
         coverage_policy=coverage_policy,
         coverage=build.coverage if coverage_policy == "listwise_exclude" else None,
+        coverage_contract_version=build.coverage_contract_version,
+        tradeability_binding=(
+            tradeability_binding if build.coverage_contract_version == 3 else None
+        ),
     )
     panel_manifest, weight_partitions = weight_store.read(
         panel_manifest["generation_id"], membership_panel=membership
@@ -304,11 +367,6 @@ def publish_benchmark_backtest(
     if price_dates != calendar_dates:
         raise ContractError("benchmark raw prices do not match the governed calendar")
 
-    fact_manifest, execution_facts = ExecutionFactsStore(root).read(
-        config["execution_facts_binding"]["generation_id"]
-    )
-    if facts_binding(fact_manifest) != config["execution_facts_binding"]:
-        raise ContractError("benchmark execution facts binding mismatch")
     suspension_dates = {
         (str(row.date), str(row.instrument))
         for row in suspension.loc[suspension["suspended"].astype(bool)].itertuples(index=False)
@@ -386,6 +444,7 @@ def publish_benchmark_backtest(
         ),
         "membership_precision": "monthly_approximation",
         "coverage_policy": coverage_policy,
+        "coverage_contract_version": build.coverage_contract_version,
         "coverage_complete": all(row["complete"] for row in build.coverage),
         "membership_count": sum(row["membership_count"] for row in build.coverage),
         "available_count": sum(row["available_count"] for row in build.coverage),

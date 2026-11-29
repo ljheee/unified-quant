@@ -370,7 +370,7 @@ v5–v8 请求额外要求的两类绑定**有**随仓库提供的生产者:
 - §6 的 dry-run 只校验请求本身并写 request/state manifest,**不会**去解析上面这些 store;绑定是到 execute 阶段才逐个读取校验的,所以 dry-run 通过不代表可以 execute。
 - 因此"一条命令从零跑到回测"按现有代码还做不到:上面这些类要先产出并落到同一个 `--data-root`。已有生产入口的是:因子(`scripts/publish_factor_partitions.py`)、universe snapshot(`scripts/publish_universe_snapshots.py`)、label set(`scripts/build_label_sets.py`)、sample construction(`scripts/publish_sample_construction.py`,v6/v7)、feature preprocessing(`scripts/publish_feature_preprocessing.py`)、回测市场输入三族(`scripts/publish_backtest_market_data.py`)与 backtest_config 本身(`scripts/publish_backtest_config.py`,评审以 `--quality-decisions-json` 传入,脚本从不自己签);`adjusted_price` 的写侧虽已在 `src/uq/research_chain/owning_contracts.py` 提供,但回测需要的是**覆盖整个窗口**的复权帧,不是按日分区。
 
-### 论文执行(v5–v11 请求)的治理输入
+### 论文执行(v5–v12 请求)的治理输入
 
 `contract_version: 5` 至 `12` 的请求(带 `paper_execution_template`)要求成员集和纸面市场根两个治理输入,必须成对提供，并要求 `--paper-risk-documents-json`。v7 固定选择 Qlib LightGBM 的 model-definition template v2，以及 portfolio-definition template v2；后者可配置 `top_n_equal_weight` 或温度 softmax `score_weighted`。v8 延续 v7 模型路由，并使用 portfolio-definition template v3，可选择风险平价或行业均衡/上限路由。v9 以测试 split 为纸面决策窗口，并将连续状态发布到 v2 纸面 stores。v10 延续 v9 纸面路径；v10-v12 都要求请求包含 `selection_credential_binding`，执行时另提供 `--selection-store`，并在训练和结果发布前核验签名选择结果与数据集、模型定义及实际模型运行清单一致。v11 使用 v4 纸面模板、v3 境内个人税务账户和 v5 回测配置。v12 延续这些治理输入，改用 paper template v5、四类 paper v4 stores 和共享执行内核，支持滑点、冲击、部分成交、手数/min-buy、参与率、现金裁剪及 projected-NAV 约束。v11/v12 执行时均需 `--paper-tax-review-json`，发行人税务评审必须与纸面及回测绑定完全一致。现有 `feature_preprocessing_binding` 也可以绑定 `feature_preprocessing.v2`，其 passed-only review family 已激活并锚定；生产运行仍需经 `UQ_RUNTIME_MODE=production` 接受的 reviewer key，且当前没有真实 PIT 暴露源:
 
@@ -391,7 +391,7 @@ v5–v8 请求额外要求的两类绑定**有**随仓库提供的生产者:
 
 v10 执行把上例的请求改为已绑定 `selection_credential_binding` 的 v10 JSON，并增加 `--selection-store /path/to/signed-selection-store`。该 store 必须已有同一数据集代次的预算、通过结果及外部签名凭证；`dry-run` 不读该 store，`execute` 会在发布阶段前读回。
 
-v11 执行还要将请求改为 v11 JSON，并增加 `--paper-tax-review-json /path/to/issuer-tax-review.json`。v11 静态质量决策必须按四类 `*_v3` 纸面类型提供；完整合成 CLI execute 已读回 v5 回测与 v3 纸面结果，真实年度输入仍须单独验证。
+v11/v12 执行还要使用对应版本 JSON，并增加 `--paper-tax-review-json /path/to/issuer-tax-review.json`。v11 的静态质量决策按四类 `*_v3` 纸面类型提供；v12 使用四类 paper v4 类型。完整合成 CLI execute、真实 244 决策日 test-key 回放及 paper v4/v5 backtest 对账均已读回，但这不等于正式质量授权或真实成交证明。
 
 年度诊断可运行 `scripts/run_annual_paper_replay.py`，把已发布的目标权重逐日送入 v3 paper owning stores。该入口的 `diagnostic-test-key` 只允许研究/诊断模式；`external-command` 仍调用独立 reviewer 命令。2026-11-29 使用的年度口径显式设置 `execution_open_replay`，从受治理执行 facts 取得买卖两侧当日限价，并在下一会话开盘成交；模板默认的 `decision_close_estimate` 是另一种模拟，不能拿来与次开盘 backtest 直接对账。年度脚本在单进程内缓存首次完整验证后的不可变记录；独立 `reconcile_paper_backtest.py` 入口需显式传 `--read-cache` 才启用同样优化。
 
