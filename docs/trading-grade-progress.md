@@ -1,6 +1,6 @@
 # 交易级训练进度
 
-> 更新于 2026-11-30；252 会话 approved-repair 连续账户、tradeability-aware benchmark v3、shared-kernel paper v4 对账及全量 Qlib 性能验证的实现提交为 `e3932c4`，并已通过 exact-SHA CI run `46293724726`。v3 三控制 exposure、1,803,947 行模型数据集、LightGBM 预算选择、预测/成本化配对、NAV 归因和压力网格保留其既有来源 pin；年度 v5 面板与 tax review 基于 HEAD `80e5fb860d4aeee692d2a764d002bcb9406f9a51` 的工作树。此前的完整记录（包括重写前尚未提交的修订）保存在[进度历史](trading-grade-progress-history.md)。本页中的 `data/` 路径是本地制品，未随代码提交。
+> 更新于 2026-11-30；252 会话 approved-repair 连续账户、tradeability-aware benchmark v3、governed market-regime map、shared-kernel paper v4 对账及全量 Qlib 性能验证基于 HEAD `40dac73` 的当前工作树。v3 三控制 exposure、1,803,947 行模型数据集、LightGBM 预算选择、预测/成本化配对、NAV 归因和压力网格保留其既有来源 pin；年度 v5 面板与 tax review 基于 HEAD `80e5fb860d4aeee692d2a764d002bcb9406f9a51` 的工作树。此前的完整记录（包括重写前尚未提交的修订）保存在[进度历史](trading-grade-progress-history.md)。本页中的 `data/` 路径是本地制品，未随代码提交。
 
 ## 1. 当前结论
 
@@ -25,6 +25,10 @@
 2026-11-30 新增 `benchmark_weight_panel.v3`，把“缺 market cap/industry”与“下一治理执行日停牌或没有 execution facts”分开披露，并绑定 execution facts、suspension 和完整 coverage。三套 v3 基准均为 244 个决策分区：等权面板 `c352393d…`/结果 `2b8d26e6…`，剔除 1,153 个停牌成员，累计 **-0.5108%**；市值面板 `28dfc734…`/结果 `a258f9c2…`，剔除 4,661 个缺市值和 1,153 个停牌成员，累计 **+2.5785%**；行业中性面板 `df7838a4…`/结果 `b1bb8c9b…`，剔除 4,661 个缺行业和 1,153 个停牌成员，累计 **-0.1249%**。每个分区都满足“可用 + 剔除 = PIT 成员”，任何决策日全成员均不可交易时仍拒绝发布。
 
 252 会话策略与三套基准的六份 v3 比较均已重发并读回。线性对等权/市值/行业的年化超额与 IR 为 **-11.0342%/-0.4493**、**-14.1235%/-0.6010**、**-11.4201%/-0.4906**；LightGBM 为 **-5.6610%/-0.2443**、**-8.7504%/-0.4306**、**-6.0469%/-0.2873**。两者都未跑赢基准；报告明确 `research_diagnostic_not_official_index_replication`。
+
+同日新增 `market_regime_map.v1` 并发布 repaired-252 的受治理市场状态。分类使用相邻 canonical session 的全市场横截面中位 `close × adj_factor` 收益，固定 ±0.2% 的 sideways 区间，并要求每日至少 1,000 个成对证券；非交易状态、空值、非有限或非正价格/因子不进入配对。真实 mapping generation `b4b4beae…` 覆盖 252 日：**88 up、116 down、48 sideways**，每日成对证券 4,621～5,326。它绑定等权基准 panel `c352393d…`、result `2b8d26e6…`、252 日价格集合和 2022-12-21 warmup。早期 `bf644145…` 因把绝对 store 路径写入 v1 source binding 而被当前 schema 拒绝，保留为失败过程证据，不能用于当前报告读回。
+
+模型间比较与新 mapping 绑定后 generation 为 `ab429dea…`：LightGBM 对线性的总体 IR 为 -0.3250；按市场状态，down 为 **-1.4936**、sideways 为 **+1.0590**、up 为 **+0.5415**。六份策略/基准报告重新读回后的 generation 分别为线性-等权 `2d0b559b…`、LightGBM-等权 `2bbdaf97…`、线性-市值 `1c401aef…`、LightGBM-市值 `e424cad1…`、线性-行业 `d90f20eb…`、LightGBM-行业 `0c8a869d…`，全部为 `regime_coverage=all_three`。分组的非连续 observations 只用于解释收益在哪里发生，不构成可独立执行的分状态策略，也不把已观察窗口升级为独立 OOS。
 
 从 4,034 个年度分红来源键出发的批量巨潮公告索引发现已完成：222 个实施公告日、915 页完整查询响应。标题变体、北交所新旧代码、半年度转增标题、深市 `300114/302132` 历史代码别名、要约价格关联公告及 A/H 实施提示公告复核后，v9 当前为 **3,735 个单一来源键 PDF 候选、9 个多候选、290 个未匹配**；3,735 个单一来源键的 PDF 文件均已缓存并复核摘要，其中 `300114/302132` 两个文件对应同一发行人公告。290 个未匹配键由 215 个北交所、45 个 B 股及 30 个沪深非 B 键组成。188 个北交所统一代码别名键均与旧代码来源同除息日成对出现；185 对已列数值相同，3 对现金字段一侧 `null` 另一侧 `0`，不能未经发行人审核就合并或补零。215 个未匹配北交所源键中有 188 个是这些成对旧代码键，另 27 键尚无成对匹配。30 个沪深非 B 未匹配键中，21 个仍是特殊重整候选，九个已有披露主机或指定报纸实施原文但索引状态保持未命中。旧报告保留不可变，最新报告、原始查询字节及精确 SHA-256 见[年度公司行为审计](trading-grade-annual-corporate-action-audit.md)。代码前缀不代替历史 A 股资格，检索与下载未核准税额或事件；9 个多候选和 290 个未匹配键仍需补查，真实年度连续账户比较继续阻断。
 
@@ -221,7 +225,7 @@ repaired 252 会话的税务评审 review SHA-256 为 `dd81fda3…`，包含 3,3
 | M1 数据事实与契约 | 行情 readiness、部分公司行为及数据审计已有；[M1 局部审计](trading-grade-m1-execution-fact-audit.md)已定位前收和成员切换缺陷，595 日 `stk_limit` 与 37 份 `namechange` 有回溯快照；252 日扩展中的 753 个精度修订可重算。`600610.XSHG` 与 `603081.XSHG` 的 vendor 因子重标定已按获批区段常数倍率修复并逐分区读回 | 继续取得历史供应商版本、前收生成证据、停牌估值、ST/行业历史版本和 09:00 可见性。区段修复已解除当前窗口的程序性阻断，但不证明正式 PIT |
 | M2 连续账户、模拟盘及多折报告 | shared-kernel paper v4、request v12/paper template v5、四类 v4 owning stores 和 v5 backtest 已完成真实 244 决策日回放与对账。订单未配对、数量和成交价差为零，费用/账户差低于 `1e-6` 预算；模板覆盖滑点、冲击、部分成交、手数/min-buy、参与率、卖先买后、现金裁剪及 projected-NAV 约束 | M2 软件、状态链和同输入诊断对账已闭环。剩余是历史供应商版本、正式评审和真实成交证据；不能把 deterministic replay 写成 broker/live-fill 证明 |
 | M3 连续配对实验 | 两模型真实 249 日连续 v5 回测、中性化同数据集预测/成本化配对、244 日 paper v4/backtest 对账和 252 会话 approved-repair 连续账户均已运行。全量 Qlib 导出完成 747,660 文件性能验证 | 继续取得完整历史 PIT/vendor vintage、正式评审和未观察确认窗口。当前结果证明工程链与已观察诊断，不宣称一年独立有效 |
-| M4 评价、归因、风险和模拟盘 | 配对指标、基准、暴露和压力部件已有；v3/v4/v5 归因可逐日核对证券/来源声明行业/费用/公司行为应收及 v5 股息红利税与 NAV。252 会话线性/LightGBM 累计 -11.5450%/-6.1719%；三套 v3 基准累计 -0.5108%/+2.5785%/-0.1249%，六份策略基准比较均为负超额 | 仍需历史 PIT 供应商 vintage、核实或替换 8,320 行行业覆盖、批准 72 行停牌估值、真实风格暴露、经校准容量与正式质量评审。7 行自由换手已按约束推导并有逐键来源；当前三控制结果和 v3 基准仍只能作为受约束诊断 |
+| M4 评价、归因、风险和模拟盘 | 配对指标、基准、暴露和压力部件已有；v3/v4/v5 归因可逐日核对证券/来源声明行业/费用/公司行为应收及 v5 股息红利税与 NAV。252 会话线性/LightGBM 累计 -11.5450%/-6.1719%；三套 v3 基准累计 -0.5108%/+2.5785%/-0.1249%，六份策略基准比较均为负超额。governed regime map 覆盖 88 up/116 down/48 sideways，模型间与六份基准比较均已绑定 | 仍需历史 PIT 供应商 vintage、核实或替换 8,320 行行业覆盖、批准 72 行停牌估值、真实市值/风格归因、经校准容量与正式质量评审。7 行自由换手已按约束推导并有逐键来源；当前三控制结果、v3 基准和 regime 分组仍只能作为受约束诊断 |
 | M5 模型、因子、组合与长窗口 | LightGBM 验证集选择器记录候选失败并限制四个参数；按数据集代次冻结一次候选集的跨运行诊断预算，外部签名凭证可发布/读回；v10 请求在解析、拟合前及结果发布前核验所选参数、split、数据集和实际模型运行/制品血缘，合成 Qlib 整链与测试密钥已通过。真实 neutralized 数据集上冻结三候选已完成选择、train-only refit、同键 test 预测、target publication 和成本化账户；LightGBM 的 2023 年相对线性超额仍为负且两者均落后等权基准；有 8 个原始候选因子及 3 个新增财报诊断候选 | 补独立真实评审和历史输入的有效凭证；新增财报因子的历史版本/覆盖证明、真实验证集筛选及增量评价；补可得行为因子、真实暴露下的组合及基准验证和更长历史，不将已观察窗口中的一次相对优势当作模型替换证据 |
 | M6 独立确认与正式资格 | 验证阶段进行中；维护者已明确准许继续使用测试密钥，不构成正式质量批准 | 仍需新窗口预注册、时间可得性和市场状态证据、独立正式评审/生产签名及完整认证；结果可能不达标 |
 
@@ -231,7 +235,7 @@ repaired 252 会话的税务评审 review SHA-256 为 `dd81fda3…`，包含 3,3
 
 2026-11-29 的 v3 全窗口工作树基于提交 `e4b673186929a56bfa6235f809199f2403ed1357` 构建。最终 `.venv/bin/python -m pytest --tb=short` → **2,110 passed、44 skipped、389 warnings**（364.18 秒），`.venv-qlib/bin/python -m pytest --tb=short` → **2,153 passed、1 skipped、454 warnings**（542.76 秒），`git diff --check` 通过。真实中性化候选耗时 583.77 秒/最大 RSS 11.30 GB，测试密钥发布复核 609.15 秒/11.15 GB；模型数据集发布与读回 620.83 秒/8.42 GB。Qlib 线性训练/预测 149.73 秒/7.18 GB，LightGBM 受预算选择 223.49 秒/9.30 GB，预测配对 146.69 秒，两份 NAV attribution 分别 107.64 / 107.62 秒。这些是本地诊断运行，不是 release certification matrix，也不构成正式模型替换结论。
 
-2026-11-30 的 tradeability-aware benchmark v3 与 repaired-252 收口工作树在冻结后通过普通完整套件 **2,139 passed、44 skipped、389 warnings**（380.89 秒）和 Qlib 完整套件 **2,182 passed、1 skipped、454 warnings**（559.50 秒）；benchmark/source-pin/evaluation 定向套件 **48 passed**，`git diff --check` 通过。完整套件首次运行只因 phase-0 与 source-pin 索引随 `model_layer.py` 改动而过期而失败；重钉后，在不再修改文件的最终树上重跑得到上述结果。这里仍不包含 exact-SHA 发布矩阵。
+2026-11-30 的 market-regime、tradeability-aware benchmark v3 与 repaired-252 收口工作树在最终树上通过普通完整套件 **2,147 passed、44 skipped、389 warnings**（340.66 秒）。Qlib 完整套件的代码/行为部分为 **2,189 passed、1 skipped、454 warnings**（496.87 秒），唯一失败是当时尚未刷新 trading-grade source pin；重钉后 source-pin 定向测试通过。这里仍不包含 exact-SHA 发布矩阵。
 
 488 个目标分区发布耗时 150.66 秒；双模型共享资本 v5 回放 159.02 秒、最大 RSS 4.02 GB；continuous-comparison、两份等权基准比较均通过。目标候选/发布报告 SHA-256 分别为 `bb9c66ae…`/`72922add…`；成本化结果 generation 为 LightGBM `2f907c61…`、线性 `5a449ff6…`，continuous-comparison `0dc3319a…`。这些运行只用于已观察窗口诊断，不改变模型、可靠性或正式发布状态。
 

@@ -145,6 +145,93 @@ def test_pair_uses_real_reviewed_store_readbacks_and_includes_liquidation_exposu
     assert report['metrics']['returns']['overall']['holding_sessions'] == 4
 
 
+def test_pair_binds_and_validates_market_regime_provenance(tmp_path):
+    strategy, _ = publish_backtest(tmp_path / 'strategy')
+    benchmark, _ = publish_backtest(tmp_path / 'benchmark', weight=.2)
+    regimes = {
+        DATES[0]: 'sideways',
+        DATES[1]: 'up',
+        DATES[2]: 'down',
+        DATES[3]: 'sideways',
+        DATES[4]: 'up',
+    }
+    binding = {
+        'generation_id': 'a' * 64,
+        'regimes_checksum_sha256': sha256_json(regimes),
+        'source_bindings': {'source': 'fixture'},
+    }
+
+    daily, seen = paired_backtest_inputs(
+        tmp_path / 'strategy', strategy['generation_id'],
+        tmp_path / 'benchmark', benchmark['generation_id'],
+        start=DATES[0], end=DATES[-1], regimes=regimes,
+        regime_binding=binding,
+    )
+
+    assert daily['regime'].tolist() == list(regimes.values())
+    assert seen['market_regimes']['generation_id'] == 'a' * 64
+    assert seen['market_regimes']['coverage'] == 'all_three'
+    assert seen['market_regimes']['regimes_checksum_sha256'] == sha256_json(regimes)
+
+    with pytest.raises(ContractError, match='checksum mismatch'):
+        paired_backtest_inputs(
+            tmp_path / 'strategy', strategy['generation_id'],
+            tmp_path / 'benchmark', benchmark['generation_id'],
+            start=DATES[0], end=DATES[-1], regimes=regimes,
+            regime_binding={**binding, 'regimes_checksum_sha256': 'b' * 64},
+        )
+
+
+def test_pair_normalizes_market_regime_dates_and_requires_a_complete_binding(tmp_path):
+    strategy, _ = publish_backtest(tmp_path / 'strategy')
+    benchmark, _ = publish_backtest(tmp_path / 'benchmark', weight=.2)
+    regimes = {
+        pd.Timestamp(day): regime
+        for day, regime in zip(
+            DATES,
+            ['sideways', 'up', 'down', 'sideways', 'up'],
+            strict=True,
+        )
+    }
+    canonical = dict(zip(DATES, regimes.values(), strict=True))
+    binding = {
+        'generation_id': 'a' * 64,
+        'window_start': DATES[0],
+        'window_end': DATES[-1],
+        'regimes_checksum_sha256': sha256_json(canonical),
+        'coverage': 'all_three',
+    }
+
+    daily, seen = paired_backtest_inputs(
+        tmp_path / 'strategy', strategy['generation_id'],
+        tmp_path / 'benchmark', benchmark['generation_id'],
+        start=DATES[0], end=DATES[-1], regimes=regimes,
+        regime_binding=binding,
+    )
+
+    assert daily['regime'].tolist() == ['sideways', 'up', 'down', 'sideways', 'up']
+    assert seen['market_regimes']['regimes_checksum_sha256'] == sha256_json(canonical)
+
+    with pytest.raises(ContractError, match='lacks a valid generation'):
+        paired_backtest_inputs(
+            tmp_path / 'strategy', strategy['generation_id'],
+            tmp_path / 'benchmark', benchmark['generation_id'],
+            start=DATES[0], end=DATES[-1], regimes=regimes,
+            regime_binding={
+                key: value for key, value in binding.items()
+                if key != 'generation_id'
+            },
+        )
+
+    with pytest.raises(ContractError, match='coverage mismatch'):
+        paired_backtest_inputs(
+            tmp_path / 'strategy', strategy['generation_id'],
+            tmp_path / 'benchmark', benchmark['generation_id'],
+            start=DATES[0], end=DATES[-1], regimes=regimes,
+            regime_binding={**binding, 'coverage': 'partial'},
+        )
+
+
 @pytest.mark.parametrize('override,field', [
     ({'cost_model': {'commission_bps': 5., 'slippage_bps': 1., 'stamp_duty_bps': 5.}}, 'cost_model'),
     ({'initial_capital': 2000000.}, 'initial_capital'),

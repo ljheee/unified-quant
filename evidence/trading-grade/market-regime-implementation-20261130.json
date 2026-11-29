@@ -1,0 +1,74 @@
+{
+  "record_version": 1,
+  "kind": "trading_grade_market_regime_implementation_evidence",
+  "captured_on": "2026-11-30",
+  "git_head": "40dac73e6ffb828a744cbccbf9a2879dd1e85dce",
+  "uncommitted_worktree": true,
+  "worktree_status": "uncommitted implementation based on git_head; hashes bind this exact worktree",
+  "implementation_files": [
+    {
+      "path": "config/schemas/contracts/market_regime_map.v1.json",
+      "sha256": "91ea3d642bc072873e7d92d97f23c34155f5baba9c4217e8646aa09dbf30063c"
+    },
+    {
+      "path": "scripts/build_market_regime_map.py",
+      "sha256": "32d65557201bd20c455d8f424c5319d2e9c44f7239f3f662b32f731e195f8da9"
+    },
+    {
+      "path": "scripts/compare_training_models.py",
+      "sha256": "91db2d146c762bee70aa2f71a47fd64fb80cc01e2a6f881a7d729473c7d90017"
+    },
+    {
+      "path": "scripts/evaluate_training.py",
+      "sha256": "53a5f18cd102ae2526235381ec0eb1d719506c50cfcad663d1352024a71aa7c9"
+    },
+    {
+      "path": "scripts/publish_annual_benchmark_comparison.py",
+      "sha256": "3e990534b36264ccea7221f4ce34532122446af854de5994cef17cd3332bcea4"
+    },
+    {
+      "path": "src/uq/evaluation/market_regime.py",
+      "sha256": "2b9beb9387fec9eafd806a8302065c1da7d16d5e59dccf99c4c065f28c49f108"
+    },
+    {
+      "path": "src/uq/evaluation/model_comparison.py",
+      "sha256": "cc49281e997a426474294dcce3d1bc39f0e2d06a3dc69de8a7a603188efcc2a6"
+    },
+    {
+      "path": "src/uq/evaluation/report.py",
+      "sha256": "a5b051c3aeffaa3a80721a5332ccda684f2af852ddaf62036e56759445809e72"
+    },
+    {
+      "path": "tests/test_market_regime.py",
+      "sha256": "93da035d6ef8995e4106bcf4de7967e78024a9ce5c2b83dcd7227a9edf25001b"
+    },
+    {
+      "path": "tests/test_evaluation_report.py",
+      "sha256": "ebe0d0e48984ae673ad54fda9c095c046e4161ce013d2f1c3b7d992ed312018b"
+    },
+    {
+      "path": "docs/subsystems/README.md",
+      "sha256": "aeb5ad83ced4cd0b300376043ff673ffbe9b00adc72442af97962aadc3182635"
+    },
+    {
+      "path": "docs/subsystems/training-evaluation.md",
+      "sha256": "62adf1f50586f3e2b096b5b485e53a689f0bdb0c7afa89542102b0961c6baa68"
+    },
+    {
+      "path": "docs/user-guide.md",
+      "sha256": "fa10287f61f88dccdb637b3e23b6432e1c56c46322b8e908095ea3824c4472c0"
+    },
+    {
+      "path": "docs/trading-grade-training-plan.md",
+      "sha256": "c83796e72fab664519de6b816a838481a7cdd28cc1ba1f73ae9a79ba5305c8d5"
+    },
+    {
+      "path": "docs/trading-grade-progress.md",
+      "sha256": "ee0f1810ea01618dd499b6f16127876b36e94449db220c92df619026046b4edf"
+    },
+    {
+      "path": "cr.md",
+      "sha256": "d29bb8d30c65aaff56f9975b4302742ecde25d623aee404fdd3e33dde032c219"
+    }
+  ]
+}

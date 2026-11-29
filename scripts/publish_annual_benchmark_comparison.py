@@ -7,6 +7,7 @@ import argparse
 import json
 from pathlib import Path
 
+from uq.evaluation.market_regime import read_market_regime_evaluation_inputs
 from uq.evaluation.report import EvaluationReportStore, paired_backtest_inputs
 
 
@@ -20,8 +21,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--start", required=True)
     parser.add_argument("--end", required=True)
     parser.add_argument("--label", required=True)
+    parser.add_argument("--market-regime-root", type=Path)
+    parser.add_argument("--market-regime-generation")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
+    if ((args.market_regime_root is None)
+            != (args.market_regime_generation is None)):
+        parser.error(
+            "--market-regime-root and --market-regime-generation must be supplied together"
+        )
+    regimes = None
+    regime_binding = None
+    if args.market_regime_root is not None:
+        regimes, regime_binding = read_market_regime_evaluation_inputs(
+            args.market_regime_root,
+            args.market_regime_generation,
+            start=args.start,
+            end=args.end,
+        )
     daily, bindings = paired_backtest_inputs(
         args.data_root,
         args.strategy_generation,
@@ -29,6 +46,8 @@ def main(argv: list[str] | None = None) -> int:
         args.benchmark_generation,
         start=args.start,
         end=args.end,
+        regimes=regimes,
+        regime_binding=regime_binding,
     )
     bindings["annual_benchmark_comparison"] = {
         "label": args.label,

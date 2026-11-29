@@ -21,7 +21,7 @@ from ..contracts.paths import reject_symlinks_within
 from ..errors import ContractError
 from ..models.predictions import PredictionBuilder
 from ..research_chain.owning_contracts import BacktestConfigStore, BacktestMarketDatasetStore, LabelStore
-from .metrics import evaluate_returns, information_coefficients, session_dates
+from .metrics import REGIMES, evaluate_returns, information_coefficients, session_dates
 
 _COMPARABLE_CONFIG_FIELDS = (
     'contract_version', 'schema_version', 'start_date', 'end_date', 'cost_model',
@@ -144,6 +144,7 @@ def _verify_review(root: Path, manifest: dict, schema: str, binding_type: str) -
 def paired_backtest_inputs(
     strategy_root: Path, strategy_generation: str, benchmark_root: Path, benchmark_generation: str,
     *, start: str, end: str, regimes: Mapping[str, str] | None = None,
+    regime_binding: Mapping[str, Any] | None = None,
 ) -> tuple[pd.DataFrame, dict]:
     """Require identical economics/market/universe bindings before comparing returns.
 
@@ -180,10 +181,51 @@ def paired_backtest_inputs(
         'turnover': left['executed_turnover'],
     })
     daily = daily.loc[(daily['date'] >= start) & (daily['date'] <= end)].reset_index(drop=True)
+    resolved_regime_binding = None
     if regimes is not None:
-        if set(regimes) != set(daily['date']):
+        if not isinstance(regimes, Mapping):
+            raise ContractError('market regimes must map session dates to states')
+        canonical_regimes: dict[str, str] = {}
+        for day, regime in regimes.items():
+            canonical_day = session_dates([day], label='market-regime')[0]
+            if not isinstance(regime, str):
+                raise ContractError('market-regime state must be a string')
+            if canonical_day in canonical_regimes:
+                raise ContractError('market-regime dates must be unique after normalization')
+            canonical_regimes[canonical_day] = regime
+        if set(canonical_regimes) != set(daily['date']):
             raise ContractError('market-regime dates must exactly match evaluation sessions')
-        daily['regime'] = daily['date'].map(regimes)
+        daily['regime'] = daily['date'].map(canonical_regimes)
+        regimes_checksum = sha256_json(canonical_regimes)
+        if regime_binding is None:
+            resolved_regime_binding = {
+                'source_attestation': 'caller_supplied_not_independently_verified',
+            }
+        else:
+            if not isinstance(regime_binding, Mapping):
+                raise ContractError('market-regime binding must be an object')
+            resolved_regime_binding = dict(regime_binding)
+            generation = resolved_regime_binding.get('generation_id')
+            if (not isinstance(generation, str)
+                    or len(generation) != 64
+                    or any(char not in '0123456789abcdef' for char in generation)):
+                raise ContractError('market-regime binding lacks a valid generation')
+            supplied_checksum = resolved_regime_binding.get('regimes_checksum_sha256')
+            if supplied_checksum != regimes_checksum:
+                raise ContractError('market-regime binding checksum mismatch')
+            if (
+                resolved_regime_binding.get('window_start') not in {None, start}
+                or resolved_regime_binding.get('window_end') not in {None, end}
+            ):
+                raise ContractError('market-regime binding window mismatch')
+        coverage = 'all_three' if set(canonical_regimes.values()) == REGIMES else 'partial'
+        supplied_coverage = resolved_regime_binding.get('coverage')
+        if supplied_coverage not in {None, coverage}:
+            raise ContractError('market-regime binding coverage mismatch')
+        resolved_regime_binding['regimes_checksum_sha256'] = regimes_checksum
+        resolved_regime_binding['coverage'] = coverage
+    elif regime_binding is not None:
+        raise ContractError('market-regime binding requires a regime map')
     # Validate and compute now, before any diagnostic output is written.
     evaluate_returns(daily)
     bindings = {
@@ -202,6 +244,8 @@ def paired_backtest_inputs(
         'out_of_sample_attestation': 'not_verified_by_paired_backtest_reader',
         'historical_pit_completeness': 'not_verified_by_paired_backtest_reader',
     }
+    if resolved_regime_binding is not None:
+        bindings['market_regimes'] = resolved_regime_binding
     return daily, bindings
 
 

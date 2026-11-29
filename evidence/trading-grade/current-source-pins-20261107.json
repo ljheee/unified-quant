@@ -1,7 +1,7 @@
 {
   "captured_on": "2026-11-30",
-  "git_head_at_capture": "e3932c40b2976e205460c13b09f10df65d7b7790",
-  "historical_record_note": "Historical records document earlier uncommitted worktrees; their source hashes remain historical. This snapshot verifies current source bytes for every path named by those records and the v3 benchmark change.",
+  "git_head_at_capture": "40dac73e6ffb828a744cbccbf9a2879dd1e85dce",
+  "historical_record_note": "Historical records document earlier uncommitted worktrees; their source hashes remain historical. This snapshot verifies current source bytes for every path named by those records, including the 2026-11-30 governed market-regime implementation.",
   "kind": "trading_grade_current_source_pins",
   "record_version": 1,
   "source_files": [
@@ -28,6 +28,10 @@
     {
       "path": "config/schemas/contracts/factor_screen_report.v1.json",
       "sha256": "a2bbb70d24009c89600089967ed29eac3df47aa07d928959e3959555ad51bc02"
+    },
+    {
+      "path": "config/schemas/contracts/market_regime_map.v1.json",
+      "sha256": "91ea3d642bc072873e7d92d97f23c34155f5baba9c4217e8646aa09dbf30063c"
     },
     {
       "path": "config/schemas/contracts/model_definition.v2.json",
@@ -67,15 +71,15 @@
     },
     {
       "path": "cr.md",
-      "sha256": "a6eb169d19b7a2b1258dff4ca4cc55423de858b760ad0131513b80285e3f80a3"
+      "sha256": "d29bb8d30c65aaff56f9975b4302742ecde25d623aee404fdd3e33dde032c219"
     },
     {
       "path": "docs/subsystems/README.md",
-      "sha256": "d488353aa5ef4bc9f48eca87bef214c89068234aaf120088b29eb817fc43fd6d"
+      "sha256": "aeb5ad83ced4cd0b300376043ff673ffbe9b00adc72442af97962aadc3182635"
     },
     {
       "path": "docs/subsystems/data-sources-and-readiness.md",
-      "sha256": "86347055201147d5c524af2a0e27ff533dc95796a8ae5d600787c01f7fdb46b1"
+      "sha256": "63739eb58f158ec6b40fa3dac9849d332bbba6f1b2dc1bbe02c558cbc832d47a"
     },
     {
       "path": "docs/subsystems/model-layer.md",
@@ -83,7 +87,7 @@
     },
     {
       "path": "docs/subsystems/portfolio-backtest-risk-execution.md",
-      "sha256": "a6bd1cbecd7d290c2a04e087347b5e103a13f2670a4ea6e0af8ee7700f9169ef"
+      "sha256": "a9218a71126d86b47f048fe341c3a9d440690d443e66bb1843a7d14ddca36520"
     },
     {
       "path": "docs/subsystems/research-chain.md",
@@ -91,19 +95,19 @@
     },
     {
       "path": "docs/subsystems/training-evaluation.md",
-      "sha256": "f8c7602156bd10d5bd06ac18cf6355d23920c404c60519b591453871c97d2ede"
+      "sha256": "62adf1f50586f3e2b096b5b485e53a689f0bdb0c7afa89542102b0961c6baa68"
     },
     {
       "path": "docs/trading-grade-progress.md",
-      "sha256": "9eb2d0dd0534cc36da4311297fded0c268d1bd1a69aef64769c13041562d8c31"
+      "sha256": "ee0f1810ea01618dd499b6f16127876b36e94449db220c92df619026046b4edf"
     },
     {
       "path": "docs/trading-grade-training-plan.md",
-      "sha256": "d26300c2fe59b1290437fd4a7c1a47c5862748543379dc55c8b4984d976c2751"
+      "sha256": "c83796e72fab664519de6b816a838481a7cdd28cc1ba1f73ae9a79ba5305c8d5"
     },
     {
       "path": "docs/user-guide.md",
-      "sha256": "971e23ec3d17bb8342112ea53a5f86f59b25cb52df7a58aae0ef8a717be91b0b"
+      "sha256": "fa10287f61f88dccdb637b3e23b6432e1c56c46322b8e908095ea3824c4472c0"
     },
     {
       "path": "evidence/paper-execution-research-integration/phase-0/evidence-index.json",
@@ -150,16 +154,24 @@
       "sha256": "027ba3b9b5d0a5e9e62a47f867b29290445e037dadb2b8e520aa799d722b1906"
     },
     {
+      "path": "scripts/build_market_regime_map.py",
+      "sha256": "32d65557201bd20c455d8f424c5319d2e9c44f7239f3f662b32f731e195f8da9"
+    },
+    {
+      "path": "scripts/compare_training_models.py",
+      "sha256": "91db2d146c762bee70aa2f71a47fd64fb80cc01e2a6f881a7d729473c7d90017"
+    },
+    {
       "path": "scripts/evaluate_portfolio_exposures.py",
       "sha256": "425ed948bf89bd096b758dc76a3d312bd64db47734d5c5e6ab96666278b1f47f"
     },
     {
       "path": "scripts/evaluate_training.py",
-      "sha256": "7e5f9935f2cc3dea187fb406ad1a8289093fa65bf26d9714116dc3fc81342d64"
+      "sha256": "53a5f18cd102ae2526235381ec0eb1d719506c50cfcad663d1352024a71aa7c9"
     },
     {
       "path": "scripts/publish_annual_benchmark_comparison.py",
-      "sha256": "5182f81b3bac065d8501b7f41a24feaff84585542a3478881e29bbaf377c4b5c"
+      "sha256": "3e990534b36264ccea7221f4ce34532122446af854de5994cef17cd3332bcea4"
     },
     {
       "path": "scripts/publish_annual_continuous_comparison.py",
@@ -254,8 +266,16 @@
       "sha256": "210c8d63b52ff2198ec38ec0a34e68cb3000f81814cdc196e5adf61edf89eaf1"
     },
     {
+      "path": "src/uq/evaluation/market_regime.py",
+      "sha256": "2b9beb9387fec9eafd806a8302065c1da7d16d5e59dccf99c4c065f28c49f108"
+    },
+    {
       "path": "src/uq/evaluation/metrics.py",
       "sha256": "6e58fdf34ffc4acac4f21d20eddcddb1840126d70782d00bb5567fae3dec5400"
+    },
+    {
+      "path": "src/uq/evaluation/model_comparison.py",
+      "sha256": "cc49281e997a426474294dcce3d1bc39f0e2d06a3dc69de8a7a603188efcc2a6"
     },
     {
       "path": "src/uq/evaluation/paper_reconciliation.py",
@@ -263,7 +283,7 @@
     },
     {
       "path": "src/uq/evaluation/report.py",
-      "sha256": "80ee7a35fa4b92408a3dce5e6d9981d384628c2a7a059f52ad958ecba553bd78"
+      "sha256": "a5b051c3aeffaa3a80721a5332ccda684f2af852ddaf62036e56759445809e72"
     },
     {
       "path": "src/uq/evaluation/stress.py",
@@ -383,7 +403,7 @@
     },
     {
       "path": "tests/test_evaluation_report.py",
-      "sha256": "261a55c31b71d9f3eb057b43e83935398522b78f363fabb4ce2143bf87162bde"
+      "sha256": "ebe0d0e48984ae673ad54fda9c095c046e4161ce013d2f1c3b7d992ed312018b"
     },
     {
       "path": "tests/test_experiment_archive.py",
@@ -400,6 +420,10 @@
     {
       "path": "tests/test_lightgbm_selection.py",
       "sha256": "2a9b38498554737746ba8d2d6ac53715c003656196b2204b1ff850d366cecaf2"
+    },
+    {
+      "path": "tests/test_market_regime.py",
+      "sha256": "93da035d6ef8995e4106bcf4de7967e78024a9ce5c2b83dcd7227a9edf25001b"
     },
     {
       "path": "tests/test_model_qlib_export.py",
@@ -477,12 +501,12 @@
     "evidence/trading-grade/label-audit-implementation-v1.json",
     "evidence/trading-grade/lightgbm-candidate-implementation-v1.json",
     "evidence/trading-grade/lightgbm-score-weighted-chain-v1.json",
+    "evidence/trading-grade/market-regime-implementation-20261130.json",
     "evidence/trading-grade/paper-backtest-reconciliation-v1.json",
     "evidence/trading-grade/paper-backtest-window-v1.json",
     "evidence/trading-grade/qlib-adapter-observability-v1.json",
     "evidence/trading-grade/qlib-export-observability-v1.json",
     "evidence/trading-grade/walk-forward-continuous-implementation-v1.json",
     "evidence/trading-grade/walk-forward-implementation-v1.json"
-  ],
-  "worktree_status": "uncommitted_worktree_snapshot; source bytes include the tradeability-aware benchmark v3 and validated independently of HEAD"
+  ]
 }

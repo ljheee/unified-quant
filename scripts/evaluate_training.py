@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 
 from uq.errors import ContractError
+from uq.evaluation.market_regime import read_market_regime_evaluation_inputs
 from uq.evaluation.report import EvaluationReportStore, paired_backtest_inputs, published_ic_inputs
 
 
@@ -25,6 +26,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--end', required=True)
     parser.add_argument('--output-root', type=Path, required=True)
     parser.add_argument('--regimes-json', type=Path)
+    parser.add_argument('--market-regime-root', type=Path)
+    parser.add_argument('--market-regime-generation')
     parser.add_argument('--prediction-bindings-json', type=Path)
     parser.add_argument('--prediction-root', type=Path)
     parser.add_argument('--label-root', type=Path)
@@ -35,10 +38,32 @@ def main(argv: list[str] | None = None) -> int:
         optional = (args.prediction_bindings_json, args.prediction_root, args.label_root, args.label_generation)
         if any(value is not None for value in optional) and not all(value is not None for value in optional):
             raise ContractError('IC requires prediction bindings/root and label root/generation together')
-        regimes = json.loads(args.regimes_json.read_text()) if args.regimes_json else None
+        if (
+            (args.market_regime_root is None)
+            != (args.market_regime_generation is None)
+        ):
+            raise ContractError(
+                'market-regime root and generation must be supplied together'
+            )
+        if args.regimes_json is not None and args.market_regime_root is not None:
+            raise ContractError(
+                'raw regimes JSON and governed market-regime store are mutually exclusive'
+            )
+        regimes = None
+        regime_binding = None
+        if args.market_regime_root is not None:
+            regimes, regime_binding = read_market_regime_evaluation_inputs(
+                args.market_regime_root,
+                args.market_regime_generation,
+                start=args.start,
+                end=args.end,
+            )
+        elif args.regimes_json is not None:
+            regimes = json.loads(args.regimes_json.read_text(encoding='utf-8'))
         daily, bindings = paired_backtest_inputs(
             args.strategy_root, args.strategy_result, args.benchmark_root, args.benchmark_result,
             start=args.start, end=args.end, regimes=regimes,
+            regime_binding=regime_binding,
         )
         scores = labels = horizon = None
         if args.prediction_bindings_json:

@@ -445,6 +445,22 @@ split、模型类型不符、回测成本/约束不一致时会拒绝发布。�
 所以超额收益和 IR 表示 LightGBM 减线性基线。短期结果仍只是诊断，`one_year_oos_met` 为 false 时不能作为年度
 模型验收；没有经治理的市场状态标签时，也不会推断上涨、下跌或震荡状态。
 
+需要市场状态分解时，先从一份已评审的等权基准结果发布不可变 mapping：
+
+```bash
+.venv/bin/python scripts/build_market_regime_map.py \
+  --data-root "$DATA_ROOT" \
+  --benchmark-weight-root "$BENCHMARK_ROOT" \
+  --benchmark-weight-generation <equal-weight-panel-generation> \
+  --benchmark-result-generation <equal-weight-result-generation> \
+  --output-root "$DATA_ROOT/market-regimes" \
+  --sideways-return-threshold 0.002 \
+  --minimum-paired-instruments 1000
+```
+
+分类读取相邻 session 的全市场 `close × adj_factor` 横截面中位收益；阈值固定后才生成 `up/down/sideways` 标签，并要求每日配对证券数达到下限及三个状态全部出现。随后可给 `compare_training_models.py`、`evaluate_training.py` 和 `publish_annual_benchmark_comparison.py` 成对传入
+`--market-regime-root` 与 `--market-regime-generation`。旧 `--regimes-json` 仍供合成调用方使用，报告会明确标记为 caller-supplied。分组会重置回撤起点且把非连续观测重新年化，只用于诊断解释，不能把某一市场状态的片段收益当作可单独执行的策略，也不能替代未观察 OOS。
+
 对一份已评审的 v3/v4 回测可发布独立的 NAV 归因诊断报告：
 
 ```bash

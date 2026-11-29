@@ -5136,3 +5136,57 @@ F4 汇总成功。
 `git diff --check` 通过。首次完整运行只暴露了 `model_layer.py` 新分派导致的
 phase-0 evidence-index 与 source-pin 过期；重钉后，在不再修改文件的最终树上
 重新运行并通过。该结果不是 exact-SHA CI/F4。
+
+## 2026-11-30 — 市场状态映射、可移植绑定与证据读回收口
+
+审查基线为 HEAD `40dac73e6ffb828a744cbccbf9a2879dd1e85dce` 的未提交
+工作树。新增 `market_regime_map.v1`、`MarketRegimeStore` 和发布 CLI，
+从已评审 v3/v4/v5 等权基准的日历、结果与 canonical 原始价格
+`close × adj_factor` 生成回溯市场状态：
+
+- 每个目标 session 只使用当前和紧邻前一个可用 price session，不读取未来
+  收益；日度必须达到显式最小成对证券数，非 `trading`、空值、非有限或非正
+  价格/因子不进入横截面。
+- 分类使用横截面中位收益和固定 `±0.2%` sideways 带，要求最终覆盖
+  `up/down/sideways` 三态；发布器绑定等权 panel、基准 result、治理日历、
+  target/warmup price partition set 及各自 checksum。
+- Store 在 flock 内 staging、fsync、原子发布，发布前后重读，并拒绝篡改、
+  身份碰撞、日历/映射不一致、summary 不一致和窗口不匹配。Store 根路径及
+  内部分区沿用 ISO-134 symlink 守卫。
+- 评测报告强制绑定 source generation、regimes checksum、显式窗口和
+  `coverage`；缺 generation、checksum 不符、窗口或三态覆盖不符均 fail
+  closed。Regime key 会在精确日历比对前规范化，`pd.Timestamp` 不再误拒。
+
+真实 rebuilt-252 重算得到 generation
+`b4b4beae4a8fcdb5b4f1087cd6d2aed68f65947e3ed4513997ac315ecae76fb3`，
+252 日摘要为 88 up / 116 down / 48 sideways，成对证券 4,621–5,326。
+初版 `bf644145…` 将两个绝对 `store_root` 写入 schema 不允许的
+`source_bindings`，当前 owning reader 实际报
+`Additional properties are not allowed`；该代次保留为失败证据，不进入当前
+下游报告。最终代次去掉机器相关绝对路径，由当前代码重新构建、发布和读回。
+
+模型间报告 generation
+`ab429dea62be44b21945fea917e26f2c97de1533266f87ad3df23dff85eed223`
+绑定最终 mapping，LightGBM 对线性的 overall IR 为 -0.3250；down/sideways/up
+分别为 -1.4936/+1.0590/+0.5415。六份策略/基准报告按当前代码重新发布，
+并逐份经 `EvaluationReportStore.read` 重算 252 日：
+
+| 策略 | 基准 | generation | 年化超额 | IR |
+| --- | --- | --- | ---: | ---: |
+| 线性 | 等权 | `2d0b559b…` | -11.0342% | -0.4493 |
+| LightGBM | 等权 | `2bbdaf97…` | -5.6610% | -0.2443 |
+| 线性 | 市值 | `1c401aef…` | -14.1235% | -0.6010 |
+| LightGBM | 市值 | `e424cad1…` | -8.7504% | -0.4306 |
+| 线性 | 行业中性 | `d90f20eb…` | -11.4201% | -0.4906 |
+| LightGBM | 行业中性 | `0c8a869d…` | -6.0469% | -0.2873 |
+
+这些分组仍是非连续事后诊断，不构成单独可执行的分状态策略、未观察 OOS
+或正式质量结论。分析师预期数据继续作为可选增强，不阻断当前基线。
+
+验证：最终树的普通环境完整套件 → **2,147 passed、44 skipped、389 warnings**
+（340.66 秒）。Qlib 完整套件的代码/行为部分 → **2,189 passed、1 skipped、
+454 warnings**（496.87 秒），唯一失败是当时尚未刷新的 trading-grade source
+pin；新增源码/测试证据记录与当前快照重钉后，
+`tests/test_trading_grade_source_pins.py` 定向测试在不再改代码的树上通过。
+`git diff --check` 与新增/修改脚本 `py_compile` 通过。尚未运行 exact-SHA
+CI/F4，提交推送后仍须完成十格矩阵。

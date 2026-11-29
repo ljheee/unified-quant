@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
-from typing import Mapping
+from typing import Any, Mapping
 
 import pandas as pd
 
@@ -147,6 +147,7 @@ def paired_model_backtest_inputs(
     baseline_result_digest: str, candidate_result_generation: str,
     candidate_result_digest: str, start: str, end: str,
     regimes: Mapping[str, str] | None = None,
+    regime_binding: Mapping[str, Any] | None = None,
 ) -> tuple[pd.DataFrame, dict]:
     """Return candidate-minus-linear costed returns after proving protocol parity.
 
@@ -185,6 +186,7 @@ def paired_model_backtest_inputs(
     daily, bindings = paired_backtest_inputs(
         root, candidate_backtest['generation_id'], root, baseline_backtest['generation_id'],
         start=start, end=end, regimes=regimes,
+        regime_binding=regime_binding,
     )
     bindings['model_comparison'] = {
         'protocol': 'same_governed_dataset_and_costed_portfolio_v1',

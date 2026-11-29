@@ -1,6 +1,6 @@
 # Training Evaluation Diagnostics
 
-> Current behavior reference. Last checked: `2026-11-30` for the repaired 252-session continuous accounts, tradeability-aware benchmark v3 and the shared-kernel paper v4/v5 reconciliation. The implementation commit `e3932c4` passed exact-SHA CI run `46293724726`; earlier paths retain their recorded verification. Live-source and independent approval remain separate.
+> Current behavior reference. Last checked: `2026-11-30` for the repaired 252-session continuous accounts, tradeability-aware benchmark v3, governed market-state maps and the shared-kernel paper v4/v5 reconciliation against the worktree based on HEAD `40dac73`. The benchmark-v3 implementation commit `e3932c4` passed exact-SHA CI run `46293724726`; the final docs/evidence commit passed run `46296013680`. Live-source and independent approval remain separate.
 
 This subsystem adds recomputable research diagnostics and a fixed walk-forward
 protocol for the trading-grade training plan. Its metric readers consume
@@ -27,6 +27,14 @@ order gate. This is additional evidence, not a production approval.
   compare one passed `qlib_linear` run with one passed `qlib_lightgbm` run only
   after verifying the same owning dataset bytes, features, labels, split,
   portfolio template, test window and reviewed v3 backtest economics.
+- `scripts/build_market_regime_map.py`,
+  `evaluation/market_regime.py`, `market_regime_map.v1.json`:
+  publish an immutable `up`/`down`/`sideways` map from the governed calendar and
+  raw-price store bound to one equal-weight benchmark result. Classification
+  uses the cross-sectional median
+  `(close * adj_factor)[t] / (close * adj_factor)[t-1] - 1`, excludes
+  non-trading, missing, non-finite and non-positive price/factor rows, and
+  records the fixed sideways threshold and minimum paired-instrument count.
 - `src/uq/evaluation/metrics.py`: pure return and cross-sectional IC calculations.
 - `src/uq/evaluation/benchmark.py`: point-in-time equal-weight,
   market-cap-weighted, and industry-neutral benchmark target weights;
@@ -254,14 +262,19 @@ returns.
   --start <test-start> --end <test-end> --output-root <evaluation-store>
 ```
 
-An optional `--regimes-json` maps every evaluated session to `up`, `down`, or
-`sideways`; it is checked for exact date coverage by the return evaluator. The
-published report's `strategy` side is the LightGBM candidate and its
-`benchmark` side is the linear baseline, so excess and information-ratio fields
-are candidate-minus-baseline. `one_year_oos_met` is only a duration check. The
-report neither proves three-state coverage when regimes were omitted nor
-authorizes model promotion. The LightGBM selector still caps candidates within
-one call; a program-wide multiple-comparison budget remains unspecified.
+An optional governed `--market-regime-root` / `--market-regime-generation`
+pair supplies a published `up`/`down`/`sideways` map for every evaluated
+session. Legacy `--regimes-json` remains available for synthetic callers. The
+report binds the map generation, checksum, classification and source bindings.
+Its `strategy` side is the LightGBM candidate and its `benchmark` side is the
+linear baseline, so excess and information-ratio fields are
+candidate-minus-baseline. `one_year_oos_met` is only a duration check. The
+report neither proves unseen-OOS status nor authorizes model promotion. The
+LightGBM selection store durably reserves one one-to-three-candidate validation
+budget per dataset generation, so retries and concurrent runs cannot spend that
+dataset's validation budget again. A global alpha-spending cap across unrelated
+dataset generations would need a maintainer-frozen program identifier and cap;
+it is not part of this diagnostic protocol and no current report claims one.
 
 The same-dataset 2022–2023 v3 neutralized diagnostic followed the predictive-only
 comparison path rather than a costed backtest. It used 244 test sessions and
@@ -334,6 +347,18 @@ neutral. LightGBM's corresponding values were -5.6610%/-0.2443,
 -8.7504%/-0.4306 and -6.0469%/-0.2873. All six strategy-versus-benchmark reports
 passed immutable publication/readback. These are research diagnostic baselines,
 not official index replication and not formal OOS approval.
+
+The governed market-state producer then classified all 252 evaluation sessions
+from the prior/current canonical adjusted-close cross-section with a fixed
+0.2% sideways band and a minimum of 1,000 matched instruments. The real mapping
+contains 88 `up`, 116 `down` and 48 `sideways` sessions; paired counts range
+from 4,621 to 5,326. Its generation is `b4b4beae…`. The linear-versus-LightGBM
+regime IR was -1.4936 in down sessions, +1.0590 in sideways sessions and
++0.5415 in up sessions, so the candidate's overall -0.3250 IR masks strong
+state dependence. All six benchmark comparisons were republished with
+`regime_coverage=all_three` and immutable source bindings. Group annualization
+uses non-contiguous diagnostic observations and is not a separately executable
+strategy.
 
 ## Benchmark Weight Construction
 
@@ -435,10 +460,13 @@ Example (all inputs must already be published):
 ```
 
 The start and end are mandatory session dates, not inferred from a result's
-valuation window. Optional `--regimes-json` is an exact session-to-state mapping
-(`up`, `down`, `sideways`); missing/extra dates or unknown states fail closed. No
-market regime is inferred from future benchmark returns. A partial set of the
-three states is reported as partial, not as coverage of all market conditions.
+valuation window. Optional governed `--market-regime-root` and
+`--market-regime-generation` options bind an exact published session-to-state
+mapping; missing/extra dates or unknown states fail closed. Legacy
+`--regimes-json` is retained for synthetic callers and is labelled as
+caller-supplied. The producer never infers a state from future returns; its
+state at `t` uses only sessions `t-1` and `t`. A partial set of the three states
+is reported as partial, and the governed v1 producer refuses to publish one.
 
 For IC also supply all four options: `--prediction-root`,
 `--prediction-bindings-json`, `--label-root`, `--label-generation`. Prediction
@@ -954,6 +982,10 @@ separation, combined control-plus-tradeability accounting, v2/v3
 publication/readback/tamper rejection and v1 compatibility. It also checks that
 tradeability uses the next governed execution session and that suspension takes
 precedence over missing facts for the same key.
+`tests/test_market_regime.py` checks adjusted-close return construction,
+prior-session-only classification, all-three-state publication, immutable
+readback and tamper rejection. `tests/test_evaluation_report.py` checks that a
+regime provenance checksum is bound and mismatches fail closed.
 `tests/test_factor_neutralization.py` covers row-aligned same-session
 OLS residualization, null preservation, zero liquidity, unsupported controls,
 rank deficiency, malformed exposures, PIT exposure store publication/readback,
@@ -1003,11 +1035,12 @@ and the benchmark-stage full suites passed with `.venv/bin/python -m pytest`
 (`1573 passed, 1 skipped`) at HEAD `cd1befb4b5fcbe954e16aea148cc2332dbc1dc21`. Following
 trust-anchor activation and review fixes, final sequential suites on the same HEAD
 passed with `1563 passed, 33 skipped` and `1595 passed, 1 skipped`, respectively.
-The final 2026-11-30 implementation at commit `e3932c4` passed
-`.venv/bin/python -m pytest --tb=short` (`2139 passed, 44 skipped, 389 warnings`)
-and `.venv-qlib/bin/python -m pytest --tb=short` (`2182 passed, 1 skipped,
-454 warnings`) locally. Exact-SHA CI run `46293724726` then passed all 10
-dev+real cells, four Qlib cells and the F4 aggregate.
+The final 2026-11-30 worktree based on commit `40dac73` passed
+`.venv/bin/python -m pytest --tb=short` (`2147 passed, 44 skipped, 389 warnings`).
+The Qlib suite's code/behavior portion passed `2189` tests with one skip before
+the expected source-pin refresh; after re-pinning, the source-pin targeted test
+passed. Earlier exact-SHA CI run `46293724726` passed all 10 dev+real cells,
+four Qlib cells and the F4 aggregate.
 The 2026-11-07 uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`
 ran the continuous/benchmark targeted suites with `39 passed` and
 `.venv/bin/python -m pytest` with `1703 passed, 38 skipped`. The v4 receipt,
