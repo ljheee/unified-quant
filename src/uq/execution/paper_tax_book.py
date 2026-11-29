@@ -178,7 +178,11 @@ class PaperDomesticIndividualTaxBook:
                 self.book.issue_listed_stock(day=day, event_id=event['event_id'])
         self.payable_cny = 0.
         self.open_day = day
-        return {'cash_after_tax_debit_cny': _cent(cash - debit),
+        # Fees and tax liabilities are rounded to cents, while the cash ledger
+        # retains fractional proceeds from execution-price arithmetic. The v5
+        # backtest uses the same convention; rounding here would create a daily
+        # paper/backtest drift even when every fill is identical.
+        return {'cash_after_tax_debit_cny': cash - debit,
                 'tax_debited_cny': debit, 'ledger': ledger}
 
     def close_session(self, day: str, *, closing_holdings: Mapping[str, int]) -> dict[str, Any]:

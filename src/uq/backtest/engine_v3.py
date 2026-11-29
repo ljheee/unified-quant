@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import math
 import uuid
-from decimal import Decimal, ROUND_HALF_UP, localcontext
 from pathlib import Path
 from typing import Any, Callable
 
@@ -13,6 +12,14 @@ import pandas as pd
 from ..contracts.gate_contracts import sha256_json
 from ..contracts.model_layer import ModelContractLoader
 from ..errors import ContractError
+from ..execution.kernel import (
+    ExecutionModel,
+    bounded_quantity as _bounded_quantity,
+    floor_to_lot as _floor,
+    half_up as _cent,
+    participation_capacity,
+    quote_execution,
+)
 from ..risk.contracts import ORDER_GATE_EXECUTABLE_ACTIONS
 from .corporate_actions import normalize_action_events
 from .execution_facts import execution_facts_fingerprint, normalize_execution_facts
@@ -26,56 +33,23 @@ _FILL_COLUMNS = [
 ]
 
 
-def _cent(value: float) -> float:
-    if not math.isfinite(value):
-        raise ContractError('execution fee arithmetic is not finite')
-    with localcontext() as context:
-        context.prec = 400
-        return float(Decimal(str(value)).quantize(Decimal('.01'), rounding=ROUND_HALF_UP))
-
-
 def execution_costs(config: dict, *, side: str, shares: int, open_price: float, previous_volume: float) -> dict:
-    if side not in {'buy', 'sell'} or type(shares) is not int or shares < 0:
-        raise ContractError('invalid execution cost order')
-    if shares == 0:
-        return {'net_price': open_price, 'commission': 0., 'stamp_duty': 0., 'impact_bps': 0.,
-                'slippage_cost': 0., 'impact_cost': 0., 'cash_value': 0.}
-    if not math.isfinite(open_price) or open_price <= 0 or not math.isfinite(previous_volume) or previous_volume <= 0:
-        raise ContractError('filled execution requires positive price and prior-session volume')
-    model = config['cost_model']
-    participation = shares / previous_volume
-    impact = model['impact_model']
-    measure = math.sqrt(participation) if impact['type'] == 'square_root' else participation
-    impact_bps = min(impact['maximum_bps'], impact['coefficient_bps'] * measure)
-    slippage = model['slippage_bps'] / 10000
-    impact_rate = impact_bps / 10000
-    net_price = open_price * (1 + (slippage + impact_rate) * (1 if side == 'buy' else -1))
-    notional = shares * net_price
-    if not math.isfinite(notional) or net_price <= 0:
-        raise ContractError('execution price/notional arithmetic is invalid')
-    commission = _cent(max(model['minimum_commission_cny'], notional * model['commission_bps'] / 10000))
-    stamp = _cent(notional * model['stamp_duty_bps'] / 10000) if side == 'sell' else 0.
-    return {'net_price': net_price, 'commission': commission, 'stamp_duty': stamp,
-            'impact_bps': impact_bps, 'slippage_cost': shares * open_price * slippage,
-            'impact_cost': shares * open_price * impact_rate,
-            'cash_value': notional + commission if side == 'buy' else notional - commission - stamp}
-
-
-def _floor(value: float, lot: int) -> int:
-    if not math.isfinite(value) or value < 0 or value > np.iinfo(np.int64).max:
-        raise ContractError('execution share arithmetic is invalid')
-    return int(value // lot) * lot
-
-
-def _bounded_quantity(maximum: int, lot: int, allowed: Callable[[int], bool]) -> int:
-    low, high = 0, maximum // lot
-    while low < high:
-        middle = (low + high + 1) // 2
-        if allowed(middle * lot):
-            low = middle
-        else:
-            high = middle - 1
-    return low * lot
+    quote = quote_execution(
+        ExecutionModel.from_backtest_config(config),
+        side=side,
+        shares=shares,
+        gross_price=open_price,
+        previous_volume=previous_volume,
+    )
+    return {
+        'net_price': quote.net_price,
+        'commission': quote.commission_fee,
+        'stamp_duty': quote.stamp_duty_fee,
+        'impact_bps': quote.impact_bps,
+        'slippage_cost': quote.slippage_cost,
+        'impact_cost': quote.impact_cost,
+        'cash_value': quote.cash_value,
+    }
 
 
 def run_v3(
@@ -243,6 +217,7 @@ def _run_versioned(
         if set(frame['instrument']) & excluded:
             raise ContractError('unsupported corporate-action instruments must remain excluded for the window')
     execution = config['execution_model']
+    execution_model = ExecutionModel.from_backtest_config(config)
     first_decision = min(dates.index(day) for day in weight_partitions)
     if scheduled_decision_dates is not None:
         if (not isinstance(scheduled_decision_dates, set) or not scheduled_decision_dates
@@ -453,9 +428,13 @@ def _run_versioned(
                     raise ContractError('prior-session volume must be finite and nonnegative')
                 lot = int(rules['buy_lot'] if side == 'buy' else rules['sell_lot'])
                 odd_liquidation = side == 'sell' and requested == current and requested % lot != 0
-                raw_capacity = previous_volume * execution['volume_participation_cap'] * execution['fill_rate_multiplier']
-                cap = (requested if odd_liquidation and raw_capacity >= requested
-                       else _floor(raw_capacity, lot))
+                cap = participation_capacity(
+                    execution_model,
+                    previous_volume=previous_volume,
+                    lot=lot,
+                    requested_quantity=requested,
+                    odd_lot_liquidation=odd_liquidation,
+                )
                 reasons = []
                 actual = min(requested, cap)
                 if actual < requested:

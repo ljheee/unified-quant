@@ -1,6 +1,6 @@
 # Portfolio, Backtest, Risk Control Plane, and Paper Execution
 
-> Current behavior reference. Last checked: `2026-11-29` for the v3 249-session costed v5 continuous accounts, benchmark, stress and NAV-attribution replay against the worktree based on HEAD `e4b673186929a56bfa6235f809199f2403ed1357`; the real 245-session domestic-individual paper replay and paper/backtest comparison were checked against the worktree based on HEAD `3394be843ecbc91aa978f744633d4bf12bf3ae9a`. Earlier observations retain their original pins; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-29` for the shared-kernel paper execution v4 replay and its strict v5 backtest reconciliation against the uncommitted worktree based on HEAD `604f8e8e4aa3a7c3ef2dbf92a9efd976e828139a`. Earlier observations retain their original pins; live-source, independent approval and release certification remain separate.
 
 ## Responsibilities and Boundaries
 
@@ -11,7 +11,7 @@ Four adjacent layers are documented together because they are verified as one ch
 | Portfolio (`src/uq/portfolio/builder.py:33`) | turn published predictions into governed target weights | order generation, execution |
 | Backtest (`src/uq/backtest/engine.py:50`) | deterministic daily T+1 simulation with costs and guards | order submission, live data |
 | Risk Control Plane (`src/uq/risk/*`) | cross-cutting policy/event/decision/exception governance at publication and order gates | an independent business layer |
-| Paper Execution (`src/uq/execution/*`) | deterministic all-or-none paper fills and next portfolio state | broker connectivity, live market data, partial fills |
+| Paper Execution (`src/uq/execution/*`) | versioned deterministic paper fills, costs and continuous next state; v4 uses the same execution arithmetic as the backtest | broker connectivity, live market data or evidence of realized fills |
 
 The Risk Control Plane is deliberately **not** a pipeline stage: it has no independent revenue objective and must be bound to a policy, a review, an action under review, and context (`docs/layer-architecture.md` §4).
 
@@ -33,10 +33,13 @@ The Risk Control Plane is deliberately **not** a pipeline stage: it has no indep
 | Paper order planning | `src/uq/execution/planner.py:13` `PaperOrderPlanner.plan` |
 | Paper matching | `src/uq/execution/engine.py:18` `PaperExecutionEngine.execute` |
 | Paper portfolio state evolution | `src/uq/execution/state.py:20` `PaperPortfolioStateBuilder.build` |
+| Shared execution arithmetic | `src/uq/execution/kernel.py` `ExecutionModel`, `quote_execution`, `execute_requests` |
 | V4 paper plan, settlement and session construction | `src/uq/execution/v4_session.py` `build_v4_order_plan`, `build_v4_paper_session` |
+| Shared-kernel paper v4 planner/executor | `src/uq/execution/v4_kernel.py` `PaperExecutionKernelV4` |
 | Governed market/calendar source for paper | `src/uq/execution/market_dataset_publisher.py:29` `MarketDatasetPublisher`, `src/uq/execution/market_source.py:23` `PublishedPaperMarketData` |
 | Research-chain stage adapter for paper | `src/uq/execution/stage_adapter.py:61` `PaperExecutionStageAdapter` |
 | V4 paper stage adapter using v2 stores | `src/uq/execution/v4_stage_adapter.py` `PaperV4StageAdapter.run` |
+| Shared-kernel paper v4 stage adapter | `src/uq/execution/kernel_v4_stage_adapter.py` `PaperExecutionKernelV4StageAdapter.run`; v4 stores in `src/uq/execution/stores.py` |
 | Domestic-individual v3 paper owning chain | `src/uq/execution/stores.py` `ExecutionConfigV3Store`, `OrderPlanV3Store`, `ExecutionResultV3Store`, `PaperPortfolioStateV3Store` |
 | V5 paper market and continuous v3 stage adapter | `src/uq/execution/market_source.py` `PublishedPaperV5MarketData`, `src/uq/execution/v5_stage_adapter.py` `PaperV5StageAdapter.run` |
 
@@ -323,7 +326,11 @@ is a post-OOS diagnostic session and is not counted as an OOS decision.
 
 **Risk.** `PortfolioPublicationRiskGate.gate` writes policy, optional state, decision and event evidence **before** deciding, then refuses publication unless the action is executable. Two action sets exist and are deliberately allowlist-shaped: `EXECUTABLE_ACTIONS = {allow, warn}` for portfolio publication and `ORDER_GATE_EXECUTABLE_ACTIONS = {allow, warn, resize}` for orders. A `resize` order is executed only as an allowed-shares constraint. Listing the executable set rather than the blocked set means `de_risk`, `flatten`, `halt_strategy`, `escalate_review`, or any action added to the enum later blocks the order instead of executing unexamined.
 
-**Paper execution.** `PaperOrderPlanner` requires `sell_before_buy`, `enforce_t1` and no partial fills to be configured, refuses a config that contradicts them, produces an all-or-none plan, and `PaperExecutionEngine.execute` fills it against governed market data with an explicit reject taxonomy (`risk_blocked`, `suspended`, `limit_up`, `limit_down`, `insufficient_cash`, `t1_not_sellable`, `no_market_data`, `lot_size`, …). `PaperPortfolioStateBuilder` then produces the next state, reconciling buys, sellable quantities, average cost and cash.
+**Paper execution.** The v1/v2/v3 paper contracts retain their all-or-none `PaperOrderPlanner` and `PaperExecutionEngine` path with an explicit reject taxonomy (`risk_blocked`, `suspended`, `limit_up`, `limit_down`, `insufficient_cash`, `t1_not_sellable`, `no_market_data`, `lot_size`, …). `PaperPortfolioStateBuilder` then produces the next state, reconciling buys, sellable quantities, average cost and cash. These older contracts and files keep their published semantics.
+
+Execution-config, order-plan, execution-result and paper-portfolio-state v4 add the shared path. `ExecutionModel` owns deterministic quote arithmetic: board lots and minimum buys, sell-before-buy ordering, participation capacity, partial fills, slippage, linear or square-root impact, per-side commission, transfer fee, stamp duty, and lot-aligned cash clipping. `PaperExecutionKernelV4.plan` sizes from the **decision-close NAV before execution-day action settlement** while still using action-settled holdings and facts for order quantities. This distinction matches the vendor backtest: a dividend or listing that becomes available on the execution session changes spendable cash or holdings, but it does not retroactively change the prior close used to size the target. The kernel then executes at the next open, replays the same liquidity and cost arithmetic as v3–v5 backtests, and records requested versus filled quantities, fee components, impact, liquidity cap, reject reason and cash movement per order.
+
+Projected-NAV checks run after participation and cash clipping and can further resize a buy to the largest allowed lot. Rejected or partial orders remain explicit; zero-sized lot residuals are valid plan outcomes and do not count as dropped targets. Requested intent is preserved after cash clipping, so the published result exposes both the target and the actual fill. Four v4 owning stores independently replay their bound market, execution facts, corporate-action and tax inputs before accepting a manifest.
 
 `execution/corporate_action_book.py` now provides the v4 entitlement transition
 component. `from_bound_panels` reads the calendar and company-action panel
@@ -360,7 +367,9 @@ cover gross-cash claims, cross-session sale tax, next-session debit, listing,
 insufficient cash and rehashed input rejection. This component is a session
 building block used by the four v3 owning stores. The signed v3 state chain
 is exercised with a synthetic buy, entitlement, sale-day accrual and
-next-session debit. V5 paper/backtest reconciliation remains outstanding.
+next-session debit. Tax liabilities and fee components round to cents; account
+cash keeps the fractional proceeds/notional implied by the execution price,
+matching the v5 backtest instead of introducing a daily rounding drift.
 The separate `execution_config`, `order_plan`, `execution_result` and
 `paper_portfolio_state` v3 schemas now reserve issuer-review binding, gross
 cash semantics, tax debit/accrual and a tax-adjusted NAV. Contract validation
@@ -394,8 +403,9 @@ adapter publishes a synthetic continuous v2 chain. Research requests v9/v10 sele
 that adapter; earlier executable requests retain the v1 adapter.
 `tests/test_paper_corporate_action_book.py` covers the transition and source
 binding; `tests/test_paper_execution_v2_stores.py` covers signed v2 publication
-and readback with synthetic panels. CLI request routing and paper/backtest
-reconciliation remain outstanding.
+and readback with synthetic panels. Requests v9/v10 route this v2 chain through
+the CLI, and `scripts/reconcile_paper_backtest.py` can compare it with a v4
+backtest. These v2 artifacts retain their original all-or-none semantics.
 
 `execution/v4_session.py::build_v4_paper_session` constructs one v2 or v3 result and
 next state from a published matching config/plan, target weights, decision/execution
@@ -420,8 +430,11 @@ immutable chain. It rejects a gap in decision sessions before publication.
 Research requests v9/v10 and paper template v3 route this adapter through the CLI.
 The paper window is declared separately from the training/validation window;
 its governed market, event, action-calendar and execution-facts inputs must
-agree on the paper sessions. A full research execute with real published inputs
-and paper/backtest reconciliation is still outstanding.
+agree on the paper sessions. The same builder supports v4 shared-kernel drafts
+and v4 owning stores; request v12 selects `PaperExecutionKernelV4StageAdapter`.
+For v4, planning uses decision-close NAV while execution uses action-settled
+opening cash/holdings and execution-open prices, so cash paid and shares listed
+on the execution session cannot leak into the prior target-sizing NAV.
 
 `execution/market_source.py::PublishedPaperV4MarketData` now reads a whole-window
 `corporate_action_events` panel and a separate owning `calendar` dataset through
@@ -599,12 +612,10 @@ closed. See `tests/test_backtest_v3.py`, `test_backtest_execution_facts.py` and
 `test_backtest_stress.py`.
 
 The read-only `scripts/reconcile_paper_backtest.py` compares a reviewed paper
-execution result with the next-session fills from a reviewed v3 backtest using
+execution result with the next-session fills from a reviewed backtest using
 the exact same published target-weight identity. Its window mode requires one
 paper result per backtest decision date, checks all published execution pairs,
-and rejects omitted dates or extra backtest fills. v4 backtests are not accepted
-by this comparator because the paper account has no dividend receivable ledger;
-the version guard fails closed. It reads the paper config
+and rejects omitted dates or extra backtest fills. It reads the paper config
 and order plan as well as the result, and reports unmatched orders and quantity,
 price and fee differences against explicit budgets. It does not change paper
 state or backtest artifacts, and it does not infer real fills; see
@@ -612,7 +623,7 @@ state or backtest artifacts, and it does not infer real fills; see
 
 For the domestic-individual chain, pass `--account-version 5`,
 `--paper-tax-review-json` and ten explicit v5 account budgets. The comparator
-replays the v3 paper result/state, tax ledger and opening debit against the v5
+replays the paper result/state, tax ledger and opening debit against the v5
 backtest. The backtest's canonical raw price set and the scoped paper-market
 bars can have different set digests; they are accepted only when every scoped
 paper partition records the exact canonical generation and data checksum, the
@@ -622,6 +633,16 @@ validation in the same read-only process; review-file revision is part of the
 cache key. It is a performance option for immutable replay inputs, not a waiver
 of store validation.
 
+`--paper-execution-version 3` retains the legacy v3 paper route. Use
+`--paper-execution-version 4` to select the shared-kernel v4 stores. The
+comparator still replays every result/state pair through its owning store and
+checks the exact market, facts, action and tax bindings. For legacy paper,
+all-or-none planning and fee reservation can legitimately differ from
+execution-time clipping. Shared-kernel v4 uses the same capacity, price, fee,
+impact and cash rules as the backtest; its 2026-11-29 diagnostic therefore set
+zero unmatched-order, requested/filled-quantity and execution-price budgets,
+with only `1e-6` CNY numerical budgets for aggregate fee and account fields.
+
 The annual runner publishes `execution_open_replay` configs for direct
 comparison: plan limit bounds come from bound execution-day facts and the fill
 uses the next-session open. `decision_close_estimate` remains supported and is
@@ -630,7 +651,7 @@ open-priced backtest produces a known first-session price mismatch.
 
 - **Two risk decision scopes.** Portfolio metrics (`gross_exposure`, `single_name`, `top_n`, `industry`, `turnover`, `cash_reserve`) and order metrics (`notional`, `participation`, `insufficient_cash`, …). A policy must declare the scope the caller evaluates with, and a scope mismatch is rejected.
 - **Two independent risk gates:** publication (`PortfolioPublicationRiskGate`, allow/warn only) and order submission (`RiskPolicyOrderSubmissionSource`, allow/warn/resize). A decision signed for one is not reusable for the other.
-- **Research-chain paper stage.** `contract_version` 3 and 4 requests are refused by the runner until the paper runtime lands; v5–v8 execute with `paper_execution` before `result_reconciliation` (`src/uq/research_chain/runner.py` `_validate_plan`). v7 pins LightGBM model-definition template v2 and portfolio-definition template v2. v8 retains that model route, uses portfolio-definition template v3, and resolves the bound risk-return generation through its owning store. This is a fail-closed behaviour lock for v3/v4, not an oversight.
+- **Research-chain paper stage.** `contract_version` 3 and 4 remain intentionally non-executable aliases; v5–v12 execute with `paper_execution` before `result_reconciliation` (`src/uq/research_chain/runner.py` `_validate_plan`). V9/v10 use the v2 paper stores, v11 uses v3 tax-aware stores, and v12 uses the shared-kernel v4 stores and paper template v5. V7 and later retain the signed stage-plan digest because the stage order did not change.
 - **Independent-calendar opt-out.** `--skip-independent-calendar` records `independent_source: not_checked` with `cross_check_result: skipped`, never a fabricated `agreement` (`src/uq/execution/market_dataset_publisher.py:50`).
 - **Offline paper market continuation.** `scripts/publish_market_datasets.py --from-published-calendar` reads and checksum-verifies the exact calendar already in `--market-dataset-root`, makes no vendor calendar request, and checks every requested canonical source partition and its quality report before writing bars or suspension snapshots. It preserves the calendar's recorded cross-check result. Suspension snapshots derived only from canonical `status` record `reconciliation_source: not_checked`; a separate `suspend_d` reconciliation is not implied by that field. Missing or corrupt late-session canonical input rejects publication before the first new partition.
 
@@ -676,20 +697,19 @@ A `ConfigPublicationBinding` is single-use: once it has authorized a config publ
 - The 2026-11-25 direct v5 stage worktree based on HEAD `78f411be3fd53b0a820b3ceae0ce7b266a23d0cf` uses `tests/test_paper_v5_stage_adapter.py` to publish five synthetic v3 paper sessions through the owning stores, verify sale-day tax and next-day debit, retry the same chain, and refuse an altered review before publication. Targeted v4/v5 stage, Phase 5 and source-pin tests passed **11 cases**; the ordinary full suite passed **1,987 tests, 43 skipped, 389 warnings** (355.90 s). This is pre-commit synthetic evidence and does not execute a research request or a real annual account.
 - On the 2026-11-29 worktree based on HEAD `3394be843ecbc91aa978f744633d4bf12bf3ae9a`, real two-model 245-session paper replay produced 244 decisions and 976 owning-store bindings per model. The strict 244-pair v5 reconciliation completed with maximum execution-price gaps of 2.29 bps (LightGBM) and 2.15 bps (linear), while correctly remaining `exceeds_declared_budget` because paper all-or-none fee-aware plans and backtest cash clipping/liquidity behavior differ. Ordinary full tests passed **2,099 tests, 44 skipped, 389 warnings** (322.97 s); the Qlib full suite passed **2,142 tests, 1 skipped, 454 warnings** (531.84 s). These are diagnostic results and local suites, not release certification or live-fill evidence.
 - On the current worktree based on HEAD `e4b673186929a56bfa6235f809199f2403ed1357`, the v3 488-partition targets drove 249-session shared-capital v5 results for both models under the same configuration, execution facts, whole-window corporate-action/tax review and terminal claim checks. LightGBM and linear generations `2f907c61…`/`5a449ff6…` read back successfully; both 249-session NAV attributions and the 100m/10m/1m stress grid reconciled. The local suites passed `2110 passed, 44 skipped, 389 warnings` and `2153 passed, 1 skipped, 454 warnings`. This remains diagnostic evidence: the window is 249 sessions, capacity is not market-calibrated or certified, and the prior paper v3/v5 execution-model difference remains.
+- On the 2026-11-29 shared-kernel worktree based on HEAD `604f8e8e4aa3a7c3ef2dbf92a9efd976e828139a`, targeted kernel/v4-store/request-v12/preflight/reconciliation tests passed. Full local suites passed `2135 passed, 44 skipped, 389 warnings` in 396.37 s and `2178 passed, 1 skipped, 454 warnings` in 602.23 s. These are not an exact-SHA release matrix.
 
-The remaining semantic gap is broader than price:
-`PaperOrderPlanner` sizes from decision-close NAV and configured lots, while
-backtest sizes from execution-open NAV and per-instrument execution facts; paper
-has no participation cap, fill multiplier, slippage/impact, projected-NAV cash
-clipping or partial fill. The recommended upgrade is a versioned
-`execution_config/order_plan/execution_result/paper_portfolio_state.v4` family and
-research request v12 that call a shared paper/backtest execution kernel. It
-should target zero-fill/state/NAV difference for the same inputs without changing
-v1-v3 artifacts. Estimated effort is 10-15 engineering days for the shared
-kernel and contract/store/routing/reconciliation work, or 15-20 days including
-independent review, complete gates and a real annual rerun. Slippage/impact alone
-would take roughly 3-5 days but would leave the main share-count and cash-clipping
-differences unresolved, so it is not an acceptable endpoint.
+The prior paper/backtest semantic gap is closed for the versioned v4 route:
+`execution_config.v4`, `order_plan.v4`, `execution_result.v4`,
+`paper_portfolio_state.v4`, paper template v5 and research request v12 use the
+shared kernel without changing v1-v3 artifacts. The 2026-11-29 real two-model
+run reconciled 244 decision dates and 6,603 linear / 6,350 LightGBM orders with
+zero unmatched orders, zero requested/filled quantity gaps and zero execution
+price gap. Aggregate fee differences were `3.69e-12` / `3.57e-12` CNY and the
+largest cash/NAV differences were `8.15e-10` / `1.28e-9` CNY, all inside the
+explicit `1e-6` numerical budget. This remains a deterministic simulation
+diagnostic and test-key engineering evidence, not a live-fill or production
+quality attestation.
 - The 2026-11-25 v3 tax-aware paper owning-chain worktree based on HEAD `02285886b62501c155bf415f14c476258b219c90` passed `tests/test_paper_v3_stores.py`, the v2 compatibility suite and v3 schema suite (**19 passed**). The ordinary full suite passed **1,985 tests, 43 skipped, 389 warnings** (299.01 s). Four synthetic sessions publish and read back config, plan, result and state; a reidentified tax-ledger forgery is refused. This is pre-commit synthetic evidence, without a v3 research route, real annual account or release certification.
 - On the 2026-11-21 uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`, `tests/test_publish_backtest_market_data.py` covers review-v4 source ID, notice date, rate, zero cash, unused decisions, source-byte tampering, immutable dataset-v5 publication/readback and retry. `tests/test_backtest_v4_corporate_action_engine.py` drives the v5 binding through v4 accounting and verifies zero cash plus stock receivable. The adjacent publisher, backtest, paper, benchmark and research-entry suites passed 95 cases; `.venv/bin/python -m pytest` passed **1868 cases, 42 skipped, 329 warnings** (204.49 s). Issuer notice facts and local PDF hashes for all 36 TDX-agreed pure-share keys are recorded in `docs/trading-grade-m1-execution-fact-audit.md`; no real complete-window event panel or historical-vintage certification has been published.
 - On the 2026-11-20 uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`, `tests/test_publish_backtest_market_data.py` now uses real canonical v1 manifest fixtures and covers rejection of tampered Parquet before any window publish, a self-consistent wrong schema pin, and rejection of a modified v2 bound quality report. A read-only local pass verified 267 OOS partitions and 1,363,278 rows in each of the v1 and test-key v2 roots. `.venv/bin/python -m pytest` passed `1859` tests with `42` skips and `329` warnings; Qlib and the release matrix were not run for this input-read change.

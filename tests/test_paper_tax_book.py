@@ -60,14 +60,14 @@ def test_paper_tax_accrues_on_sale_and_debits_next_governed_session(tmp_path):
     resumed_action.open_session(DAYS[3])
     with pytest.raises(ContractError, match='cannot debit prior-session payable'):
         resumed_tax.open_session(DAYS[3], prior_holdings={}, cash_cny=7.)
-    next_open = resumed_tax.open_session(DAYS[3], prior_holdings={}, cash_cny=9660.)
-    assert next_open['cash_after_tax_debit_cny'] == 9652.
+    next_open = resumed_tax.open_session(DAYS[3], prior_holdings={}, cash_cny=9660.125)
+    assert next_open['cash_after_tax_debit_cny'] == pytest.approx(9652.125)
     assert next_open['ledger'][0]['event'] == 'prior_session_tax_debit'
     resumed_action.close_session(DAYS[3], {})
     assert resumed_tax.close_session(DAYS[3], closing_holdings={})['tax_payable_cny'] == 0.
     due = resumed_action.open_session(DAYS[4])
     assert due['cash_available_delta_cny'] == 20.
-    resumed_tax.open_session(DAYS[4], prior_holdings={}, cash_cny=9652.)
+    resumed_tax.open_session(DAYS[4], prior_holdings={}, cash_cny=9652.125)
     resumed_action.close_session(DAYS[4], {NAME: 50})
     final = resumed_tax.close_session(DAYS[4], closing_holdings={NAME: 50})
     assert final['snapshot']['dividend_tax_book_state']['lots'][0]['shares'] == 50

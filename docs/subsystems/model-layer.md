@@ -1,6 +1,6 @@
 # Model Layer (Labels, Features, Dataset, Qlib, Training, Prediction)
 
-> Current behavior reference. Last checked: `2026-11-29` for validated free-turnover derivation, v3 exposure coverage disclosure, governed LightGBM selection and the 1,803,947-row diagnostic dataset against the worktree based on HEAD `e4b673186929a56bfa6235f809199f2403ed1357`. Earlier model paths retain their recorded verification; the retrospective annual sample has separate local readback evidence, while release certification remains separate.
+> Current behavior reference. Last checked: `2026-11-29` for the current 1,803,947-row full Qlib export, strict owner readback, repeated reuse lookup and the v3 exposure/model chain against the uncommitted worktree based on HEAD `604f8e8e4aa3a7c3ef2dbf92a9efd976e828139a`. Earlier model paths retain their recorded verification; release certification remains separate.
 
 ## Responsibilities and Boundaries
 
@@ -273,6 +273,34 @@ Parquet frame read. Static handler preparation alone took 1.04 seconds. This is
 a data-loading comparison, not a full Research Chain before/after run; complete
 export verification still takes about 374 seconds.
 
+The 2026-11-29 current-worktree full export used dataset generation
+`c87dc935…` with 1,803,947 rows, 4,732 instruments, 419 sessions and 157
+features. Qlib's one-file-per-instrument-per-field layout produced 747,656
+`.bin` files and 747,660 files including the manifest/calendar/mapping files,
+totalling 1,304,478,033 bytes. The export generation was `5e088e45…`; strict
+owner readback and a second identity-only reuse lookup both recovered the exact
+manifest. On macOS arm64 with the filesystem near 97% used, peak process RSS was
+5,694,685,184 bytes (5.30 GiB) and resource `ru_maxrss` matched the in-process
+measurement. The measured stages were 125.92 s feature writing, 28.72 s
+inventory, 16.49 s review binding, 268.23 s prepublish hash readback, 234.39 s
+durable fsync/publish, 330.00 s independent strict owner readback and 360.68 s
+for the repeat-run identity plus strict reuse check. Dataset owning-read was
+139.60 s; full export/readback/reuse end to end was 1,507.64 s.
+
+These numbers must not be compared mechanically with the older 833,611-file
+benchmark: the dataset, file count and local filesystem pressure differ. They do
+identify the current bottleneck precisely. Writing/checksumming the bytes is
+not dominant; opening, hashing and fsyncing hundreds of thousands of tiny files
+is. The current Qlib layout requires one provider file per instrument/field, so
+zero-copy or a single concatenated file would change the Qlib provider contract.
+The implemented optimizations therefore remove duplicate hashes and adjacent
+rescans, compute digests from write buffers, use the owner-verified in-memory
+frame for Qlib static loading, and reuse only after a content-derived identity
+and full readback. The remaining options are parallel metadata hashing with a
+bounded worker pool, a separately reviewed sharded inventory contract, or a
+different Qlib provider implementation; each needs its own performance and
+integrity evidence.
+
 **A retry of the same request and run does not republish.** ``ResearchChainRunner``
 resumes from the stage ledger (``_resume_from_passed_stages``): a stage recorded as passed is
 skipped, so the writer is never reached twice for one run. There is deliberately no
@@ -314,6 +342,7 @@ because the identity is a content hash and does not encode the run.
 
 ## Verification Evidence
 
+- The full-export worktree based on HEAD `604f8e8e4aa3a7c3ef2dbf92a9efd976e828139a` produced 747,660 files/1.304 GB with 5.694 GB peak RSS and recovered the same generation through strict owner and reuse readbacks. Full local suites passed `2135 passed, 44 skipped, 389 warnings` and `2178 passed, 1 skipped, 454 warnings`. This run used a test-key quality decision and does not certify production timing or independent approval.
 - On 2026-11-22, the retrospective 2022–2023 Alpha158 sample candidate was
   independently recomputed from all 424 owning-read factor partitions, the
   governed daily membership set and the published label set. Of 2,097,277

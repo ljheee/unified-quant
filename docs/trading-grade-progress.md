@@ -211,8 +211,8 @@ v8 轮剔除 `000810.XSHE` 2023-05-18 的要约收购价格调整关联公告：
 | --- | --- | --- |
 | M0 固定证据和血缘 | 两模型四折请求/结果及 528 个逐日目标已按 owning readers 读回；[审计记录](trading-grade-m0-lineage-audit.md)冻结了复用边界 | 旧信号仅供隔离诊断；源数据逐字段 PIT 质量和正式复用资格仍由 M1/M3 核验 |
 | M1 数据事实与契约 | 行情 readiness、部分公司行为及数据审计已有；[M1 局部审计](trading-grade-m1-execution-fact-audit.md)已定位前收和成员切换缺陷，595 日 `stk_limit` 与 37 份 `namechange` 有回溯快照；252 日扩展中的 753 个精度修订可重算。`600610.XSHG` 的 10% 因子跳变由原始 pre_close、TDX 及两份 CNINFO 发行人公告交叉后判为当前 vendor 因子异常，交易并未实施，但没有历史 vintage/替代源 | 继续取得历史供应商版本或批准的复权替代源；未取得前不做手工覆盖。继续核验前收差异、停牌估值、ST/行业历史版本、09:00 可见性，并将发行人结论接入完整窗口评审 |
-| M2 连续账户、模拟盘及多折报告 | v3/v4/v5 连续回放和跨折应收、税务账簿与终止清仓合成测试已有；独立折多折汇总已版本化发布、读回重算并用本地年度诊断折验收；四类 v2/v3 纸面契约、签名 owning stores、v5 阶段适配器和真实 245 日双模型 244 决策日回放已完成；宽 facts 覆盖窄日历、缺少受治理会话拒绝、scoped tax review 事件子集及纸面/回测价格来源等价链均有回归。v11 合成 CLI 整链、批量预检和错误评审拒绝已有 | M2 软件链与真实诊断运行已闭环；剩余是执行模型口径，不是“能否运行 paper”。需要决定是否版本化地让 paper 支持 backtest 的滑点、冲击、部分成交和同样的现金裁剪/规划顺序；当前严格对账明确保留数量与账户差，不作一致性声明 |
-| M3 连续配对实验 | 两模型真实 249 日连续 v5 回测、中性化同数据集预测/成本化配对及 245 日 paper/backtest 对账均已运行；252 日复合输入已构造到 facts、日历和行情，但 `600610.XSHG` 的 vendor 因子异常仍阻断发布 | 取得 `600610` 可信复权源并重跑 252 日连续/终止清仓与配对；解决或版本化 paper 执行模型差异。当前 249 日成本和预测结果保留为诊断，不能宣称一年独立有效 |
+| M2 连续账户、模拟盘及多折报告 | v3/v4/v5 连续回放、独立折汇总和真实 245 日双模型 244 决策日 v4 paper 回放已完成。Request v12/paper template v5、四类 v4 owning stores 和共享执行内核覆盖滑点、冲击、部分成交、手数/min-buy、参与率、卖先买后、现金裁剪及 projected-NAV 约束；决策 NAV 使用 action settlement 前口径，执行使用结算后账户和开盘价 | M2 软件、状态链和同输入诊断对账已闭环。剩余是历史供应商版本、09:00 可见性、正式评审和真实成交证据；不能把 deterministic replay 写成 broker/live-fill 证明 |
+| M3 连续配对实验 | 两模型真实 249 日连续 v5 回测、中性化同数据集预测/成本化配对及 244 日 paper v4/backtest 对账均已运行。252 日 approved adjustment repair 已发布；全量 Qlib 导出也已完成性能验证 | 继续在 approved repair、完整历史 PIT/vendor vintage 和正式评审下运行更长连续窗口。当前结果只证明工程链和已观察诊断，不宣称一年独立有效 |
 | M4 评价、归因、风险和模拟盘 | 配对指标、基准、暴露和压力部件已有；v3/v4/v5 归因可逐日核对证券/来源声明行业/费用/公司行为应收及 v5 股息红利税与 NAV。真实年度结果已发布 v3 exposure-panel source binding；全窗口三控制 exposure、preprocessing、neutralized dataset、同键预测配对、488 个目标分区及同成本 v5 连续账户均已读回。成本化 LightGBM 累计 -4.8879%，线性 -8.0464%，两者均落后 -0.5069% 的等权基准；listwise v2 市值/行业基准也已发布并读回，累计 +2.3837%/-0.2801%，四个策略比较均未取得正超额 | 仍需历史 PIT 供应商 vintage、核实或替换 8,320 行行业覆盖、批准 72 行停牌估值、真实风格暴露、经校准容量与正式质量评审。7 行自由换手已按约束推导并有逐键来源；当前三控制结果和 listwise 基准仍只能作为受约束诊断 |
 | M5 模型、因子、组合与长窗口 | LightGBM 验证集选择器记录候选失败并限制四个参数；按数据集代次冻结一次候选集的跨运行诊断预算，外部签名凭证可发布/读回；v10 请求在解析、拟合前及结果发布前核验所选参数、split、数据集和实际模型运行/制品血缘，合成 Qlib 整链与测试密钥已通过。真实 neutralized 数据集上冻结三候选已完成选择、train-only refit、同键 test 预测、target publication 和成本化账户；LightGBM 的 2023 年相对线性超额仍为负且两者均落后等权基准；有 8 个原始候选因子及 3 个新增财报诊断候选 | 补独立真实评审和历史输入的有效凭证；新增财报因子的历史版本/覆盖证明、真实验证集筛选及增量评价；补可得行为因子、真实暴露下的组合及基准验证和更长历史，不将已观察窗口中的一次相对优势当作模型替换证据 |
 | M6 独立确认与正式资格 | 验证阶段进行中；维护者已明确准许继续使用测试密钥，不构成正式质量批准 | 仍需新窗口预注册、时间可得性和市场状态证据、独立正式评审/生产签名及完整认证；结果可能不达标 |
@@ -239,7 +239,7 @@ HEAD `a300eb070e97b6a48dc6d7c52cf156d360b960fc` 上还运行了权威本地 gate
 
 2026-11-29 的显式 exposure 覆盖披露工作树基于 HEAD `a655592c2d58a223dfb8055d04b2bc5c6dec958e`，`.venv/bin/python -m pytest --tb=short` → **2,103 passed、44 skipped、389 warnings**（331.85 秒）；`.venv-qlib/bin/python -m pytest --tb=short` → **2,146 passed、1 skipped、454 warnings**（539.76 秒）。source-pin 与预处理定向测试先通过 11 项，`git diff --check` 通过。同日早先的 M2 真实 paper/reconcile 变更在 HEAD `3394be843ecbc91aa978f744633d4bf12bf3ae9a` 工作树上通过 **2,099 passed、44 skipped、389 warnings** 与 **2,142 passed、1 skipped、454 warnings**；252 会话/税务补充审计工作树普通套件通过 **2,101 passed、44 skipped、389 warnings**；最终行业 exposure v3 与并发源审计工作树通过普通套件 **2,102 passed、44 skipped、389 warnings**、Qlib 套件 **2,145 passed、1 skipped、454 warnings**。这些都是本地测试，不是 release certification matrix。
 
-Qlib 已有写入时登记摘要、减少训练读取、复用已验证导出以及收窄纸面制品回读扫描等优化。复用路径仍会核验文件和上下文；没有匹配代次时仍可能再次编码。最新优化尚无约 83 万个文件的真实全量前后对照，只做过较小规模验证，不能给出全量加速比例。
+Qlib 已有写入时登记摘要、减少训练读取、复用已验证导出以及收窄纸面制品回读扫描等优化。2026-11-29 已对当前 1,803,947 行、157 特征数据集完成真实全量导出：747,660 个 files、1,304,478,033 字节、峰值 RSS 5.694 GB；写入/清单/预发布读回/durable publish/独立读回/复用查找分别 125.92/28.72/268.23/234.39/330.00/360.68 秒。瓶颈是几十万小文件的 open/hash/fsync 元数据成本。复用路径仍严格核验文件和上下文，不能用跳过摘要换取速度。
 
 2026-11-22 的样本发布暴露了另一处确定性开销：424 个因子分区按代次逐一做全树 manifest 扫描。`FactorStore.read_manifests` 现一次建立所需代次的路径索引，仍拒绝同代次歧义并逐份核验 manifest 和数据摘要；同一真实 424 分区集合的单独读回耗时 **7.35 秒**、摘要未变。该数值只测集合验证，不能当作整个样本发布或模型训练的加速比例。样本独立复核的最大常驻内存为 **2,676,637,696 字节**，峰值 footprint 为 **6,062,085,376 字节**；尚未记录新年度模型训练与 Qlib 导出的资源指标。
 
@@ -338,8 +338,82 @@ Qlib 已有写入时登记摘要、减少训练读取、复用已验证导出以
 
 2026-11-21 将剩余 36 个 TDX 一致纯送转键逐项与发行人实施公告核对：36 份 PDF 均写明面向合资格登记股东的实际转增比例，且与 Tushare 实施记录相符；32 份明确无现金分派，4 份实施方案只列转增。20 份公告提到回购账户或回购股份，实际持有人比例不能与按含回购股份总股本折算的除权参考比例混用。逐项 PDF、源记录 ID 和字节摘要见 gitignored 的 `data/trading-grade-history/reports/m1-pure-share-agreed-issuer-audit-7fd62b0f9e84edb7.json`（摘要 `7fd62b0f9e84edb7701e7cad188df5eeb6b91ba3a84998a427accfb9be992e39`）及[M1 审计表](trading-grade-m1-execution-fact-audit.md)。53 个纯送转键的回溯经济性质现分为 17 个特殊重整排除候选与 36 个普通持有人权益候选；历史开盘前时点和完整窗口覆盖仍未获证。软件新增 review v4 / event panel v5：只有逐事件绑定源记录、公告日期、实际比例及 PDF 字节，并显式决议经济零现金，才把双空现金字段转成零；缺项、变更或旧评审版本均拒绝。合成发布、读回、幂等及 v4 回测记账已通过相邻定向回归，真实完整面板尚未发布。
 
+## 2026-11-29 — shared-kernel paper v4 and full Qlib export performance
+
+维护者确认正式质量签名暂缓，继续使用测试密钥完成工程验证。新增
+`execution_config.v4`、`order_plan.v4`、`execution_result.v4`、
+`paper_portfolio_state.v4`、paper template v5 和 request v12；旧 v1-v3
+契约保持原语义。共享 kernel 现覆盖卖先买后、手数/min-buy、参与率、
+部分成交、滑点、线性或平方根冲击、逐笔佣金/过户费/印花税、现金裁剪，
+以及 projected-NAV 单票、行业和现金储备约束。四个 v4 owning store 在
+发布和读取时分别重放行情、执行事实、公司行为和税务输入。
+
+真实 2022-12-22 至 2023-12-25 test-key 窗口对线性和 LightGBM 各发布
+244 个决策日、976 个 v4 签名绑定，并全部读回：
+
+- 线性 6,603 笔订单：6,578 filled、8 partial、17 rejected；拒绝原因
+  为 12 limit-down、4 projected cash reserve、1 limit-up。期末 NAV
+  `¥890,522.9967655875`，现金 `¥71,987.99676558751`，累计股息税
+  `¥196.00`。
+- LightGBM 6,350 笔订单：6,346 filled、1 partial、3 rejected；1 笔
+  限价上涨、2 笔跌停。期末 NAV `¥921,094.4688809704`，现金
+  `¥62,066.46888097041`，累计股息税 `¥548.54`。
+
+首轮长窗对账暴露两个真实语义错误并已修复。第一，计划 NAV 曾从执行日
+settlement 后的现金和持仓重算，使当日支付的股息或上市的股票反过来改变了
+决策日目标；现在显式使用 action-settlement 前的 decision NAV，同时仍用
+settlement 后现金/持仓和次日开盘价执行。第二，税务开账曾把全部现金无差别
+舍入到分；现在只对费用和税费舍入到分，账户现金与 v5 backtest 一样保留
+成交产生的小数。另一个零股边界允许正权重按手数取整为 0 而不生成伪订单，
+现金裁剪则保留原 requested intent。
+
+最终 244 日、T+1 对账结果：
+
+| 模型 | 订单 | 未配对 | requested gap | filled gap | 最大成交价差 | 聚合费用差 | 最大现金/NAV 差 | 结果 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 线性 | 6,603 | 0 | 0 | 0 | 0 bp | `3.69e-12` CNY | `8.15e-10` CNY | within `1e-6` budget |
+| LightGBM | 6,350 | 0 | 0 | 0 | 0 bp | `3.57e-12` CNY | `1.28e-9` CNY | within `1e-6` budget |
+
+报告 SHA-256 分别为线性
+`6093f75e03acecf4f190d8894d7645ac809166f4839a748df368778332a84054`、
+LightGBM `4fb27022f33a8d3c693b6aafde4a76823632abdbf487623711ca8c3a89b567c1`；
+最终 state generation 为 `4bd01978…` / `5d6b8fe8…`。这些是 deterministic
+simulation diagnostics，不是 broker/live fill，也不是母账户或实盘一致性证明。
+
+同一工作树完成全量 Qlib exporter 性能验证。输入为
+1,803,947 行、4,732 标的、419 sessions、157 特征，输出
+747,660 个 files、1,304,478,033 bytes，export generation
+`5e088e454782140187ad990f59c1e9f12452db2a2fc7b550ef79c73a36af0d9f`。
+峰值 RSS `5,694,685,184` bytes（5.30 GiB）。各阶段：
+
+- dataset owning-read 139.60 秒；
+- feature-bin 写和同步摘要 125.92 秒；
+- 单次目录/清单对账 28.72 秒；
+- review binding 16.49 秒；
+- 预发布逐文件哈希 268.23 秒；
+- durable fsync/publish 234.39 秒；
+- 独立 strict owner readback 330.00 秒；
+- 第二次 identity 重算加 strict reuse lookup 360.68 秒；
+- 导出到读回/复用端到端 1,507.64 秒。
+
+本次没有 exit 137。性能报告为 gitignored
+`data/trading-grade-history/reports/history-annual-v3-qlib-export-performance-20261129.json`，
+SHA-256 `37ed6621bf51b6587edcdfc1efb8c9e810bafd46ab264438740d9ba5122e4521`。
+结果说明瓶颈是小文件 open/hash/fsync，而不是 Parquet 解码或峰值内存。
+Qlib 当前 provider 布局要求每个 instrument/field 文件；零拷贝不能消除
+文件元数据成本。生产候选优化仍需单独评审 bounded-parallel metadata hash、
+分片清单或替代 provider，不能跳过发布前、独立读回和复用内容校验。
+
+本工作树最终完整测试：`.venv/bin/python -m pytest --tb=short` →
+**2,135 passed、44 skipped、389 warnings**（396.37 秒）；
+`.venv-qlib/bin/python -m pytest --tb=short` →
+**2,178 passed、1 skipped、454 warnings**（602.23 秒）。两套测试包含
+v1-v3 兼容、v4 owning-store 重放、request v12、walk-forward preflight、
+v5 paper/backtest 对账、Qlib export/reuse 和全部既有套件。它们不是 exact-SHA
+release matrix；本地提交后仍需推送并核对十格 CI/F4。
+
 ## 7. 下一步与历史证据
 
-M0 现已固定旧 OOS、输入假设与目标权重读回证据；M1 已确认 38 个前收 `1.0` 的来源，并查明首次出现时使用当日收盘、重新入样时沿用旧价的两类缺陷。TDX 和 Tushare 已补出 474 个首次出现键的回溯候选上一笔收盘，四个跨源价差已有现金除息数值解释；29 个重新入样键也已有前一交易日回溯收盘。下一步取得历史供应商版本和开盘前可见性证据，并核实事实表原始未复权前收与两种源端除权前收的语义边界、停牌估值及源占位值；重建事实时必须区分未请求和停牌，并修正首次及重新入样分支；另补齐 `001323.XSHE` 公司行为事件及其现金权益/除权参考价两种金额，已版本化支持配股之外的特殊事件保守排除；将已逐项核对的 36 个普通送转候选的空现金决定、17 个特殊重整候选与五个同日记录裁决接入完整窗口评审，核查 `namechange` 的重叠区间、同日公告及候选成交，取得 ST、行业、交易限制、成本的历史版本与可见时间。M2 的 v4 连续账户、多折汇总和合成 v9 CLI 整链执行已有；真实数据达到要求后完成真实纸面/回测对账并运行 M3。测试密钥已获准用于诊断；正式独立质量评审和签名仅在需要正式结论时办理。
+M0/M1 的来源审计状态保留原限制。M2 的连续账户、shared-kernel paper v4、四个 owning-store 重放和真实 244 日双模型对账已闭环；M3 的 Qlib 全量导出与性能基线也已跑通。下一步按 M1/M3 顺序继续取得历史供应商版本、09:00 可见性、历史 ST/行业/暴露和完整事件评审，在 approved adjustment repair、更长连续窗口及未观察 OOS 上重跑正式比较。当前禁止把同输入模拟对账、已观察诊断或测试密钥签名升级为实盘成交或正式质量结论；正式独立评审和签名只在需要正式结论时办理。
 
 具体实现与契约以[子系统文档索引](subsystems/README.md)为准。早期详细步骤、真实调用记录、诊断及每轮测试见[进度历史](trading-grade-progress-history.md)；原计划及其历史验收口径见[规划历史](trading-grade-training-plan-history.md)。历史页面中的状态和数字只反映当时，不应覆盖本页的现状。

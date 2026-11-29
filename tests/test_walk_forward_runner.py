@@ -202,7 +202,7 @@ def test_missing_paper_risk_documents_are_rejected_by_batch_preflight(tmp_path, 
             market_dataset_root=tmp_path / 'market',
         ))
 
-    with pytest.raises(ContractError, match='v5-v11 requires membership, market and paper risk documents'):
+    with pytest.raises(ContractError, match='v5-v12 requires membership, market and paper risk documents'):
         run_walk_forward(
             plan, jobs, executor=ResearchFoldExecutor(Path(__file__).resolve().parents[1]),
             store=WalkForwardStore(tmp_path / 'evidence'), allow_short_diagnostic=True,

@@ -130,8 +130,11 @@ class PaperExecutionEngine:
             raise ContractError("decision date must not follow execution date")
         if config["quantity_policy"]["sell_before_buy"] is not True:
             raise ContractError("paper execution requires sell-before-buy")
-        if config["quantity_policy"]["partial_fills"] is not False:
-            raise ContractError("paper execution does not support partial fills")
+        expected_partial = config["contract_version"] == 4
+        if config["quantity_policy"]["partial_fills"] is not expected_partial:
+            raise ContractError(
+                "paper v4 requires partial fills; older versions do not support them"
+            )
 
     def _validate_target_weights(self, target_weights: pd.DataFrame) -> None:
         if set(target_weights.columns) < {"instrument", "weight"}:

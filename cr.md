@@ -5014,3 +5014,60 @@ tests/test_evaluation_report.py tests/test_backtest_v5_domestic_individual_tax.p
 市值/行业重归一化、null 与 `UNKNOWN`、无效已存在值拒绝、空总体拒绝、v2
 发布/读回、披露篡改拒绝。真实服务没有再调用；真实任务只读取既有 test-key
 exposure、backtest result、market/action/tax inputs。
+
+## 2026-11-29 — shared-kernel paper v4 全量审查与真实对账收敛
+
+审查范围是基于 HEAD `604f8e8e4aa3a7c3ef2dbf92a9efd976e828139a`
+的未提交工作树，覆盖 `src/uq/execution/kernel.py`、`v4_kernel.py`、
+四类 v4 stores、stage adapter、request v12、walk-forward preflight、
+v5 reconciliation 和真实年度制品。此前列出的 MAJOR/MINOR 项逐项复核如下。
+
+- **MAJOR，已修：walk-forward v7/v8 preflight 与 execute 门禁不一致。**
+  预检原只对 v5/v6 做完整纸面/市场读回，而 CLI 对 v5-v12 都要求这些输入。
+  现在所有 v5-v12 fold 在任何 attempt 发布前校验 membership、market、
+  paper-risk documents、schema、selection credential、issuer tax review
+  和 owning bindings。v12 也纳入 test-date/next-execution pair 与 batch
+  score coverage 检查。
+- **MAJOR，已修：paper 目标 NAV 在 execution-day action settlement 后重算。**
+  当日支付的现金或上市股票曾使 paper 目标股数偏离 backtest。现在
+  `PaperExecutionKernelV4.plan` 显式接收 settlement 前的 decision NAV，
+  同时用 settlement 后现金/持仓和次日 open 执行；回归锁定 20,000 元
+  settled cash、10,000 元 decision NAV 时必须仍按 10,000 元定目标。
+- **MINOR，已修：paper tax open 将全部账户现金舍入到分。**
+  费用和税费应舍入，但成交产生的 fractional cash 必须保留。修复后真实
+  244 日现金流不再每天漂移；回归覆盖含 0.125 元小数的税后开账。
+- **MINOR，已修：现金裁剪改写 requested intent，且零股目标可能制造伪差异。**
+  v4 plan 保留目标请求量，裁剪只体现在 result；手数取整为 0 的正权重目标
+  不产生订单。244 日 requested/filled gap 因此归零。
+- **MINOR，已验证：archive publication flock、report 输入缺键/日历归一化、
+  LightGBM seed/thread 类型、stress UTF-8 读取。** 归档同名并发现在锁内
+  幂等返回既有清单；evaluation binding 使用显式缺键错误并先归一化日历；
+  selector 对 `bool` seed、非整数 thread 和非有限参数 fail-closed；
+  stress 文件读取显式 `encoding='utf-8'`。异常消息匹配仍保留在 stress
+  幂等重发路径，作为已知脆弱耦合记录，后续如改 engine 文案须同步测试。
+- **OBSERVATION 保留。** Telemetry 发布失败对运行 fail-closed、v4 归档身份
+  含机器遥测、执行日停牌估值与 exposure 读取不完全对称、label audit
+  不独立比对治理日历分区、买入 projected-NAV 使用全部持仓、HAC 公共边界
+  可与 `metrics.py` 其他入口统一错误类型；这些均未改成静默降级，也未被
+  本轮真实对账触发。
+
+真实 2022-12-23 至 2023-12-25 双模型、各 244 决策日的最终 v4 对账：
+
+- 线性 6,603 orders：unmatched 0、requested gap 0、filled gap 0、price gap
+  0 bp、fee gap `3.69e-12` CNY、最大 cash/NAV gap `8.15e-10` CNY；
+- LightGBM 6,350 orders：unmatched 0、requested gap 0、filled gap 0、
+  price gap 0 bp、fee gap `3.57e-12` CNY、最大 cash/NAV gap
+  `1.28e-9` CNY。
+
+两组账户和费用预算均为显式 `1e-6`，结果 `within_declared_budget`。不对
+浮点求和顺序制造不真实的 bitwise-zero 宣称。报告 SHA-256 为
+`6093f75e…` / `4fb27022…`；全部是 test-key deterministic replay，
+不是实盘、broker 或正式质量证据。
+
+首轮完整测试暴露并修复了三项收尾问题：v12 应加入已知 stage-plan 版本断言、
+未知版本边界应推进到 v13、phase-0 证据索引中已有变更的
+`model_layer.py`/`resolver.py`/`runner.py` 摘要应重钉。最终
+`.venv/bin/python -m pytest --tb=short` → **2,135 passed、44 skipped、
+389 warnings**（396.37 秒）；`.venv-qlib/bin/python -m pytest --tb=short`
+→ **2,178 passed、1 skipped、454 warnings**（602.23 秒）。本地完整套件
+通过不等同于 exact-SHA release matrix；本地提交后仍需推送并核对十格 CI/F4。

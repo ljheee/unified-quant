@@ -81,6 +81,7 @@ _QUALITY_BOUND_FIELDS = {
 _MODEL_CONTRACT_FAMILIES = {
     *_SCHEMA_NAMES, "model_quality_report", "paper_execution_template_v2",
     "paper_execution_template_v3", "paper_execution_template_v4",
+    "paper_execution_template_v5",
 }
 _RESEARCH_SCHEMA_NAMES = {
     "research_run_request",
@@ -93,6 +94,7 @@ _RESEARCH_SCHEMA_NAMES = {
     "research_run_request_v8",
     "research_run_request_v9",
     "research_run_request_v10", "research_run_request_v11",
+    "research_run_request_v12",
 
     "research_run_state",
     "research_run_result",
@@ -116,6 +118,7 @@ _RESEARCH_IDENTITY_EXCLUDED_FIELDS = {
     "research_run_request_v9": {"request_content_generation_id", "manifest_digest_sha256", *_RUN_LOCAL_FIELDS},
     "research_run_request_v10": {"request_content_generation_id", "manifest_digest_sha256", *_RUN_LOCAL_FIELDS},
     "research_run_request_v11": {"request_content_generation_id", "manifest_digest_sha256", *_RUN_LOCAL_FIELDS},
+    "research_run_request_v12": {"request_content_generation_id", "manifest_digest_sha256", *_RUN_LOCAL_FIELDS},
     "research_run_state": {"state_content_generation_id", "manifest_digest_sha256"},
     "research_run_result": {
         "result_content_generation_id", "manifest_digest_sha256",
@@ -270,7 +273,7 @@ def _validate_paper_execution_bindings(payload: dict[str, Any], *, schema_name: 
     result = payload.get("execution_result_binding")
     if isinstance(result, dict) and result.get("family") != result_family:
         raise ContractError(f"paper execution result must bind {result_family}")
-    if version == 3:
+    if version in {3, 4}:
         review = payload["dividend_tax_review_binding"]
         panel = payload["corporate_action_binding"]
         if (review["event_panel_generation_id"] != panel["dataset_generation_id"]
@@ -317,7 +320,7 @@ def _validate_paper_state_accounting(payload: dict[str, Any]) -> None:
     if payload["row_count"] == 0 and payload["holdings_value_cny"] != 0:
         raise ContractError(f"paper v{version} state empty holdings have nonzero market value")
     tax_payable = 0.0
-    if payload["contract_version"] == 3:
+    if payload["contract_version"] in {3, 4}:
         from ..backtest.dividend_tax import DomesticIndividualDividendTaxBook
 
         tax = payload["dividend_tax_book_snapshot"]
@@ -470,7 +473,7 @@ def validate_model_contract(schema_name: str, payload: dict[str, Any]) -> None:
     if schema_name == "model_quality_report":
         validate_contract("model_quality_report.v2.json", payload)
     elif schema_name in {"paper_execution_template_v2", "paper_execution_template_v3",
-                         "paper_execution_template_v4"}:
+                         "paper_execution_template_v4", "paper_execution_template_v5"}:
         validate_contract(f"{schema_name}.json", payload)
     elif schema_name == "backtest_config_v2":
         validate_contract("backtest_config.v2.json", payload)
@@ -492,7 +495,7 @@ def validate_model_contract(schema_name: str, payload: dict[str, Any]) -> None:
         )
     elif schema_name == "feature_preprocessing_v2":
         validate_contract("feature_preprocessing.v2.json", payload)
-    elif schema_name in _PAPER_EXECUTION_FAMILIES and payload.get("contract_version") in {2, 3}:
+    elif schema_name in _PAPER_EXECUTION_FAMILIES and payload.get("contract_version") in {2, 3, 4}:
         validate_contract(f"{schema_name}.v{payload['contract_version']}.json", payload)
     elif schema_name in _SCHEMA_NAMES:
         validate_contract(f"{schema_name}.v1.json", payload)
@@ -661,7 +664,7 @@ def research_contract_identities(
         content_field, digest_field = "template_generation_id", "template_manifest_digest_sha256"
     elif schema_name == "portfolio_definition_template":
         content_field, digest_field = "template_generation_id", "template_manifest_digest_sha256"
-    elif schema_name in {"research_run_request", "research_run_request_v2", "research_run_request_v3", "research_run_request_v4", "research_run_request_v5", "research_run_request_v6", "research_run_request_v7", "research_run_request_v8", "research_run_request_v9", "research_run_request_v10", "research_run_request_v11"}:
+    elif schema_name in {"research_run_request", "research_run_request_v2", "research_run_request_v3", "research_run_request_v4", "research_run_request_v5", "research_run_request_v6", "research_run_request_v7", "research_run_request_v8", "research_run_request_v9", "research_run_request_v10", "research_run_request_v11", "research_run_request_v12"}:
         content_field, digest_field = "request_content_generation_id", "manifest_digest_sha256"
     elif schema_name == "research_run_state":
         content_field, digest_field = "state_content_generation_id", "manifest_digest_sha256"
@@ -713,7 +716,7 @@ def _validate_stage_record_order(
     # mapping must also retain the paper stage for each one.
     stage_order = (
         _RESEARCH_STAGE_ORDER_V3
-        if payload.get("contract_version") in {3, 4, 5, 6, 7, 8, 9, 10, 11}
+        if payload.get("contract_version") in {3, 4, 5, 6, 7, 8, 9, 10, 11, 12}
         else _RESEARCH_STAGE_ORDER_V1
     )
     stages_seen: list[str] = []
@@ -893,13 +896,17 @@ class ModelContractLoader:
                     "research_run_request_v6", "research_run_request_v7",
                     "research_run_request_v8", "research_run_request_v9",
                     "research_run_request_v10", "research_run_request_v11",
+                    "research_run_request_v12",
                     "paper_execution_template_v2", "paper_execution_template_v3",
-                    "paper_execution_template_v4",
+                    "paper_execution_template_v4", "paper_execution_template_v5",
                 }
                 else f"{schema_name}.v1.json"
             )
             validate_contract(schema_file, payload)
-            if schema_name in {"research_run_request_v9", "research_run_request_v10", "research_run_request_v11"}:
+            if schema_name in {
+                "research_run_request_v9", "research_run_request_v10",
+                "research_run_request_v11", "research_run_request_v12",
+            }:
                 _validate_v9_paper_split(payload)
             if schema_name == "research_run_result":
                 _validate_stage_record_order(payload["stage_records"], require_complete=True, payload=payload)
@@ -923,6 +930,7 @@ class ModelContractLoader:
                 "research_run_request_v9": "request_content_generation_id",
                 "research_run_request_v10": "request_content_generation_id",
                 "research_run_request_v11": "request_content_generation_id",
+                "research_run_request_v12": "request_content_generation_id",
                 "research_run_state": "state_content_generation_id",
                 "research_run_result": "result_content_generation_id",
                 "quality_decision": "decision_checksum_sha256",
@@ -967,6 +975,7 @@ class ModelContractLoader:
                 "research_run_request_v9": "manifest_digest_sha256",
                 "research_run_request_v10": "manifest_digest_sha256",
                 "research_run_request_v11": "manifest_digest_sha256",
+                "research_run_request_v12": "manifest_digest_sha256",
                 "research_run_state": "manifest_digest_sha256",
                 "research_run_result": "manifest_digest_sha256",
             }[schema_name]
@@ -986,8 +995,8 @@ class ModelContractLoader:
         _reject_non_finite(payload)
         validate_model_contract(schema_name, payload)
         if schema_name in {"paper_execution_template_v2", "paper_execution_template_v3",
-                           "paper_execution_template_v4"}:
-            if schema_name == "paper_execution_template_v4":
+                           "paper_execution_template_v4", "paper_execution_template_v5"}:
+            if schema_name in {"paper_execution_template_v4", "paper_execution_template_v5"}:
                 review = payload["dividend_tax_review_binding"]
                 panel = payload["corporate_action_binding"]
                 if (review["event_panel_generation_id"] != panel["dataset_generation_id"]
@@ -1013,7 +1022,7 @@ class ModelContractLoader:
                 _validate_paper_execution_transition_mode(payload)
             if schema_name == "paper_portfolio_state":
                 _validate_paper_execution_state_transition(payload)
-                if payload.get("contract_version") in {2, 3}:
+                if payload.get("contract_version") in {2, 3, 4}:
                     _validate_paper_state_accounting(payload)
             return
         if schema_name in {"accepted_factor_index_query", "accepted_factor_index_response", "model_quality_report"}:

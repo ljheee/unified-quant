@@ -172,19 +172,19 @@
     },
     {
       "path": "src/uq/contracts/model_layer.py",
-      "sha256": "539ffe320ecc45b58cf58253f660dfb44bbef180fc3910186ea8bc7b930d8a54"
+      "sha256": "84e55ecf60875366375096b163431151999fd0329cde1bfad6cee382cd5ca18c"
     },
     {
       "path": "src/uq/research_chain/contracts.py",
-      "sha256": "f2eb5bd2fcb9a052aaf8a3db8d4372be724e87035807dd2cce48e8e80f1c6856"
+      "sha256": "0abb5e2e8b99a3c2c687ad09e8b2eb627b4e2a59c18e422f5fb06892f95fb6f8"
     },
     {
       "path": "src/uq/research_chain/resolver.py",
-      "sha256": "2b02349150eeef2fbb437ace17dfb329e45110024ac53094e8a3c03fc0cc6bb3"
+      "sha256": "aab7255d8d43db2d584e523f0b834c6a69a88d77f9715223f1d5f03f949d86bb"
     },
     {
       "path": "src/uq/research_chain/runner.py",
-      "sha256": "874998b2a49b43ec1fb97c1bfd260d4d32d36d54ed2233b355a45646d2e140f5"
+      "sha256": "e1331024ad2aba2b9d1d3b02251814c16a96a113d44882800854c80a59c20640"
     },
     {
       "path": "tests/test_paper_execution_research_integration_phase0.py",

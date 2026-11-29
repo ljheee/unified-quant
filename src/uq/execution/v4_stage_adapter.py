@@ -49,6 +49,9 @@ class PaperV4StageAdapter(PaperExecutionStageAdapter):
         market: Any, run_id: str, created_at: str,
     ) -> dict[str, Any]:
         template = self.template
+        execution_version = (
+            4 if template.get("template_version") == "5.0.0" else 2
+        )
         if previous_state is None:
             holdings, cash = self.initial_holdings_and_cash()
             initial: dict[str, Any] | None = {
@@ -61,7 +64,7 @@ class PaperV4StageAdapter(PaperExecutionStageAdapter):
         else:
             initial = None
             input_state = {
-                "family": "paper_portfolio_state_v2",
+                "family": f"paper_portfolio_state_v{execution_version}",
                 "generation_id": previous_state["generation_id"],
                 "manifest_digest_sha256": previous_state["manifest_digest_sha256"],
                 "as_of_date": previous_state["state_date"],
@@ -69,8 +72,10 @@ class PaperV4StageAdapter(PaperExecutionStageAdapter):
         decision_session = date.fromisoformat(decision_day)
         execution_session = date.fromisoformat(execution_day)
         config = {
-            "contract_version": 2,
-            "schema_version": "1.0.0",
+            "contract_version": execution_version,
+            "schema_version": (
+                "4.0.0" if execution_version == 4 else "1.0.0"
+            ),
             "execution_id": execution_id,
             "mode": "paper",
             "state_mode": "initial" if previous_state is None else "continuation",
@@ -110,6 +115,14 @@ class PaperV4StageAdapter(PaperExecutionStageAdapter):
             "manifest_digest_sha256": "0" * 64,
             "generation_id": "0" * 64,
         }
+        if execution_version == 4:
+            config["execution_model"] = dict(template["execution_model"])
+            config["dividend_tax_review_binding"] = dict(
+                template["dividend_tax_review_binding"]
+            )
+            config["dividend_tax_account_model"] = dict(
+                template["dividend_tax_account_model"]
+            )
         config["generation_id"], config["manifest_digest_sha256"] = paper_execution_identities(
             config, schema_name="execution_config"
         )
@@ -231,9 +244,13 @@ class PaperV4StageAdapter(PaperExecutionStageAdapter):
             snapshot = None if previous_state is None else previous_state["action_book_snapshot"]
             decision_prices = market.decision_prices(date.fromisoformat(decision_day))
             execution_session = date.fromisoformat(execution_day)
+            decision_market = market.execution_market(date.fromisoformat(decision_day))
+            execution_market = market.execution_market(execution_session)
             execution_facts = market.execution_facts_for_session(execution_session)
             plan_manifest, plan_frame = build_v4_order_plan(
                 config, target_frame, market.new_action_book(snapshot), decision_prices,
+                decision_market=decision_market,
+                execution_market=execution_market,
                 previous_state_manifest=previous_state, previous_state_frame=previous_frame,
                 execution_facts=execution_facts,
             )
@@ -248,8 +265,9 @@ class PaperV4StageAdapter(PaperExecutionStageAdapter):
             draft = build_v4_paper_session(
                 config, plan_manifest, plan_frame, target_frame,
                 market.new_action_book(snapshot), decision_prices,
-                market.execution_market(execution_session),
+                execution_market,
                 execution_facts,
+                decision_market=decision_market,
                 suspended=market.suspended(execution_session),
                 previous_state_manifest=previous_state,
                 previous_state_frame=previous_frame,

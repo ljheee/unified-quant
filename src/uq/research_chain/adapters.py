@@ -449,7 +449,7 @@ class DatasetStageAdapter:
         membership store is a hard failure rather than a silent fallback to the raw
         partition, which would admit members that were not in the index on that day.
         """
-        if plan.request.get("contract_version") in {4, 5, 6, 7, 8, 9, 10, 11}:
+        if plan.request.get("contract_version") in {4, 5, 6, 7, 8, 9, 10, 11, 12}:
             if self.membership_store is None or self.trading_calendar is None:
                 raise ContractError(
                     "v4-v11 dataset stage requires a governed membership store and trading calendar"
@@ -471,7 +471,7 @@ class DatasetStageAdapter:
         preprocessing binding check needs the same list, and re-deriving it is what
         keeps that check anchored to the store rather than to the request's claim.
         """
-        if plan.request.get("contract_version") not in {4, 5, 6, 7, 8, 9, 10, 11}:
+        if plan.request.get("contract_version") not in {4, 5, 6, 7, 8, 9, 10, 11, 12}:
             raise ContractError(
                 "factor partition set resolution requires a v4-v11 request; earlier "
                 "contracts bind a single factor partition and carry no set"
@@ -536,7 +536,7 @@ class DatasetStageAdapter:
             raise ContractError("factor binding manifest digest mismatch")
         if factor_manifest["data_checksum_sha256"] != factor_binding.data_checksum_sha256:
             raise ContractError("factor binding data checksum mismatch")
-        uses_sample_construction = plan.request.get("contract_version") in {6, 7, 8, 9, 10, 11}
+        uses_sample_construction = plan.request.get("contract_version") in {6, 7, 8, 9, 10, 11, 12}
         factor_frame: pd.DataFrame | None = None
         if not uses_sample_construction:
             factor_frame = self._read_factor_frame(plan, factor_binding)
@@ -612,7 +612,7 @@ class DatasetStageAdapter:
         # the resolved partition set instead, which is stricter than the old
         # equality -- a set built for a different window or ordering is refused.
         expected_factor_partition_set: dict[str, Any] | None = None
-        if plan.request.get("contract_version") in {4, 5, 6, 7, 8, 9, 10, 11}:
+        if plan.request.get("contract_version") in {4, 5, 6, 7, 8, 9, 10, 11, 12}:
             expected_factor_partition_set = self._factor_partition_set(plan)
             expected_factor_generations = [
                 entry["generation_id"]

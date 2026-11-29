@@ -51,21 +51,26 @@ from ..execution.market_source import (
 )
 from ..execution.risk_source import RiskPolicyOrderSubmissionSource
 from ..execution.stage_adapter import PaperExecutionStageAdapter
+from ..execution.kernel_v4_stage_adapter import PaperExecutionKernelV4StageAdapter
 from ..execution.v4_stage_adapter import PaperV4StageAdapter
 from ..execution.v5_stage_adapter import PaperV5StageAdapter
 from ..execution.stores import (
     ExecutionConfigStore,
     ExecutionConfigV2Store,
     ExecutionConfigV3Store,
+    ExecutionConfigV4Store,
     ExecutionResultStore,
     ExecutionResultV2Store,
     ExecutionResultV3Store,
+    ExecutionResultV4Store,
     OrderPlanStore,
     OrderPlanV2Store,
     OrderPlanV3Store,
+    OrderPlanV4Store,
     PaperPortfolioStateStore,
     PaperPortfolioStateV2Store,
     PaperPortfolioStateV3Store,
+    PaperPortfolioStateV4Store,
 )
 from ..risk.stores import RiskDecisionStore
 from .contracts import research_request_schema_name
@@ -762,13 +767,17 @@ def _execute(
         envelope_decisions = decisions_document.get("request_quality_decisions", decisions)
         if not isinstance(envelope_decisions, dict):
             raise ContractError("request_quality_decisions must be an object")
-        if request.get("contract_version") in {9, 10, 11}:
+        if request.get("contract_version") in {9, 10, 11, 12}:
             decisions = dict(decisions)
-            version = 3 if request["contract_version"] == 11 else 2
+            version = (
+                4 if request["contract_version"] == 12
+                else 3 if request["contract_version"] == 11
+                else 2
+            )
             for family in _V2_PAPER_FAMILIES:
                 binding_type = f"{family}_v{version}"
                 if binding_type not in decisions:
-                    raise ContractError(f"v9-v11 requires an explicit {binding_type} quality decision")
+                    raise ContractError(f"v9-v12 requires an explicit {binding_type} quality decision")
                 decisions[family] = decisions[binding_type]
     else:
         decisions = {}
@@ -800,8 +809,12 @@ def _execute(
         # families that record a review checksum, and passes the raw decision
         # through for the stage-owned families that bind it themselves.
         binding_types = dict(_BINDING_TYPE_BY_FAMILY)
-        if request.get("contract_version") in {9, 10, 11}:
-            version = 3 if request["contract_version"] == 11 else 2
+        if request.get("contract_version") in {9, 10, 11, 12}:
+            version = (
+                4 if request["contract_version"] == 12
+                else 3 if request["contract_version"] == 11
+                else 2
+            )
             binding_types.update({family: f"{family}_v{version}" for family in _V2_PAPER_FAMILIES})
         decisions = {
             family: _decision_provider_for_family(
@@ -823,10 +836,10 @@ def _execute(
     market_publisher = (
         MarketDatasetPublisher(market_dataset_root) if market_dataset_root is not None else None
     )
-    if request.get("contract_version") in {10, 11} and selection_store_root is None:
-        raise ContractError("research request v10/v11 requires --selection-store")
-    if request.get("contract_version") == 11 and paper_tax_review_path is None:
-        raise ContractError("research request v11 requires --paper-tax-review-json")
+    if request.get("contract_version") in {10, 11, 12} and selection_store_root is None:
+        raise ContractError("research request v10-v12 requires --selection-store")
+    if request.get("contract_version") in {11, 12} and paper_tax_review_path is None:
+        raise ContractError("research request v11/v12 requires --paper-tax-review-json")
     selection_store = (
         LightGBMSelectionStore(selection_store_root) if selection_store_root is not None else None
     )
@@ -840,7 +853,7 @@ def _execute(
         trading_calendar = None
     paper_adapter = None
     paper_risk_source = None
-    if request.get("contract_version") in {5, 6, 7, 8, 9, 10, 11}:
+    if request.get("contract_version") in {5, 6, 7, 8, 9, 10, 11, 12}:
         if market_publisher is None:
             raise ContractError(
                 f"research request v{request.get('contract_version')} requires --market-dataset-root"
@@ -850,13 +863,14 @@ def _execute(
                 f"research request v{request.get('contract_version')} requires --paper-risk-documents-json"
             )
         paper_root = data_root / "paper-execution"
-        if request["contract_version"] in {9, 10, 11}:
+        if request["contract_version"] in {9, 10, 11, 12}:
             template = request["paper_execution_template"]
             action = template["corporate_action_binding"]
             calendar = template["action_calendar_binding"]
             market_type = (
                 PublishedPaperV5MarketData
-                if request["contract_version"] == 11 else PublishedPaperV4MarketData
+                if request["contract_version"] in {11, 12}
+                else PublishedPaperV4MarketData
             )
             market = market_type(
                 market_publisher,
@@ -869,9 +883,13 @@ def _execute(
                 action_calendar_checksum_sha256=calendar["data_checksum_sha256"],
                 execution_facts_binding=template["execution_facts_binding"],
                 **({'tax_review_path': paper_tax_review_path}
-                   if request["contract_version"] == 11 else {}),
+                   if request["contract_version"] in {11, 12} else {}),
             )
             store_types = (
+                (ExecutionConfigV4Store, OrderPlanV4Store, ExecutionResultV4Store,
+                 PaperPortfolioStateV4Store)
+                if request["contract_version"] == 12
+                else
                 (ExecutionConfigV3Store, OrderPlanV3Store, ExecutionResultV3Store,
                  PaperPortfolioStateV3Store)
                 if request["contract_version"] == 11
@@ -879,7 +897,7 @@ def _execute(
                       PaperPortfolioStateV2Store)
             )
             store_inputs = dict(action_root=data_root, market_root=market_dataset_root)
-            if request["contract_version"] == 11:
+            if request["contract_version"] in {11, 12}:
                 store_inputs['tax_review_path'] = paper_tax_review_path
             stores = {
                 name: store_type(paper_root, **store_inputs)
@@ -889,7 +907,10 @@ def _execute(
                 )
             }
             adapter_type = (
-                PaperV5StageAdapter if request["contract_version"] == 11
+                PaperExecutionKernelV4StageAdapter
+                if request["contract_version"] == 12
+                else PaperV5StageAdapter
+                if request["contract_version"] == 11
                 else PaperV4StageAdapter
             )
             paper_adapter = adapter_type(
@@ -898,7 +919,7 @@ def _execute(
             )
             expected_decisions = [day.isoformat() for day in market.sessions()[:-1]]
             if scores is not None and sorted(scores) != expected_decisions:
-                raise ContractError("v9-v11 scores must cover every governed paper decision session")
+                raise ContractError("v9-v12 scores must cover every governed paper decision session")
         else:
             market = PublishedPaperMarketData(
                 market_publisher,
@@ -954,7 +975,7 @@ def _execute(
         membership_store=membership_store,
         trading_calendar=trading_calendar,
         market_dataset_store=market_publisher,
-        paper_action_root=data_root if request.get("contract_version") in {9, 10, 11} else None,
+        paper_action_root=data_root if request.get("contract_version") in {9, 10, 11, 12} else None,
         paper_tax_review_path=paper_tax_review_path,
         selection_store=selection_store,
     )
@@ -987,7 +1008,7 @@ def _execute(
             # authoritative -- that is the option-4 contract from cr.md 8.75.
             decision_dates=(
                 [day.isoformat() for day in paper_adapter.market.sessions()[:-1]]
-                if request.get("contract_version") in {9, 10, 11} and scores is None
+                if request.get("contract_version") in {9, 10, 11, 12} and scores is None
                 else sorted(scores) if scores is not None else None
             ),
             paper_risk_decision_source=paper_risk_source,

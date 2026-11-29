@@ -604,7 +604,7 @@ class _PaperV2ActionStore:
             start_date=bounds[0], end_date=bounds[1], snapshot=snapshot,
             tax_review_path=getattr(self, "tax_review_path", None),
         )
-        if manifest.get("contract_version") == 3 and book.tax_review_binding != manifest[
+        if manifest.get("contract_version") in {3, 4} and book.tax_review_binding != manifest[
             "dividend_tax_review_binding"
         ]:
             raise ContractError("v3 paper tax review differs from owning issuer document")
@@ -680,7 +680,7 @@ class _PaperV2ActionStore:
     def _match_action_lineage(manifest: dict[str, Any], parent: dict[str, Any]) -> None:
         fields = ["corporate_action_binding", "action_calendar_binding",
                   "execution_facts_binding", "corporate_action_model"]
-        if manifest["contract_version"] == 3:
+        if manifest["contract_version"] in {3, 4}:
             fields.extend(("dividend_tax_review_binding", "dividend_tax_account_model"))
         for field in fields:
             if manifest[field] != parent[field]:
@@ -1102,7 +1102,7 @@ class PaperPortfolioStateV2Store(_PaperV2ActionStore, PaperPortfolioStateStore):
 
     def _validate_source_valuation(self, manifest: dict[str, Any], frame: Any,
                                    book: Any) -> None:
-        from ..backtest.execution_facts import ExecutionFactsStore
+        from ..backtest.execution_facts import ExecutionFactsStore, facts_binding
         from .market_dataset_publisher import MarketDatasetPublisher
         from .v4_valuation import value_paper_v4_close
 
@@ -1434,6 +1434,431 @@ class PaperPortfolioStateV3Store(_PaperV3TaxStore, PaperPortfolioStateV2Store):
                 or not math.isclose(result["total_dividend_tax_cny"],
                                     tax_close["total_dividend_tax_cny"], rel_tol=0.0, abs_tol=1e-6)):
             raise ContractError("v3 paper tax state differs from replayed fills and issuer review")
+
+
+class ExecutionConfigV4Store(_PaperV3TaxStore, ExecutionConfigV2Store):
+    """Own reviewed execution-config v4 semantics in an isolated store."""
+
+    def __init__(self, root: Path | str, *, action_root: Path | str,
+                 market_root: Path | str, tax_review_path: Path | str) -> None:
+        _ImmutablePaperManifestStore.__init__(
+            self, root, family="execution_config", directory="execution-configs-v4",
+            contract_version=4,
+        )
+        self.action_root = Path(action_root)
+        self.market_root = Path(market_root)
+        self.tax_review_path = Path(tax_review_path)
+
+    def _state_store(self) -> "PaperPortfolioStateV4Store":
+        return PaperPortfolioStateV4Store(
+            self.root, action_root=self.action_root,
+            market_root=self.market_root, tax_review_path=self.tax_review_path,
+        )
+
+    def publish(
+        self, manifest: dict[str, Any], *, quality_decision: dict[str, Any],
+        risk_decision: dict[str, Any],
+        config_publication: "ConfigPublicationBinding",
+    ) -> Path:
+        from .kernel import ExecutionModel
+
+        ExecutionModel.from_paper_v4_config(manifest)
+        return super().publish(
+            manifest,
+            quality_decision=quality_decision,
+            risk_decision=risk_decision,
+            config_publication=config_publication,
+        )
+
+    def read(self, generation_id: str) -> dict[str, Any]:
+        from .kernel import ExecutionModel
+
+        manifest = super().read(generation_id)
+        ExecutionModel.from_paper_v4_config(manifest)
+        return manifest
+
+
+class OrderPlanV4Store(OrderPlanV3Store):
+    """Bind v4 plans to the shared-kernel execution model and tax opening."""
+
+    def __init__(self, root: Path | str, *, action_root: Path | str,
+                 market_root: Path | str, tax_review_path: Path | str) -> None:
+        _ImmutablePaperManifestStore.__init__(
+            self, root, family="order_plan", directory="order-plans-v4",
+            contract_version=4,
+        )
+        self.action_root = Path(action_root)
+        self.market_root = Path(market_root)
+        self.tax_review_path = Path(tax_review_path)
+
+    def _config_store(self) -> ExecutionConfigV4Store:
+        return ExecutionConfigV4Store(
+            self.root, action_root=self.action_root,
+            market_root=self.market_root, tax_review_path=self.tax_review_path,
+        )
+
+    def _state_store(self) -> "PaperPortfolioStateV4Store":
+        return PaperPortfolioStateV4Store(
+            self.root, action_root=self.action_root,
+            market_root=self.market_root, tax_review_path=self.tax_review_path,
+        )
+
+    def _validate_config_lineage(self, manifest: dict[str, Any],
+                                 config: dict[str, Any]) -> None:
+        super()._validate_config_lineage(manifest, config)
+        if manifest["execution_model"] != config["execution_model"]:
+            raise ContractError("v4 paper plan execution model differs from config")
+
+    @staticmethod
+    def _validate_plan_columns(frame: Any) -> None:
+        from .v4_kernel import PaperExecutionKernelV4
+
+        if (
+            list(frame.columns) != PaperExecutionKernelV4.PLAN_COLUMNS
+            or any(
+                str(frame[name].dtype) != dtype
+                for name, dtype in PaperExecutionKernelV4.PLAN_DTYPES.items()
+            )
+        ):
+            raise ContractError("v4 paper order plan payload contract mismatch")
+
+    def publish(
+        self, manifest: dict[str, Any], frame: Any, *,
+        quality_decision: dict[str, Any], risk_decision: dict[str, Any],
+    ) -> Path:
+        self._validate_plan_columns(frame)
+        return super().publish(
+            manifest, frame,
+            quality_decision=quality_decision,
+            risk_decision=risk_decision,
+        )
+
+    def read(self, generation_id: str) -> tuple[dict[str, Any], Any]:
+        manifest, frame = super().read(generation_id)
+        self._validate_plan_columns(frame)
+        return manifest, frame
+
+
+class ExecutionResultV4Store(ExecutionResultV3Store):
+    """Replay partial fills, costs and tax through the shared v4 kernel."""
+
+    def __init__(self, root: Path | str, *, action_root: Path | str,
+                 market_root: Path | str, tax_review_path: Path | str) -> None:
+        _ImmutablePaperManifestStore.__init__(
+            self, root, family="execution_result", directory="execution-results-v4",
+            contract_version=4,
+        )
+        self.action_root = Path(action_root)
+        self.market_root = Path(market_root)
+        self.tax_review_path = Path(tax_review_path)
+
+    def _plan_store(self) -> OrderPlanV4Store:
+        return OrderPlanV4Store(
+            self.root, action_root=self.action_root,
+            market_root=self.market_root, tax_review_path=self.tax_review_path,
+        )
+
+    def _state_store(self) -> "PaperPortfolioStateV4Store":
+        return PaperPortfolioStateV4Store(
+            self.root, action_root=self.action_root,
+            market_root=self.market_root, tax_review_path=self.tax_review_path,
+        )
+
+    @staticmethod
+    def _validate_result_accounting(
+        manifest: dict[str, Any], frame: Any, plan_frame: Any,
+    ) -> None:
+        from .v4_kernel import PaperExecutionKernelV4
+
+        if frame.columns.tolist() != PaperExecutionKernelV4.RESULT_COLUMNS:
+            raise ContractError("v4 paper result column contract mismatch")
+        if len(frame) != len(plan_frame):
+            raise ContractError("v4 paper result and plan row counts differ")
+        plan = plan_frame.set_index("plan_sequence", drop=False)
+        result = frame.set_index("plan_sequence", drop=False)
+        if plan.index.tolist() != list(range(1, len(plan) + 1)):
+            raise ContractError("v4 paper plan sequence mismatch")
+        if result.index.tolist() != plan.index.tolist():
+            raise ContractError("v4 paper result sequence differs from plan")
+        for sequence, row in result.iterrows():
+            requested = int(row["requested_quantity"])
+            filled = int(row["filled_quantity"])
+            if (
+                row["instrument"] != plan.loc[sequence, "instrument"]
+                or row["side"] != plan.loc[sequence, "side"]
+                or requested != int(plan.loc[sequence, "requested_quantity"])
+                or filled < 0
+                or filled > requested
+            ):
+                raise ContractError("v4 paper result does not map to its order plan")
+            expected_state = (
+                "rejected" if filled == 0
+                else "partially_filled" if filled < requested
+                else "filled"
+            )
+            if row["order_state"] != expected_state:
+                raise ContractError("v4 paper result order state is inconsistent")
+        movement = math.fsum(float(value) for value in frame["net_cash_amount"])
+        if not math.isclose(
+            manifest["opening_cash"] + movement,
+            manifest["closing_cash"],
+            rel_tol=0.0,
+            abs_tol=1e-6,
+        ):
+            raise ContractError("v4 paper result closing cash does not reconcile")
+        aggregate = manifest["aggregate_reconciliation"]
+        if (
+            aggregate["filled_buy_quantity"]
+            != int(frame.loc[frame["side"].eq("buy"), "filled_quantity"].sum())
+            or aggregate["filled_sell_quantity"]
+            != int(frame.loc[frame["side"].eq("sell"), "filled_quantity"].sum())
+            or not math.isclose(
+                aggregate["total_fee_amount"],
+                float(frame["total_fee"].sum()),
+                rel_tol=0.0,
+                abs_tol=1e-6,
+            )
+            or not math.isclose(
+                aggregate["net_cash_movement"],
+                movement,
+                rel_tol=0.0,
+                abs_tol=1e-6,
+            )
+        ):
+            raise ContractError("v4 paper result aggregate reconciliation mismatch")
+        for field in ("decision_date", "execution_date"):
+            if not frame[field].dt.strftime("%Y-%m-%d").eq(manifest[field]).all():
+                raise ContractError(f"v4 paper result {field} payload mismatch")
+
+    def _validate_bound_market_replay(
+        self, manifest: dict[str, Any], frame: Any,
+        plan: dict[str, Any], plan_frame: Any,
+    ) -> None:
+        from ..backtest.execution_facts import ExecutionFactsStore, facts_binding
+        from .market_dataset_publisher import MarketDatasetPublisher
+        from .v4_kernel import PaperExecutionKernelV4
+
+        plan_store = self._plan_store()
+        _, config = plan_store._config_store()._read_manifest(
+            plan["execution_config_generation_id"]
+        )
+        if (
+            plan["execution_model"] != config["execution_model"]
+            or manifest["execution_model"] != config["execution_model"]
+        ):
+            raise ContractError("v4 paper result plan execution model differs from config")
+        publisher = MarketDatasetPublisher(self.market_root)
+        decision_day = date.fromisoformat(manifest["decision_date"])
+        execution_day = date.fromisoformat(manifest["execution_date"])
+        decision_manifest, decision_bars = publisher.read_partition_frame(
+            "bars_daily_v2", decision_day,
+            required_columns={"instrument", "volume"},
+        )
+        execution_manifest, execution_bars = publisher.read_partition_frame(
+            "bars_daily_v2", execution_day,
+            required_columns={"instrument", *PaperExecutionKernelV4.REQUIRED_MARKET_COLUMNS},
+        )
+        expected_decision = config["market_data_binding"]
+        expected_execution = config["execution_market_binding"]
+        if (
+            decision_manifest["generation_id"] != expected_decision["generation_id"]
+            or decision_manifest["manifest_digest_sha256"]
+            != expected_decision["manifest_digest_sha256"]
+            or execution_manifest["generation_id"] != expected_execution["generation_id"]
+            or execution_manifest["manifest_digest_sha256"]
+            != expected_execution["manifest_digest_sha256"]
+        ):
+            raise ContractError("v4 paper market bindings differ from config")
+        suspension_manifest, suspension = publisher.read_partition_frame(
+            "suspension_snapshot_v1", execution_day,
+            required_columns={"instrument"},
+        )
+        binding = manifest["suspension_binding"]
+        if (
+            suspension_manifest["generation_id"] != binding["generation_id"]
+            or suspension_manifest["manifest_digest_sha256"]
+            != binding["manifest_digest_sha256"]
+        ):
+            raise ContractError("v4 paper suspension differs from its binding")
+        book = self._action_book(manifest)
+        _, opening = self._settled_opening(config, book)
+        fact_manifest, fact_frame = ExecutionFactsStore(self.action_root).read(
+            config["execution_facts_binding"]["generation_id"]
+        )
+        if facts_binding(fact_manifest) != config["execution_facts_binding"]:
+            raise ContractError("v4 paper execution facts binding mismatch")
+        facts = {
+            str(row["instrument"]): row
+            for row in fact_frame.loc[
+                fact_frame["date"] == manifest["execution_date"]
+            ].to_dict(orient="records")
+        }
+        replayed, _events, cash = PaperExecutionKernelV4().execute(
+            config,
+            plan_frame,
+            holdings=opening["holdings"],
+            opening_cash=float(manifest["opening_cash"]),
+            decision_market={
+                str(row["instrument"]): row
+                for row in decision_bars.to_dict(orient="records")
+            },
+            execution_market={
+                str(row["instrument"]): row
+                for row in execution_bars.to_dict(orient="records")
+            },
+            execution_facts=facts,
+            suspended=(
+                set(suspension["instrument"].astype(str))
+                | set(book.schedule["excluded_instruments"])
+            ),
+        )
+        try:
+            pd.testing.assert_frame_equal(
+                replayed.reset_index(drop=True),
+                frame.reset_index(drop=True),
+                check_dtype=False,
+                check_exact=True,
+            )
+        except AssertionError as exc:
+            raise ContractError("v4 paper fills differ from bound market replay") from exc
+        if not math.isclose(cash, manifest["closing_cash"], rel_tol=0.0, abs_tol=1e-6):
+            raise ContractError("v4 paper replay cash differs from result")
+
+
+class PaperPortfolioStateV4Store(PaperPortfolioStateV3Store):
+    """Sign and recheck v4 holdings, claims, tax lots and payable."""
+
+    def __init__(self, root: Path | str, *, action_root: Path | str,
+                 market_root: Path | str, tax_review_path: Path | str) -> None:
+        _ImmutablePaperManifestStore.__init__(
+            self, root, family="paper_portfolio_state", directory="paper-states-v4",
+            contract_version=4,
+        )
+        self.action_root = Path(action_root)
+        self.market_root = Path(market_root)
+        self.tax_review_path = Path(tax_review_path)
+
+    def _plan_store(self) -> OrderPlanV4Store:
+        return OrderPlanV4Store(
+            self.root, action_root=self.action_root,
+            market_root=self.market_root, tax_review_path=self.tax_review_path,
+        )
+
+    def _state_store(self) -> "PaperPortfolioStateV4Store":
+        return self
+
+    def _result_store(self) -> ExecutionResultV4Store:
+        return ExecutionResultV4Store(
+            self.root, action_root=self.action_root,
+            market_root=self.market_root, tax_review_path=self.tax_review_path,
+        )
+
+    def _validate_state_transition(
+        self, manifest: dict[str, Any], frame: Any,
+        result: dict[str, Any], result_frame: Any, closed_book: Any,
+    ) -> tuple[Any, dict[str, Any], dict[str, Any]]:
+        from .engine import PaperExecutionEngine
+        from .paper_tax_book import PaperDomesticIndividualTaxBook
+
+        plan_store = self._plan_store()
+        _, plan = plan_store._read_manifest(result["order_plan_generation_id"])
+        _, config = plan_store._config_store()._read_manifest(
+            plan["execution_config_generation_id"]
+        )
+        if (
+            plan["execution_model"] != config["execution_model"]
+            or result["execution_model"] != config["execution_model"]
+            or manifest["execution_model"] != config["execution_model"]
+        ):
+            raise ContractError("v4 paper state execution model differs from config")
+        book, opening = self._settled_opening(config, closed_book)
+        if not math.isclose(
+            opening["available_cash_cny"],
+            result["opening_cash"],
+            rel_tol=0.0,
+            abs_tol=1e-6,
+        ):
+            raise ContractError("v4 paper result opening cash differs from action settlement")
+        holdings = {
+            str(item["instrument"]): item for item in opening["holdings"]
+        }
+        compatible_events = [
+            {
+                "instrument": str(row["instrument"]),
+                "side": str(row["side"]),
+                "order_state": str(row["order_state"]),
+                "reject_reason": str(row["reject_reason"]),
+                "filled_quantity": int(row["filled_quantity"]),
+                "requested_quantity": int(row["requested_quantity"]),
+                "price": float(row["net_price"]),
+                "gross_amount": float(row["gross_amount"]),
+                "fee_amount": float(row["total_fee"]),
+                "net_amount": float(row["net_cash_amount"]),
+                "plan_sequence": int(row["plan_sequence"]),
+            }
+            for row in result_frame.to_dict(orient="records")
+        ]
+        closing = PaperExecutionEngine()._closing_holdings(
+            holdings, compatible_events, same_session_prior_state=True,
+        )
+        actual = {
+            str(row["instrument"]): row
+            for row in frame.to_dict(orient="records")
+        }
+        if set(actual) != set(closing):
+            raise ContractError("v4 paper transition holdings differ from published state")
+        for name, expected in closing.items():
+            row = actual[name]
+            quantity = int(expected["quantity"])
+            locked = int(expected["buy_locked_quantity"])
+            if (
+                locked > quantity
+                or int(row["quantity"]) != quantity
+                or int(row["buy_locked_quantity"]) != locked
+                or int(row["sellable_quantity"]) != quantity - locked
+                or not math.isclose(
+                    float(row["average_cost"]),
+                    float(expected["average_cost"]),
+                    rel_tol=0.0,
+                    abs_tol=1e-9,
+                )
+            ):
+                raise ContractError("v4 paper transition holdings differ from published state")
+        quantities = {name: int(row["quantity"]) for name, row in closing.items()}
+        closed = book.close_session(result["execution_date"], quantities)
+        tax_close = opening["tax_book"].close_session(
+            result["execution_date"], closing_holdings=quantities,
+        )
+        if (
+            closed["snapshot"] != manifest["action_book_snapshot"]
+            or opening["effects"]["ledger"] + closed["ledger"]
+            != manifest["corporate_action_ledger"]
+            or tax_close["snapshot"] != manifest["dividend_tax_book_snapshot"]
+            or opening["tax_open"]["ledger"] + tax_close["ledger"]
+            != manifest["dividend_tax_ledger"]
+            or not math.isclose(
+                tax_close["tax_payable_cny"],
+                manifest["dividend_tax_payable_cny"],
+                rel_tol=0.0,
+                abs_tol=1e-6,
+            )
+            or not math.isclose(
+                tax_close["total_dividend_tax_cny"],
+                manifest["total_dividend_tax_cny"],
+                rel_tol=0.0,
+                abs_tol=1e-6,
+            )
+            or not math.isclose(
+                result["closing_tax_payable_cny"],
+                tax_close["tax_payable_cny"],
+                rel_tol=0.0,
+                abs_tol=1e-6,
+            )
+        ):
+            raise ContractError(
+                "v4 paper action or tax state differs from replayed fills and issuer review"
+            )
+        return book, opening, closing
 
 
 def _require_paper_runtime() -> None:

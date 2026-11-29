@@ -97,6 +97,10 @@ def install_paper_read_caches() -> None:
         stores.OrderPlanV3Store,
         stores.ExecutionResultV3Store,
         stores.PaperPortfolioStateV3Store,
+        stores.ExecutionConfigV4Store,
+        stores.OrderPlanV4Store,
+        stores.ExecutionResultV4Store,
+        stores.PaperPortfolioStateV4Store,
     )
     path_indexes = {}
 

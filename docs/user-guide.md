@@ -372,7 +372,7 @@ v5–v8 请求额外要求的两类绑定**有**随仓库提供的生产者:
 
 ### 论文执行(v5–v11 请求)的治理输入
 
-`contract_version: 5` 至 `11` 的请求(带 `paper_execution_template`)要求成员集和纸面市场根两个治理输入,必须成对提供，并要求 `--paper-risk-documents-json`。v7 固定选择 Qlib LightGBM 的 model-definition template v2，以及 portfolio-definition template v2；后者可配置 `top_n_equal_weight` 或温度 softmax `score_weighted`。v8 延续 v7 模型路由，并使用 portfolio-definition template v3，可选择风险平价或行业均衡/上限路由。v9 以测试 split 为纸面决策窗口，并将连续状态发布到 v2 纸面 stores。v10 延续 v9 纸面路径，要求请求包含 `selection_credential_binding`，执行时另提供 `--selection-store`，并在训练和结果发布前核验签名选择结果与数据集、模型定义及实际模型运行清单一致。v11 继续要求该签名选择，改用 v4 纸面模板、v3 境内个人税务账户和 v5 回测配置；执行时增加 `--paper-tax-review-json`，发行人税务评审必须与纸面及回测绑定完全一致。现有 `feature_preprocessing_binding` 也可以绑定 `feature_preprocessing.v2`，其 passed-only review family 已激活并锚定；生产运行仍需经 `UQ_RUNTIME_MODE=production` 接受的 reviewer key，且当前没有真实 PIT 暴露源:
+`contract_version: 5` 至 `12` 的请求(带 `paper_execution_template`)要求成员集和纸面市场根两个治理输入,必须成对提供，并要求 `--paper-risk-documents-json`。v7 固定选择 Qlib LightGBM 的 model-definition template v2，以及 portfolio-definition template v2；后者可配置 `top_n_equal_weight` 或温度 softmax `score_weighted`。v8 延续 v7 模型路由，并使用 portfolio-definition template v3，可选择风险平价或行业均衡/上限路由。v9 以测试 split 为纸面决策窗口，并将连续状态发布到 v2 纸面 stores。v10 延续 v9 纸面路径；v10-v12 都要求请求包含 `selection_credential_binding`，执行时另提供 `--selection-store`，并在训练和结果发布前核验签名选择结果与数据集、模型定义及实际模型运行清单一致。v11 使用 v4 纸面模板、v3 境内个人税务账户和 v5 回测配置。v12 延续这些治理输入，改用 paper template v5、四类 paper v4 stores 和共享执行内核，支持滑点、冲击、部分成交、手数/min-buy、参与率、现金裁剪及 projected-NAV 约束。v11/v12 执行时均需 `--paper-tax-review-json`，发行人税务评审必须与纸面及回测绑定完全一致。现有 `feature_preprocessing_binding` 也可以绑定 `feature_preprocessing.v2`，其 passed-only review family 已激活并锚定；生产运行仍需经 `UQ_RUNTIME_MODE=production` 接受的 reviewer key，且当前没有真实 PIT 暴露源:
 
 ```bash
 .venv/bin/uq-research-run \

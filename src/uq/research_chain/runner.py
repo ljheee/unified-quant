@@ -419,7 +419,7 @@ class ResearchChainRunner:
         if plan.request.get("contract_version") in {3, 4}:
             raise ContractError("research request v3/v4 paper-execution runtime is not enabled")
         request_schema = research_request_schema_name(plan.request)
-        if request_schema in {"research_run_request_v2", "research_run_request_v3", "research_run_request_v4", "research_run_request_v5", "research_run_request_v6", "research_run_request_v7", "research_run_request_v8", "research_run_request_v9", "research_run_request_v10", "research_run_request_v11"}:
+        if request_schema in {"research_run_request_v2", "research_run_request_v3", "research_run_request_v4", "research_run_request_v5", "research_run_request_v6", "research_run_request_v7", "research_run_request_v8", "research_run_request_v9", "research_run_request_v10", "research_run_request_v11", "research_run_request_v12"}:
             verify_stage_plan_review(
                 plan.request["stage_plan_review"],
                 stage_plan_sha256=plan.request["stage_plan_sha256"],
@@ -449,7 +449,7 @@ class ResearchChainRunner:
             raise ContractError("research request identity mismatch")
 
     def _verify_selection_request(self, plan: ResolvedExecutionPlan) -> None:
-        if plan.request.get("contract_version") not in {10, 11}:
+        if plan.request.get("contract_version") not in {10, 11, 12}:
             return
         if self.selection_store is None:
             raise ContractError("v10/v11 research runner requires a signed LightGBM selection store")
@@ -592,7 +592,7 @@ class ResearchChainRunner:
         )
         sample_binding = (
             self._binding(plan, "sample_construction")
-            if plan.request.get("contract_version") in {6, 7, 8, 9, 10, 11}
+            if plan.request.get("contract_version") in {6, 7, 8, 9, 10, 11, 12}
             else None
         )
         result = self.dataset_adapter.run(
@@ -702,7 +702,7 @@ class ResearchChainRunner:
             )
         export_manifest, export_snapshot = verified_export
         definition = self._model_definition_for_plan(plan)
-        if plan.request.get("contract_version") in {10, 11}:
+        if plan.request.get("contract_version") in {10, 11, 12}:
             self._verify_selection_request(plan)
             selection = plan.request["selection_credential_binding"]
             if selection["dataset_generation_id"] != dataset_binding.generation_id:
@@ -773,7 +773,7 @@ class ResearchChainRunner:
         )
 
     def _verify_selection_model_lineage(self, plan: ResolvedExecutionPlan) -> None:
-        if plan.request.get("contract_version") not in {10, 11}:
+        if plan.request.get("contract_version") not in {10, 11, 12}:
             return
         self._verify_selection_request(plan)
         selection = plan.request["selection_credential_binding"]
@@ -1778,7 +1778,7 @@ class ResearchChainRunner:
         lineage no longer matches the request.  The inputs are immutable, so one
         re-verification per reconciliation covers every stage readback.
         """
-        if plan.request.get("contract_version") not in {4, 5, 6, 7, 8, 9, 10, 11}:
+        if plan.request.get("contract_version") not in {4, 5, 6, 7, 8, 9, 10, 11, 12}:
             return
         membership_store = getattr(self.dataset_adapter, "membership_store", None)
         trading_calendar = getattr(self.dataset_adapter, "trading_calendar", None)

@@ -21,6 +21,8 @@ from ..execution.stores import (
     ExecutionConfigV2Store, ExecutionResultV2Store, OrderPlanV2Store,
     PaperPortfolioStateV2Store, ExecutionConfigV3Store, ExecutionResultV3Store,
     OrderPlanV3Store, PaperPortfolioStateV3Store,
+    ExecutionConfigV4Store, ExecutionResultV4Store,
+    OrderPlanV4Store, PaperPortfolioStateV4Store,
 )
 from ..execution.market_dataset_publisher import MarketDatasetPublisher
 from ..portfolio.builder import TargetWeightStore
@@ -153,6 +155,7 @@ def _compare_published_paper_backtest_window(
     fill_budget: dict, account_budget: dict,
     target_root: Path | None = None,
     backtest_version: int = 4, tax_review_path: Path | None = None,
+    paper_version: int = 2,
 ) -> dict:
     """Compare one continuous paper result/state pair per backtest decision.
 
@@ -194,7 +197,21 @@ def _compare_published_paper_backtest_window(
         if decision not in sessions or sessions.index(decision) + 1 >= len(sessions):
             raise ContractError("v4 backtest decision has no following execution session")
         expected_pairs.add((sessions[sessions.index(decision) + 1], decision))
-    if backtest_version == 5:
+    if paper_version == 4:
+        if backtest_version != 5 or tax_review_path is None:
+            raise ContractError(
+                "paper execution v4 reconciliation requires v5 backtest and issuer tax review"
+            )
+        common = dict(
+            action_root=action_root,
+            market_root=market_root,
+            tax_review_path=Path(tax_review_path),
+        )
+        results = ExecutionResultV4Store(paper_root, **common)
+        plans = OrderPlanV4Store(paper_root, **common)
+        configs = ExecutionConfigV4Store(paper_root, **common)
+        states = PaperPortfolioStateV4Store(paper_root, **common)
+    elif backtest_version == 5:
         if tax_review_path is None:
             raise ContractError("v5 paper reconciliation requires issuer tax review")
         common = dict(
@@ -211,6 +228,17 @@ def _compare_published_paper_backtest_window(
         plans = OrderPlanV2Store(paper_root, **common)
         configs = ExecutionConfigV2Store(paper_root, **common)
         states = PaperPortfolioStateV2Store(paper_root, **common)
+    # Ancestor verification is recursive and intentionally replays continuous
+    # state. Reading an arbitrary hash-ordered account from the year's midpoint
+    # therefore exhausts the interpreter stack even though every individual
+    # binding is valid. Normalize the caller's pairs to decision-date order so
+    # the bounded read cache can reuse each predecessor once.
+    paper_pairs = sorted(
+        paper_pairs,
+        key=lambda pair: results._read_manifest(
+            pair["execution_result_generation_id"]
+        )[1]["decision_date"],
+    )
     equity = artifacts["equity_curve"].copy()
     equity_dates = session_dates(equity["date"].tolist(), label="v4 backtest equity")
     if equity_dates != sessions:
@@ -301,14 +329,46 @@ def _compare_published_paper_backtest_window(
                     or paper_config["execution_facts_binding"]
                     != config["execution_facts_binding"]):
                 raise ContractError("v5 paper and backtest tax review or facts differ")
+        if paper_version == 4:
+            paper_execution = paper_config["execution_model"]
+            backtest_execution = config["execution_model"]
+            backtest_cost = config["cost_model"]
+            paper_fee = paper_config["fee_policy"]
+            if (
+                paper_execution["volume_participation_cap"]
+                != backtest_execution["volume_participation_cap"]
+                or paper_execution["fill_rate_multiplier"]
+                != backtest_execution["fill_rate_multiplier"]
+                or paper_execution["slippage_bps"]
+                != backtest_cost["slippage_bps"]
+                or paper_execution["impact_model"] != backtest_cost["impact_model"]
+                or paper_fee["buy_commission_rate"] * 10000
+                != backtest_cost["commission_bps"]
+                or paper_fee["sell_commission_rate"] * 10000
+                != backtest_cost["commission_bps"]
+                or paper_fee["sell_stamp_tax_rate"] * 10000
+                != backtest_cost["stamp_duty_bps"]
+                or paper_fee["transfer_fee_rate"] != 0
+                or paper_fee["minimum_commission"]
+                != backtest_cost["minimum_commission_cny"]
+            ):
+                raise ContractError(
+                    "paper execution v4 cost, liquidity or impact semantics differ from backtest"
+                )
         if decision == expected[0]:
             first_config = paper_config
         if first_action is None:
             first_action = result["corporate_action_binding"]
         elif result["corporate_action_binding"] != first_action:
             raise ContractError("v4 paper action panel changes inside the comparison window")
+        comparison_fills = paper_fills
+        if paper_version == 4:
+            comparison_fills = paper_fills.rename(columns={
+                "net_price": "price",
+                "total_fee": "fee_amount",
+            }).copy()
         day_fills = compare_execution_fills(
-            fills, paper_fills, decision_date=decision, execution_date=execution,
+            fills, comparison_fills, decision_date=decision, execution_date=execution,
             budget=fills_policy,
         )
         account = {}
@@ -360,7 +420,7 @@ def _compare_published_paper_backtest_window(
         prior = previous["source_bindings"]["paper_portfolio_state"]
         if (current["paper_state_mode"] != "continuation"
                 or current["source_bindings"]["previous_paper_state"] != {
-                    "family": f"paper_portfolio_state_v{3 if backtest_version == 5 else 2}",
+                    "family": f"paper_portfolio_state_v{paper_version}",
                     "generation_id": prior["generation_id"],
                     "manifest_digest_sha256": prior["manifest_digest_sha256"],
                 }):
@@ -452,5 +512,30 @@ def compare_published_v5_paper_backtest_window(
         paper_action_root=paper_action_root, paper_market_root=paper_market_root,
         fill_budget=fill_budget, account_budget=account_budget,
         target_root=target_root, backtest_version=5,
+        tax_review_path=tax_review_path, paper_version=3,
+    )
+
+
+def compare_published_v5_paper_execution_v4_window(
+    *, backtest_root: Path, backtest_generation: str,
+    paper_root: Path, paper_pairs: list[dict[str, str]],
+    paper_action_root: Path, paper_market_root: Path,
+    tax_review_path: Path,
+    fill_budget: dict, account_budget: dict,
+    target_root: Path | None = None,
+) -> dict:
+    """Compare a v5 backtest with the continuous shared-kernel v4 paper chain."""
+    return _compare_published_paper_backtest_window(
+        backtest_root=backtest_root,
+        backtest_generation=backtest_generation,
+        paper_root=paper_root,
+        paper_pairs=paper_pairs,
+        paper_action_root=paper_action_root,
+        paper_market_root=paper_market_root,
+        fill_budget=fill_budget,
+        account_budget=account_budget,
+        target_root=target_root,
+        backtest_version=5,
         tax_review_path=tax_review_path,
+        paper_version=4,
     )

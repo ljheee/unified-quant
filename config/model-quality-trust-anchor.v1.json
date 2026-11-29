@@ -2,7 +2,7 @@
   "algorithm": "Ed25519",
   "key_id": "model-quality-reviewer-v1-2026-09",
   "public_key_hex": "3b6a27bcceb6a42d62a3a8d02a6f0d73653215771de243a63ac048a18b59da29",
-  "registry_sha256": "af696c766e32dba1d9dcd05b984a27e74ef8670da985949f3dbab6da0e556a62",
+  "registry_sha256": "a0b117b402c0625cc8425b3d717aa184f5c33f1d434acbf6c37712474f575240",
   "status": "active",
   "trust_anchor_version": 1
 }

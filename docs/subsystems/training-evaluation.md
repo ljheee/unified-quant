@@ -1,6 +1,6 @@
 # Training Evaluation Diagnostics
 
-> Current behavior reference. Last checked: `2026-11-29` for the v3 neutralized prediction pair, costed continuous accounts, benchmark comparisons, NAV attribution and coverage-first exposure selection against the worktree based on HEAD `e4b673186929a56bfa6235f809199f2403ed1357`. Earlier paths retain their recorded verification; live-source and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-29` for the v3 neutralized prediction pair, costed continuous accounts, listwise benchmark panels and the shared-kernel paper v4/v5 reconciliation against the worktree based on HEAD `604f8e8e4aa3a7c3ef2dbf92a9efd976e828139a`. Earlier paths retain their recorded verification; live-source, independent approval and release certification remain separate.
 
 This subsystem adds recomputable research diagnostics and a fixed walk-forward
 protocol for the trading-grade training plan. Its metric readers consume
@@ -72,13 +72,15 @@ order gate. This is additional evidence, not a production approval.
 - `scripts/reconcile_paper_backtest.py`, `evaluation/paper_reconciliation.py`,
   `evaluation/paper_v4_reconciliation.py`: one-session or complete-window
   paper/v3 fill differences under an explicit five-part budget; v2-paper/v4
-  and v3-paper/v5 backtest account differences use owning readers and separate
-  five- or ten-field balance budgets. The v5 report additionally compares
+  and v3/v4-paper/v5 backtest account differences use owning readers and separate
+  five- or ten-field balance budgets. `--paper-execution-version 4` selects the
+  shared-kernel paper stores. The v5 report additionally compares
   sale-day tax accrual, next-session debit, tax payable, spendable cash and cumulative tax against the verified
   backtest tax ledger. It requires the same issuer review, execution facts,
   governed bars, event terms and target weights, and rechecks consecutive
   paper state bindings. `--account-version 5` and
-  `--paper-tax-review-json` select this route; the v4 CLI default is retained.
+  `--paper-tax-review-json` select this route; v2 paper remains the default for
+  the v4 account route, and v3 paper remains the default for v5.
   Differences are deterministic simulation diagnostics, not quality approval.
 - `scripts/evaluate_portfolio_exposures.py`, `evaluation/exposures.py`:
   read-only actual-holdings concentration, industry and prior-turnover
@@ -604,16 +606,21 @@ execution day's fills and the five account balances, plus maximum account
 gaps. A numeric budget pass is only a deterministic simulation diagnostic;
 the comparator checks that paper bars name the backtest's exact canonical
 generation/checksum per session, but it does not equate fee and fill models.
-The paper planner reserves explicit fees while the backtest clips at execution;
-paper fills are all-or-none while the backtest supports liquidity clipping and
-impact/slippage. Their quantity and account differences therefore remain in the
-report even when price sources and maximum execution-price differences are
-small. Historical PIT quality still requires separate evidence.
+Legacy v2 paper reserves explicit fees and fills all-or-none, while the
+backtest clips at execution and supports liquidity/impact; those differences
+remain explicit in the report. Historical PIT quality still requires separate
+evidence.
 
 `--account-version 5` selects the v3 paper stores, the v5 tax ledger and ten
 account budgets. It requires the same tax-review binding, execution-facts
 binding and corporate-action model as the backtest and reports cumulative tax,
 sale-day accrual, next-session debit and spendable cash alongside NAV fields.
+Add `--paper-execution-version 4` to select the shared-kernel v4 stores. V4
+plans from decision-close NAV before execution-day action settlement, executes
+at the next open through the same fee, slippage, impact, participation, partial
+fill and cash-clipping arithmetic as the backtest, and binds four independent
+owning stores. This route can use zero order, quantity and price budgets; only
+cent-scale aggregate fee/account fields retain a numerical tolerance.
 `--read-cache` is an opt-in process-local optimization that validates each
 immutable record once, indexes generation paths once plus new publications,
 and keeps tax-review revisions in the cache key. It does not relax tamper,
@@ -621,11 +628,12 @@ lineage, signature or account checks.
 
 ```sh
 .venv/bin/python scripts/reconcile_paper_backtest.py \
-  --backtest-root <v4-backtest-store> --backtest-generation <v4-result-id> \
-  --paper-root <v2-paper-store> --paper-pairs-json <result-state-pairs.json> \
+  --backtest-root <v5-backtest-store> --backtest-generation <result-id> \
+  --paper-root <paper-store> --paper-pairs-json <result-state-pairs.json> \
   --paper-action-root <action-store> --paper-market-root <market-store> \
   --target-root <target-store> --budget-json <fill-budget.json> \
-  --account-budget-json <account-budget.json>
+  --account-budget-json <account-budget.json> --account-version 5 \
+  --paper-execution-version 4 --paper-tax-review-json <tax-review.json>
 ```
 
 ## Comparable Backtest Inputs
@@ -1196,6 +1204,12 @@ OOS date, publishes a backtest and verifies the full owning read path and retry.
 It is a short synthetic single-fold integration, not a one-year or multi-fold
 real-data experiment. Isolated in-memory mutations of purge, coverage and retry
 guards make their respective regression tests fail.
+
+The 2026-11-29 shared-kernel worktree additionally passed targeted v4
+owning-store, request-v12, walk-forward preflight and v5 reconciliation tests.
+Full local suites passed `2135 passed, 44 skipped, 389 warnings` and
+`2178 passed, 1 skipped, 454 warnings`. The 244-decision paper result remains a
+test-key deterministic diagnostic, not a one-year independent quality result.
 
 ## Unknowns and Pending Confirmation
 

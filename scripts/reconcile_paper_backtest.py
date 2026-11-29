@@ -14,6 +14,7 @@ from uq.evaluation.paper_read_cache import install_paper_read_caches
 from uq.evaluation.paper_v4_reconciliation import (
     compare_published_v4_paper_backtest_window,
     compare_published_v5_paper_backtest_window,
+    compare_published_v5_paper_execution_v4_window,
 )
 
 def main(argv: list[str] | None = None) -> int:
@@ -37,6 +38,9 @@ def main(argv: list[str] | None = None) -> int:
                         help='account comparison version for --paper-pairs-json')
     parser.add_argument('--paper-tax-review-json', type=Path,
                         help='issuer review document required for v5 account comparison')
+    parser.add_argument('--paper-execution-version', type=int, choices=(2, 3, 4),
+                        default=None,
+                        help='owning paper chain version for --paper-pairs-json; defaults by account version')
     parser.add_argument('--read-cache', action='store_true',
                         help='cache each immutable paper record after one full validation')
     args = parser.parse_args(argv)
@@ -53,6 +57,11 @@ def main(argv: list[str] | None = None) -> int:
                     or args.account_budget_json is None):
                 raise ContractError('v4 comparison requires paper action/market roots and account budget')
             pairs = json.loads(args.paper_pairs_json.read_text(encoding='utf-8'))
+            paper_execution_version = (
+                args.paper_execution_version
+                if args.paper_execution_version is not None
+                else (3 if args.account_version == 5 else 2)
+            )
             account_budget = json.loads(args.account_budget_json.read_text(encoding='utf-8'))
             account_inputs = dict(
                 backtest_root=args.backtest_root,
@@ -63,13 +72,23 @@ def main(argv: list[str] | None = None) -> int:
                 target_root=args.target_root, fill_budget=budget,
                 account_budget=account_budget,
             )
-            if args.account_version == 5:
+            if args.account_version == 5 and paper_execution_version == 4:
+                if args.paper_tax_review_json is None:
+                    raise ContractError('v5 comparison requires --paper-tax-review-json')
+                report = compare_published_v5_paper_execution_v4_window(
+                    **account_inputs, tax_review_path=args.paper_tax_review_json,
+                )
+            elif args.account_version == 5:
+                if paper_execution_version != 3:
+                    raise ContractError('v5 account comparison requires paper execution v3 or v4')
                 if args.paper_tax_review_json is None:
                     raise ContractError('v5 comparison requires --paper-tax-review-json')
                 report = compare_published_v5_paper_backtest_window(
                     **account_inputs, tax_review_path=args.paper_tax_review_json,
                 )
             else:
+                if paper_execution_version != 2:
+                    raise ContractError('v4 account comparison requires paper execution v2')
                 report = compare_published_v4_paper_backtest_window(**account_inputs)
         elif args.paper_generations_json is not None:
             generations = json.loads(args.paper_generations_json.read_text(encoding='utf-8'))

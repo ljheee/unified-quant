@@ -1,0 +1,922 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unified-quant.local/schemas/contracts/execution_config.v3.json",
+  "title": "Execution Config v4 with shared execution kernel",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "contract_version",
+    "schema_version",
+    "execution_id",
+    "mode",
+    "state_mode",
+    "market",
+    "decision_date",
+    "execution_date",
+    "target_weights_binding",
+    "input_state_binding",
+    "initial_state",
+    "market_data_binding",
+    "execution_market_binding",
+    "calendar_binding",
+    "suspension_binding",
+    "corporate_action_binding",
+    "action_calendar_binding",
+    "execution_facts_binding",
+    "corporate_action_model",
+    "risk_decision_binding",
+    "lot_size",
+    "fee_policy",
+    "price_policy",
+    "quantity_policy",
+    "data_delay_policy",
+    "data_delay_reason",
+    "serialization_profiles",
+    "run_id",
+    "created_at",
+    "quality_report_checksum_sha256",
+    "manifest_digest_sha256",
+    "generation_id",
+    "dividend_tax_review_binding",
+    "dividend_tax_account_model",
+    "execution_model"
+  ],
+  "properties": {
+    "contract_version": {
+      "const": 4
+    },
+    "schema_version": {
+      "const": "4.0.0"
+    },
+    "execution_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+      "not": {
+        "enum": [
+          ".",
+          ".."
+        ]
+      }
+    },
+    "mode": {
+      "const": "paper"
+    },
+    "state_mode": {
+      "enum": [
+        "initial",
+        "continuation"
+      ]
+    },
+    "market": {
+      "const": "cn_a"
+    },
+    "decision_date": {
+      "$ref": "#/$defs/date"
+    },
+    "execution_date": {
+      "$ref": "#/$defs/date"
+    },
+    "target_weights_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "family",
+        "generation_id",
+        "manifest_digest_sha256"
+      ],
+      "properties": {
+        "family": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{2,63}$"
+        },
+        "generation_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "manifest_digest_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "input_state_binding": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "family",
+            "generation_id",
+            "manifest_digest_sha256",
+            "as_of_date"
+          ],
+          "properties": {
+            "family": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{2,63}$"
+            },
+            "generation_id": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "manifest_digest_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            },
+            "as_of_date": {
+              "$ref": "#/$defs/date"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "initial_state": {
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "holdings",
+            "cash",
+            "valuation_price_basis",
+            "provenance_sha256"
+          ],
+          "properties": {
+            "holdings": {
+              "type": "array",
+              "minItems": 0,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "instrument",
+                  "quantity",
+                  "average_cost",
+                  "buy_locked_quantity",
+                  "sellable_quantity"
+                ],
+                "properties": {
+                  "instrument": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9._-]{1,64}$"
+                  },
+                  "quantity": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "average_cost": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "buy_locked_quantity": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "sellable_quantity": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
+              "maxItems": 0
+            },
+            "cash": {
+              "type": "number",
+              "minimum": 0
+            },
+            "valuation_price_basis": {
+              "enum": [
+                "decision_close_estimate",
+                "execution_open_replay"
+              ]
+            },
+            "provenance_sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$"
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "market_data_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dataset_family",
+        "schema_version",
+        "generation_id",
+        "manifest_digest_sha256",
+        "visibility_timestamp",
+        "price_basis",
+        "required_columns"
+      ],
+      "properties": {
+        "dataset_family": {
+          "const": "bars_daily_v2"
+        },
+        "schema_version": {
+          "const": "v2"
+        },
+        "generation_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "manifest_digest_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "visibility_timestamp": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "price_basis": {
+          "const": "decision_close_estimate"
+        },
+        "required_columns": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "open",
+              "high",
+              "low",
+              "close",
+              "volume",
+              "status",
+              "limit_up",
+              "limit_down"
+            ]
+          }
+        }
+      }
+    },
+    "execution_market_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dataset_family",
+        "schema_version",
+        "generation_id",
+        "manifest_digest_sha256",
+        "visibility_timestamp",
+        "price_basis",
+        "required_columns"
+      ],
+      "properties": {
+        "dataset_family": {
+          "const": "bars_daily_v2"
+        },
+        "schema_version": {
+          "const": "v2"
+        },
+        "generation_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "manifest_digest_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "visibility_timestamp": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "price_basis": {
+          "const": "decision_close_estimate"
+        },
+        "required_columns": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "enum": [
+              "open",
+              "high",
+              "low",
+              "close",
+              "volume",
+              "status",
+              "limit_up",
+              "limit_down"
+            ]
+          }
+        }
+      }
+    },
+    "calendar_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "family",
+        "generation_id",
+        "manifest_digest_sha256"
+      ],
+      "properties": {
+        "family": {
+          "const": "trading_calendar_v1"
+        },
+        "generation_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "manifest_digest_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "suspension_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "family",
+        "generation_id",
+        "manifest_digest_sha256"
+      ],
+      "properties": {
+        "family": {
+          "const": "suspension_snapshot_v1"
+        },
+        "generation_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "manifest_digest_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "corporate_action_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dataset_generation_id",
+        "data_checksum_sha256",
+        "dataset_type"
+      ],
+      "properties": {
+        "dataset_generation_id": {
+          "$ref": "#/$defs/sha256"
+        },
+        "data_checksum_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "dataset_type": {
+          "const": "corporate_action_events"
+        }
+      }
+    },
+    "risk_decision_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "family",
+        "generation_id",
+        "manifest_digest_sha256"
+      ],
+      "properties": {
+        "family": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{2,63}$"
+        },
+        "generation_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "manifest_digest_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "lot_size": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "fee_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "buy_commission_rate",
+        "sell_commission_rate",
+        "sell_stamp_tax_rate",
+        "transfer_fee_rate",
+        "minimum_commission",
+        "currency_precision"
+      ],
+      "properties": {
+        "buy_commission_rate": {
+          "type": "number",
+          "minimum": 0
+        },
+        "sell_commission_rate": {
+          "type": "number",
+          "minimum": 0
+        },
+        "sell_stamp_tax_rate": {
+          "type": "number",
+          "minimum": 0
+        },
+        "transfer_fee_rate": {
+          "type": "number",
+          "minimum": 0
+        },
+        "minimum_commission": {
+          "type": "number",
+          "minimum": 0
+        },
+        "currency_precision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 8
+        }
+      }
+    },
+    "price_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "order_pricing_basis",
+        "limit_tolerance_absolute",
+        "limit_tolerance_relative",
+        "execution_window"
+      ],
+      "properties": {
+        "order_pricing_basis": {
+          "const": "execution_open_replay"
+        },
+        "limit_tolerance_absolute": {
+          "type": "number",
+          "minimum": 0
+        },
+        "limit_tolerance_relative": {
+          "type": "number",
+          "minimum": 0
+        },
+        "execution_window": {
+          "enum": [
+            "open"
+          ]
+        }
+      }
+    },
+    "quantity_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sell_before_buy",
+        "enforce_t1",
+        "board_lot",
+        "minimum_order_quantity",
+        "minimum_holding_rule",
+        "insufficient_cash_policy",
+        "partial_fills"
+      ],
+      "properties": {
+        "sell_before_buy": {
+          "const": true
+        },
+        "enforce_t1": {
+          "const": true
+        },
+        "board_lot": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "minimum_order_quantity": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "minimum_holding_rule": {
+          "enum": [
+            "preserve_one_lot",
+            "allow_zero"
+          ]
+        },
+        "insufficient_cash_policy": {
+          "enum": [
+            "reject",
+            "round_down_to_lot"
+          ]
+        },
+        "partial_fills": {
+          "const": true
+        }
+      }
+    },
+    "data_delay_policy": {
+      "enum": [
+        "none",
+        "delayed_replay",
+        "synthetic"
+      ]
+    },
+    "data_delay_reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "serialization_profiles": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "manifest",
+        "payload"
+      ],
+      "properties": {
+        "manifest": {
+          "const": "json-canonical-v1"
+        },
+        "payload": {
+          "const": "parquet-v1"
+        }
+      }
+    },
+    "run_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "quality_report_checksum_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "manifest_digest_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "generation_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "corporate_action_model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "entitlement_rule",
+        "ex_date_receivables",
+        "cash_settlement",
+        "stock_settlement",
+        "fractional_stock_entitlement",
+        "rights_issue",
+        "cash_amount_basis"
+      ],
+      "properties": {
+        "entitlement_rule": {
+          "const": "record_date_end_of_session_shares"
+        },
+        "ex_date_receivables": {
+          "const": "included_in_nav_not_available_for_orders"
+        },
+        "cash_settlement": {
+          "const": "spendable_on_pay_date_session"
+        },
+        "stock_settlement": {
+          "const": "included_in_nav_on_ex_date_and_sellable_from_session_after_div_listdate"
+        },
+        "fractional_stock_entitlement": {
+          "const": "reject"
+        },
+        "rights_issue": {
+          "const": "reviewed_complete_window_exclusion_list_required"
+        },
+        "cash_amount_basis": {
+          "const": "issuer_reviewed_gross"
+        }
+      }
+    },
+    "action_calendar_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dataset_generation_id",
+        "data_checksum_sha256",
+        "dataset_type"
+      ],
+      "properties": {
+        "dataset_generation_id": {
+          "$ref": "#/$defs/sha256"
+        },
+        "data_checksum_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "dataset_type": {
+          "const": "calendar"
+        }
+      }
+    },
+    "execution_facts_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "generation_id",
+        "manifest_digest_sha256",
+        "data_checksum_sha256",
+        "logical_checksum_sha256"
+      ],
+      "properties": {
+        "generation_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "manifest_digest_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "data_checksum_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "logical_checksum_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "dividend_tax_review_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "account_class",
+        "review_version",
+        "review_sha256",
+        "event_panel_generation_id",
+        "event_panel_checksum_sha256"
+      ],
+      "properties": {
+        "account_class": {
+          "const": "domestic_individual_ordinary_a_share"
+        },
+        "review_version": {
+          "const": 1
+        },
+        "review_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "event_panel_generation_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "event_panel_checksum_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "dividend_tax_account_model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "account_class",
+        "tax_payable_rule",
+        "cash_debit_rule",
+        "spendable_cash_rule"
+      ],
+      "properties": {
+        "account_class": {
+          "const": "domestic_individual_ordinary_a_share"
+        },
+        "tax_payable_rule": {
+          "const": "sale_day_end_of_session"
+        },
+        "cash_debit_rule": {
+          "const": "next_session_before_orders"
+        },
+        "spendable_cash_rule": {
+          "const": "reserve_accrued_tax_on_sale_day"
+        }
+      }
+    },
+    "execution_model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "execution_price_basis",
+        "sell_before_buy",
+        "cash_clipping",
+        "volume_participation_cap",
+        "fill_rate_multiplier",
+        "slippage_bps",
+        "impact_model",
+        "projected_nav_constraints"
+      ],
+      "properties": {
+        "execution_price_basis": {
+          "const": "execution_open_replay"
+        },
+        "sell_before_buy": {
+          "const": true
+        },
+        "cash_clipping": {
+          "const": "round_down_to_lot"
+        },
+        "volume_participation_cap": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "fill_rate_multiplier": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "slippage_bps": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 9999
+        },
+        "impact_model": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "type",
+            "coefficient_bps",
+            "maximum_bps"
+          ],
+          "properties": {
+            "type": {
+              "enum": [
+                "linear",
+                "square_root"
+              ]
+            },
+            "coefficient_bps": {
+              "type": "number",
+              "minimum": 0
+            },
+            "maximum_bps": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 9999
+            }
+          }
+        },
+        "projected_nav_constraints": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "max_single_weight",
+            "max_industry_weight",
+            "cash_reserve"
+          ],
+          "properties": {
+            "max_single_weight": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            },
+            "max_industry_weight": {
+              "oneOf": [
+                {
+                  "type": "number",
+                  "exclusiveMinimum": 0,
+                  "maximum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "cash_reserve": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          }
+        }
+      },
+      "$comment": "Exact execution semantics shared by v4 paper replay and backtest kernel."
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "uuid": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "date": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "date_time": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "path_segment": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+      "not": {
+        "enum": [
+          ".",
+          ".."
+        ]
+      }
+    },
+    "binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "family",
+        "generation_id",
+        "manifest_digest_sha256"
+      ],
+      "properties": {
+        "family": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{2,63}$"
+        },
+        "generation_id": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "manifest_digest_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "as_of_date": {
+          "$ref": "#/$defs/date"
+        }
+      }
+    },
+    "producer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "producer_code_fingerprint",
+        "run_id",
+        "created_at"
+      ],
+      "properties": {
+        "producer_code_fingerprint": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "run_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "state_mode": {
+            "const": "continuation"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "input_state_binding": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "input_state_binding"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "state_mode": {
+            "const": "initial"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "input_state_binding": {
+            "type": "null"
+          },
+          "initial_state": {
+            "type": "object"
+          }
+        },
+        "required": [
+          "initial_state"
+        ]
+      }
+    }
+  ]
+}

@@ -15,6 +15,7 @@ from .engine import PaperExecutionEngine
 from .planner import PaperOrderPlanner
 from .paper_tax_book import PaperDomesticIndividualTaxBook
 from .state import PaperPortfolioStateBuilder
+from .v4_kernel import PaperExecutionKernelV4
 from .v4_valuation import PaperV4Valuation, value_paper_v4_close
 
 _ZERO_HASH = "0" * 64
@@ -64,7 +65,10 @@ class PaperV4SessionDraft:
             raise ContractError("v4 paper state draft NAV differs from published result")
         manifest = {
             "contract_version": self.config["contract_version"],
-            "schema_version": "1.0.0",
+            "schema_version": (
+                "4.0.0"
+                if self.config["contract_version"] == 4 else "1.0.0"
+            ),
             "execution_id": self.config["execution_id"],
             "state_date": self.config["execution_date"],
             "state_mode": self.config["state_mode"],
@@ -108,7 +112,9 @@ class PaperV4SessionDraft:
             "manifest_digest_sha256": _ZERO_HASH,
             "generation_id": _ZERO_HASH,
         }
-        if self.config["contract_version"] == 3:
+        if self.config["contract_version"] == 4:
+            manifest["execution_model"] = dict(self.config["execution_model"])
+        if self.config["contract_version"] in {3, 4}:
             if self.tax_snapshot is None or self.tax_ledger is None:
                 raise ContractError("v3 paper state draft requires closed tax evidence")
             manifest.update({
@@ -158,12 +164,12 @@ def prepare_v4_paper_opening(
     engine = PaperExecutionEngine()
     engine._validate_config(config)
     action = config["corporate_action_binding"]
-    if (config["contract_version"] not in {2, 3}
+    if (config["contract_version"] not in {2, 3, 4}
             or action_book.panel_generation_id != action["dataset_generation_id"]
             or action_book.panel_checksum_sha256 != action["data_checksum_sha256"]):
         raise ContractError("paper opening requires its bound action panel")
     tax_book = (PaperDomesticIndividualTaxBook(action_book)
-                if config["contract_version"] == 3 else None)
+                if config["contract_version"] in {3, 4} else None)
     dates = action_book.trading_dates
     if (config["decision_date"] not in dates or config["execution_date"] not in dates
             or dates.index(config["execution_date"])
@@ -240,10 +246,230 @@ def prepare_v4_paper_opening(
     )
 
 
+def _kernel_plan_manifest(
+    config: Mapping[str, Any],
+    frame: pd.DataFrame,
+) -> dict[str, Any]:
+    return {
+        "contract_version": 4,
+        "schema_version": "4.0.0",
+        "execution_id": config["execution_id"],
+        "state_mode": config["state_mode"],
+        "execution_config_generation_id": config["generation_id"],
+        "decision_date": config["decision_date"],
+        "execution_date": config["execution_date"],
+        "data_file": "data.parquet",
+        "data_checksum_sha256": _ZERO_HASH,
+        "columns": PaperExecutionKernelV4.PLAN_COLUMNS,
+        "dtypes": PaperExecutionKernelV4.PLAN_DTYPES,
+        "row_count": int(len(frame)),
+        "key_uniqueness": ["plan_sequence"],
+        "logical_fingerprint": sha256_json(
+            frame.sort_values("plan_sequence", kind="mergesort").to_dict(
+                orient="records"
+            )
+        ),
+        "serialization_profile_id": "parquet-v1",
+        "target_weights_binding": dict(config["target_weights_binding"]),
+        "input_state_binding": config["input_state_binding"],
+        "initial_state_provenance_sha256": (
+            config["initial_state"]["provenance_sha256"]
+            if config["state_mode"] == "initial" else None
+        ),
+        "market_data_binding": _bar_binding(config, "market_data_binding"),
+        "execution_market_binding": _bar_binding(config, "execution_market_binding"),
+        "calendar_binding": dict(config["calendar_binding"]),
+        "suspension_binding": dict(config["suspension_binding"]),
+        "corporate_action_binding": dict(config["corporate_action_binding"]),
+        "action_calendar_binding": dict(config["action_calendar_binding"]),
+        "execution_facts_binding": dict(config["execution_facts_binding"]),
+        "corporate_action_model": dict(config["corporate_action_model"]),
+        "execution_model": dict(config["execution_model"]),
+        "risk_decision_binding": dict(config["risk_decision_binding"]),
+        "ordered_cash_residual_sequence": [
+            int(row["plan_sequence"])
+            for row in frame.to_dict("records")
+            if row["side"] == "buy"
+        ],
+        "run_id": config["run_id"],
+        "created_at": config["created_at"],
+        "quality_report_checksum_sha256": _ZERO_HASH,
+        "manifest_digest_sha256": _ZERO_HASH,
+        "generation_id": _ZERO_HASH,
+    }
+
+
+def _build_kernel_paper_session(
+    config: Mapping[str, Any],
+    plan_manifest: Mapping[str, Any],
+    plan_frame: pd.DataFrame,
+    target_weights: pd.DataFrame,
+    action_book: PaperCorporateActionBook,
+    decision_prices: Mapping[str, Mapping[str, Any]],
+    decision_market: Mapping[str, Mapping[str, Any]],
+    execution_market: Mapping[str, Mapping[str, Any]],
+    execution_facts: Mapping[str, Mapping[str, Any]],
+    *,
+    suspended: set[str],
+    previous_state_manifest: Mapping[str, Any] | None,
+    previous_state_frame: pd.DataFrame | None,
+) -> PaperV4SessionDraft:
+    opening = prepare_v4_paper_opening(
+        config,
+        action_book,
+        previous_state_manifest=previous_state_manifest,
+        previous_state_frame=previous_state_frame,
+        decision_prices=decision_prices,
+    )
+    kernel = PaperExecutionKernelV4()
+    result_frame, transition_events, closing_cash = kernel.execute(
+        config,
+        plan_frame,
+        holdings=opening.settled_holdings,
+        opening_cash=opening.settled_cash,
+        decision_market=decision_market,
+        execution_market=execution_market,
+        execution_facts=execution_facts,
+        suspended=(
+            set(suspended)
+            | set(action_book.schedule["excluded_instruments"])
+        ),
+    )
+    if closing_cash < -1e-9:
+        raise ContractError("v4 paper fills create negative available cash")
+    engine = PaperExecutionEngine()
+    holdings = engine._closing_holdings(
+        {
+            str(row["instrument"]): row
+            for row in opening.settled_holdings
+        },
+        transition_events,
+        same_session_prior_state=True,
+    )
+    quantities = {
+        name: int(row["quantity"]) for name, row in holdings.items()
+    }
+    close = action_book.close_session(config["execution_date"], quantities)
+    tax_close = opening.tax_book.close_session(
+        config["execution_date"],
+        closing_holdings=quantities,
+    )
+    valuation = value_paper_v4_close(
+        day=config["execution_date"],
+        holdings=holdings,
+        book=action_book,
+        market=execution_market,
+        facts=execution_facts,
+        previous_prices=opening.previous_prices,
+    )
+    state_rows = [{
+        "instrument": name,
+        "quantity": int(row["quantity"]),
+        "average_cost": float(row["average_cost"]),
+        "buy_locked_quantity": int(row["buy_locked_quantity"]),
+        "sellable_quantity": (
+            int(row["quantity"]) - int(row["buy_locked_quantity"])
+        ),
+        "market_value": int(row["quantity"]) * valuation.prices[name],
+    } for name, row in sorted(holdings.items())]
+    state_frame = pd.DataFrame(
+        state_rows, columns=PaperPortfolioStateBuilder.COLUMNS,
+    ).astype(PaperPortfolioStateBuilder.DTYPES)
+    aggregate = kernel.aggregate_reconciliation(
+        target_weights,
+        plan_frame,
+        result_frame,
+        opening.input_holdings,
+    )
+    nav = (
+        closing_cash
+        + math.fsum(action_book.cash_receivables.values())
+        + valuation.stock_receivable_value_cny
+        + valuation.holdings_value_cny
+        - float(tax_close["tax_payable_cny"])
+    )
+    manifest = {
+        "contract_version": 4,
+        "schema_version": "4.0.0",
+        "execution_id": config["execution_id"],
+        "state_mode": config["state_mode"],
+        "decision_date": config["decision_date"],
+        "execution_date": config["execution_date"],
+        "order_plan_generation_id": plan_manifest["generation_id"],
+        "data_file": "data.parquet",
+        "data_checksum_sha256": _ZERO_HASH,
+        "columns": PaperExecutionKernelV4.RESULT_COLUMNS,
+        "dtypes": PaperExecutionKernelV4.RESULT_DTYPES,
+        "row_count": int(len(result_frame)),
+        "key_uniqueness": ["plan_sequence"],
+        "logical_fingerprint": sha256_json(
+            engine._canonical_records(result_frame)
+        ),
+        "serialization_profile_id": "parquet-v1",
+        "target_weights_binding": dict(config["target_weights_binding"]),
+        "input_state_binding": config["input_state_binding"],
+        "initial_state_provenance_sha256": (
+            config["initial_state"]["provenance_sha256"]
+            if config["state_mode"] == "initial" else None
+        ),
+        "market_data_binding": _bar_binding(config, "market_data_binding"),
+        "execution_market_binding": _bar_binding(config, "execution_market_binding"),
+        "calendar_binding": dict(config["calendar_binding"]),
+        "suspension_binding": dict(config["suspension_binding"]),
+        "corporate_action_binding": dict(config["corporate_action_binding"]),
+        "action_calendar_binding": dict(config["action_calendar_binding"]),
+        "execution_facts_binding": dict(config["execution_facts_binding"]),
+        "corporate_action_model": dict(config["corporate_action_model"]),
+        "execution_model": dict(config["execution_model"]),
+        "risk_decision_binding": dict(config["risk_decision_binding"]),
+        "aggregate_reconciliation": aggregate,
+        "reconciliation_tolerance": 1e-6,
+        "opening_cash": opening.settled_cash,
+        "closing_cash": closing_cash,
+        "opening_portfolio_value": opening.opening_nav,
+        "closing_portfolio_value": nav,
+        "run_id": config["run_id"],
+        "created_at": config["created_at"],
+        "quality_report_checksum_sha256": _ZERO_HASH,
+        "manifest_digest_sha256": _ZERO_HASH,
+        "generation_id": _ZERO_HASH,
+    }
+    manifest.update({
+        "dividend_tax_review_binding": dict(config["dividend_tax_review_binding"]),
+        "dividend_tax_account_model": dict(config["dividend_tax_account_model"]),
+        "opening_tax_debit_cny": opening.tax_debited_cny,
+        "sale_day_tax_accrual_cny": math.fsum(
+            float(row["tax_cny"]) for row in tax_close["ledger"]
+        ),
+        "closing_tax_payable_cny": tax_close["tax_payable_cny"],
+        "total_dividend_tax_cny": tax_close["total_dividend_tax_cny"],
+    })
+    manifest["generation_id"], manifest["manifest_digest_sha256"] = paper_execution_identities(
+        manifest, schema_name="execution_result"
+    )
+    ModelContractLoader.validate("execution_result", manifest)
+    return PaperV4SessionDraft(
+        config=dict(config),
+        result_frame=result_frame,
+        result_manifest=manifest,
+        state_frame=state_frame,
+        action_snapshot=close["snapshot"],
+        action_ledger=opening.settlement_ledger + close["ledger"],
+        valuation=valuation,
+        closing_cash=closing_cash,
+        tax_snapshot=tax_close["snapshot"],
+        tax_ledger=opening.tax_ledger + tax_close["ledger"],
+        tax_payable_cny=float(tax_close["tax_payable_cny"]),
+        total_dividend_tax_cny=float(tax_close["total_dividend_tax_cny"]),
+    )
+
+
 def build_v4_order_plan(
     config: Mapping[str, Any], target_weights: pd.DataFrame,
     action_book: PaperCorporateActionBook,
     decision_prices: Mapping[str, Mapping[str, Any]], *,
+    decision_market: Mapping[str, Mapping[str, Any]] | None = None,
+    execution_market: Mapping[str, Mapping[str, Any]] | None = None,
     previous_state_manifest: Mapping[str, Any] | None = None,
     previous_state_frame: pd.DataFrame | None = None,
     execution_facts: Mapping[str, Mapping[str, Any]] | None = None,
@@ -253,6 +479,33 @@ def build_v4_order_plan(
         config, action_book, previous_state_manifest=previous_state_manifest,
         previous_state_frame=previous_state_frame, decision_prices=decision_prices,
     )
+    if config["contract_version"] == 4:
+        if execution_facts is None or execution_market is None:
+            raise ContractError("v4 paper planning requires execution bars and facts")
+        if decision_market is None:
+            decision_market = decision_prices
+        frame = PaperExecutionKernelV4().plan(
+            config,
+            target_weights,
+            holdings=opening.settled_holdings,
+            opening_cash=opening.settled_cash,
+            decision_nav=opening.opening_nav,
+            decision_prices=decision_prices,
+            decision_market=decision_market,
+            execution_market=execution_market,
+            execution_facts=execution_facts,
+        )
+        manifest = _kernel_plan_manifest(config, frame)
+        manifest.update({
+            "dividend_tax_review_binding": dict(config["dividend_tax_review_binding"]),
+            "dividend_tax_account_model": dict(config["dividend_tax_account_model"]),
+            "opening_tax_debit_cny": opening.tax_debited_cny,
+        })
+        manifest["generation_id"], manifest["manifest_digest_sha256"] = paper_execution_identities(
+            manifest, schema_name="order_plan"
+        )
+        ModelContractLoader.validate("order_plan", manifest)
+        return manifest, frame
     frame, residual = PaperOrderPlanner().plan(
         config, target_weights,
         None if config["state_mode"] == "initial" else opening.input_holdings,
@@ -301,7 +554,7 @@ def build_v4_order_plan(
         "manifest_digest_sha256": _ZERO_HASH,
         "generation_id": _ZERO_HASH,
     }
-    if config["contract_version"] == 3:
+    if config["contract_version"] in {3, 4}:
         manifest.update({
             "dividend_tax_review_binding": dict(config["dividend_tax_review_binding"]),
             "dividend_tax_account_model": dict(config["dividend_tax_account_model"]),
@@ -321,7 +574,9 @@ def build_v4_paper_session(
     decision_prices: Mapping[str, Mapping[str, Any]],
     execution_market: Mapping[str, Mapping[str, Any]],
     execution_facts: Mapping[str, Mapping[str, Any]],
-    *, suspended: set[str],
+    *,
+    decision_market: Mapping[str, Mapping[str, Any]] | None = None,
+    suspended: set[str],
     previous_state_manifest: Mapping[str, Any] | None = None,
     previous_state_frame: pd.DataFrame | None = None,
 ) -> PaperV4SessionDraft:
@@ -332,9 +587,27 @@ def build_v4_paper_session(
     This builder never signs a quality decision or reads a vendor directly.
     """
     engine = PaperExecutionEngine()
-    if (config["contract_version"] not in {2, 3}
+    if (config["contract_version"] not in {2, 3, 4}
             or plan_manifest["contract_version"] != config["contract_version"]):
-        raise ContractError("paper session requires matching v2 or v3 config and plan")
+        raise ContractError("paper session requires matching v2-v4 config and plan")
+    if config["contract_version"] == 4:
+        if decision_market is None:
+            raise ContractError("v4 paper session requires the decision market bars")
+        ModelContractLoader.validate("order_plan", dict(plan_manifest))
+        return _build_kernel_paper_session(
+            config,
+            plan_manifest,
+            plan_frame,
+            target_weights,
+            action_book,
+            decision_prices,
+            decision_market,
+            execution_market,
+            execution_facts,
+            suspended=suspended,
+            previous_state_manifest=previous_state_manifest,
+            previous_state_frame=previous_state_frame,
+        )
     engine._validate_target_weights(target_weights)
     opening = prepare_v4_paper_opening(
         config, action_book, previous_state_manifest=previous_state_manifest,

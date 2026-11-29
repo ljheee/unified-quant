@@ -51,7 +51,11 @@
         "execution_config_v3",
         "order_plan_v3",
         "execution_result_v3",
-        "paper_portfolio_state_v3"
+        "paper_portfolio_state_v3",
+        "execution_config_v4",
+        "order_plan_v4",
+        "execution_result_v4",
+        "paper_portfolio_state_v4"
       ]
     },
     "subject_generation_id": {
