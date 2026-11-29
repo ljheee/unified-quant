@@ -63,7 +63,7 @@
     },
     {
       "path": "cr.md",
-      "sha256": "d77a5187c0fce62f6bd45e19c1f5e831fec6abb6000de1ac21585442a92a47f9"
+      "sha256": "be0114ae6b7b2c27ebc99251a44517941a488fb213ba0ba38240707252355c12"
     },
     {
       "path": "docs/subsystems/README.md",
@@ -71,27 +71,27 @@
     },
     {
       "path": "docs/subsystems/model-layer.md",
-      "sha256": "15fb9c93e34f9fcfa9b07e2b8c2ced3a9087cfa58a3878fb18663403dd498cd1"
+      "sha256": "03ec210cba24c59bbd8a45796361f387078d3b5a10598fa49263e6bdf7a337f2"
     },
     {
       "path": "docs/subsystems/portfolio-backtest-risk-execution.md",
-      "sha256": "432b0f37281f09749fac142a8516162755445f2a686b76ccccfec0e472b6751b"
+      "sha256": "4de4bd1b493287436c6ff4a627bafd9aa3241f85f899e1b9fa062eac178f2474"
     },
     {
       "path": "docs/subsystems/research-chain.md",
-      "sha256": "16e03361a99c0e07a171e2e71758d590d1523cbac25c56e9cc0eafc05657ba63"
+      "sha256": "1eabb4759c8da03c1976950dc167799f77c38e5fddd40137273237fa291b57ee"
     },
     {
       "path": "docs/subsystems/training-evaluation.md",
-      "sha256": "fb2ddcf0dfc729d03d7f2065b541d2409e0ccbdc1de54ba3d62f8cb9b50c96fa"
+      "sha256": "f7c7b46fbf9d1bddcaaf314ed4595838504b8fc944126efeea668e48d7e0346e"
     },
     {
       "path": "docs/trading-grade-progress.md",
-      "sha256": "85396de5f44b5b97b17eb6512e3ac0f317288dc54d796cf38223c543f2bf0a73"
+      "sha256": "d154967e262b8b6797007226cc24fb00882455ee4554c580f002ebc66c1db757"
     },
     {
       "path": "docs/trading-grade-training-plan.md",
-      "sha256": "ad5f515e0b41a458f41df0608756cf64e1cd8c28213d23720f5599fab9fc9570"
+      "sha256": "7e1bfc8ff4f89dbd22b897173229a2f963645f772adb02833b2b1de7c19f5d61"
     },
     {
       "path": "docs/user-guide.md",

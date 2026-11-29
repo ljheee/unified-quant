@@ -342,7 +342,7 @@ because the identity is a content hash and does not encode the run.
 
 ## Verification Evidence
 
-- The full-export worktree based on HEAD `604f8e8e4aa3a7c3ef2dbf92a9efd976e828139a` produced 747,660 files/1.304 GB with 5.694 GB peak RSS and recovered the same generation through strict owner and reuse readbacks. Full local suites passed `2135 passed, 44 skipped, 389 warnings` and `2178 passed, 1 skipped, 454 warnings`. This run used a test-key quality decision and does not certify production timing or independent approval.
+- The full-export worktree based on HEAD `604f8e8e4aa3a7c3ef2dbf92a9efd976e828139a` produced 747,660 files/1.304 GB with 5.694 GB peak RSS and recovered the same generation through strict owner and reuse readbacks. Full local suites passed `2135 passed, 44 skipped, 389 warnings` and `2178 passed, 1 skipped, 454 warnings`. Commit `a70f3bf…` then passed exact-SHA CI `46277651739`: 10 dev+real cells, four Qlib cells and F4 all succeeded with the same lockfile digest. The data still used a test-key quality decision and does not certify production timing or independent approval.
 - On 2026-11-22, the retrospective 2022–2023 Alpha158 sample candidate was
   independently recomputed from all 424 owning-read factor partitions, the
   governed daily membership set and the published label set. Of 2,097,277

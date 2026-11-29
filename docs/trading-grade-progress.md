@@ -412,6 +412,16 @@ v1-v3 兼容、v4 owning-store 重放、request v12、walk-forward preflight、
 v5 paper/backtest 对账、Qlib export/reuse 和全部既有套件。它们不是 exact-SHA
 release matrix；本地提交后仍需推送并核对十格 CI/F4。
 
+随后 exact-SHA CI
+[`46277651739`](https://github.com/ljheee/unified-quant/actions/runs/46277651739)
+在提交 `a70f3bfdd675f6ec26d76447f106bbb1f8707e87` 上完成：10 个
+dev+real cells、4 个 Qlib cells 和 F4 汇总共 11 个 jobs 全部成功。
+10 份 dev gate artifact 与 4 份 Qlib artifact 都记录同一 commit、
+同一 lockfile SHA-256
+`399c2e87998584929a480e59af486f93fde33bb13fc58738b1cb089c74bc07f5`
+和 `test_result=passed`。这关闭当前声明的 locked-environment matrix，
+不改变正式质量签名仍暂缓、历史 PIT 与独立批准仍待完成的状态。
+
 ## 7. 下一步与历史证据
 
 M0/M1 的来源审计状态保留原限制。M2 的连续账户、shared-kernel paper v4、四个 owning-store 重放和真实 244 日双模型对账已闭环；M3 的 Qlib 全量导出与性能基线也已跑通。下一步按 M1/M3 顺序继续取得历史供应商版本、09:00 可见性、历史 ST/行业/暴露和完整事件评审，在 approved adjustment repair、更长连续窗口及未观察 OOS 上重跑正式比较。当前禁止把同输入模拟对账、已观察诊断或测试密钥签名升级为实盘成交或正式质量结论；正式独立评审和签名只在需要正式结论时办理。

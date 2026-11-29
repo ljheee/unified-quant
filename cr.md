@@ -5071,3 +5071,10 @@ v5 reconciliation 和真实年度制品。此前列出的 MAJOR/MINOR 项逐项�
 389 warnings**（396.37 秒）；`.venv-qlib/bin/python -m pytest --tb=short`
 → **2,178 passed、1 skipped、454 warnings**（602.23 秒）。本地完整套件
 通过不等同于 exact-SHA release matrix；本地提交后仍需推送并核对十格 CI/F4。
+
+提交 `a70f3bfdd675f6ec26d76447f106bbb1f8707e87` 推送到远端后，
+exact-SHA CI [`46277651739`](https://github.com/ljheee/unified-quant/actions/runs/46277651739)
+的 10 个 dev+real cells、4 个 Qlib cells 与 F4 汇总共 11 个 jobs 全部成功。
+下载的 10 份 dev gate 与 4 份 Qlib gate artifacts 均绑定同一 commit 和
+lockfile `399c2e87…`，`test_result=passed`。结论关闭当前 CI/F4 门禁；它
+仍不是独立数据质量批准或正式模型替换结论。

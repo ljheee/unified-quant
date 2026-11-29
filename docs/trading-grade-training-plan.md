@@ -101,6 +101,13 @@ v3 连续回放要求完整窗口采用一致的 v3 公司行为面板；v3 引�
 
 最终普通测试 `.venv/bin/python -m pytest --tb=short` 为 **2,135 passed、44 skipped、389 warnings**（396.37 秒）；Qlib 测试 `.venv-qlib/bin/python -m pytest --tb=short` 为 **2,178 passed、1 skipped、454 warnings**（602.23 秒）。这些是本地完整套件，不是 CI release matrix；认证矩阵仍需在提交后的 exact SHA 上重跑。
 
+提交 `a70f3bfdd675f6ec26d76447f106bbb1f8707e87` 的 exact-SHA CI
+[`46277651739`](https://github.com/ljheee/unified-quant/actions/runs/46277651739)
+随后全部通过：10 个 dev+real cells、4 个 Qlib cells 和 F4 汇总共 11 个
+jobs 均为 `success`。下载的 10 份 gate artifact 都记录同一 commit 和
+lockfile SHA-256 `399c2e87998584929a480e59af486f93fde33bb13fc58738b1cb089c74bc07f5`，
+`test_result=passed`；4 份 Qlib artifact 也记录同一 commit/lockfile 并通过。
+
 ### M4：完成评价、归因、风险和模拟盘验证
 
 - 发布可重算的年度/窗口配对比较，区分逐折汇总与连续账户：绝对及年化超额收益、IR、IC/RankIC、持仓日与全区间胜率、最大回撤与恢复时间、换手、成本、交易失败、行业/市值/流动性暴露、分年度/市场状态、基准和样本覆盖。五日重叠标签的 IC 显著性使用逐日截面序列并至少设 HAC lag=4。报告逐折结果及差异，避免只展示汇总。

@@ -1208,7 +1208,9 @@ guards make their respective regression tests fail.
 The 2026-11-29 shared-kernel worktree additionally passed targeted v4
 owning-store, request-v12, walk-forward preflight and v5 reconciliation tests.
 Full local suites passed `2135 passed, 44 skipped, 389 warnings` and
-`2178 passed, 1 skipped, 454 warnings`. The 244-decision paper result remains a
+`2178 passed, 1 skipped, 454 warnings`; commit `a70f3bf…` passed exact-SHA CI
+`46277651739` across all 10 dev+real cells, four Qlib cells and F4. The
+244-decision paper result remains a
 test-key deterministic diagnostic, not a one-year independent quality result.
 
 ## Unknowns and Pending Confirmation
