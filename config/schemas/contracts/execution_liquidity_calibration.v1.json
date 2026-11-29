@@ -1,0 +1,251 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://unified-quant.local/schemas/contracts/execution_liquidity_calibration.v1.json",
+  "title": "Retrospective execution liquidity calibration",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "record_version",
+    "kind",
+    "publication_scope",
+    "source",
+    "samples",
+    "calibration",
+    "code_binding"
+  ],
+  "properties": {
+    "record_version": {"const": 1},
+    "kind": {"const": "execution_liquidity_calibration"},
+    "publication_scope": {
+      "const": "retrospective_sample_diagnostic_not_capacity_certification"
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "train_data_root",
+        "validation_data_root",
+        "train_dates",
+        "validation_dates",
+        "samples_per_date",
+        "selection",
+        "seed",
+        "excluded_requests"
+      ],
+      "properties": {
+        "train_data_root": {"type": "string", "minLength": 1},
+        "validation_data_root": {"type": "string", "minLength": 1},
+        "train_dates": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/date"}
+        },
+        "validation_dates": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/date"}
+        },
+        "samples_per_date": {"type": "integer", "minimum": 1},
+        "selection": {
+          "const": "trading_a_share_amount_quantiles_with_seeded_neighbourhood"
+        },
+        "seed": {"type": "integer", "minimum": 0},
+        "excluded_requests": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["instrument", "session_date", "status", "detail"],
+            "properties": {
+              "instrument": {"type": "string", "minLength": 1},
+              "session_date": {"$ref": "#/$defs/date"},
+              "status": {
+                "enum": ["empty", "partial_rows", "upstream_error"]
+              },
+              "detail": {"type": "string"}
+            }
+          }
+        }
+      }
+    },
+    "samples": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "split",
+          "instrument",
+          "session_date",
+          "decision_date",
+          "canonical_manifest_generation_id",
+          "canonical_data_checksum_sha256",
+          "decision_manifest_generation_id",
+          "decision_data_checksum_sha256",
+          "minute_raw_checksum_sha256",
+          "server",
+          "canonical_daily_volume",
+          "decision_daily_volume",
+          "minute_volume",
+          "volume_relative_error",
+          "open_5m",
+          "open_5m_fraction",
+          "open_15m",
+          "open_15m_fraction",
+          "open_30m",
+          "open_30m_fraction",
+          "minute_return_volatility",
+          "amihud_abs_return_per_million_cny",
+          "zero_volume_minutes"
+        ],
+        "properties": {
+          "split": {"enum": ["train", "validation"]},
+          "instrument": {"type": "string", "minLength": 1},
+          "session_date": {"$ref": "#/$defs/date"},
+          "decision_date": {"$ref": "#/$defs/date"},
+          "canonical_manifest_generation_id": {"$ref": "#/$defs/sha256"},
+          "canonical_data_checksum_sha256": {"$ref": "#/$defs/sha256"},
+          "decision_manifest_generation_id": {"$ref": "#/$defs/sha256"},
+          "decision_data_checksum_sha256": {"$ref": "#/$defs/sha256"},
+          "minute_raw_checksum_sha256": {"$ref": "#/$defs/sha256"},
+          "server": {
+            "type": "array",
+            "prefixItems": [
+              {"type": "string", "minLength": 1},
+              {"type": "integer", "minimum": 1}
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "canonical_daily_volume": {"type": "number", "exclusiveMinimum": 0},
+          "decision_daily_volume": {"type": "number", "exclusiveMinimum": 0},
+          "minute_volume": {"type": "number", "exclusiveMinimum": 0},
+          "volume_relative_error": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 0.01
+          },
+          "open_5m": {"type": "number", "minimum": 0},
+          "open_5m_fraction": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+          "open_15m": {"type": "number", "minimum": 0},
+          "open_15m_fraction": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+          "open_30m": {"type": "number", "minimum": 0},
+          "open_30m_fraction": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+          "minute_return_volatility": {
+            "anyOf": [
+              {"type": "number", "minimum": 0},
+              {"type": "null"}
+            ]
+          },
+          "amihud_abs_return_per_million_cny": {
+            "anyOf": [
+              {"type": "number", "minimum": 0},
+              {"type": "null"}
+            ]
+          },
+          "zero_volume_minutes": {"type": "integer", "minimum": 0, "maximum": 240}
+        }
+      }
+    },
+    "calibration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "opening_minutes",
+        "minute_participation_cap",
+        "train_quantile",
+        "minimum_samples_per_split",
+        "train_sample_count",
+        "validation_sample_count",
+        "train_open_fraction_quantile",
+        "recommended_volume_participation_cap",
+        "selected_volume_participation_cap",
+        "current_volume_participation_cap",
+        "validation_exceedance_count",
+        "validation_exceedance_fraction",
+        "validation_exceedance_limit",
+        "capacity_pilot_passed",
+        "capacity_pilot_retrospectively_calibrated",
+        "market_capacity_certified",
+        "impact_model_calibrated",
+        "impact_model_status",
+        "minute_timestamp_precision",
+        "historical_vendor_vintage_verified",
+        "strict_pit_eligible"
+      ],
+      "properties": {
+        "opening_minutes": {"type": "integer", "minimum": 1, "maximum": 240},
+        "minute_participation_cap": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+        "train_quantile": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+        "minimum_samples_per_split": {"type": "integer", "minimum": 1},
+        "train_sample_count": {"type": "integer", "minimum": 1},
+        "validation_sample_count": {"type": "integer", "minimum": 1},
+        "train_open_fraction_quantile": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "recommended_volume_participation_cap": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "selected_volume_participation_cap": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "current_volume_participation_cap": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "validation_exceedance_count": {"type": "integer", "minimum": 0},
+        "validation_exceedance_fraction": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "validation_exceedance_limit": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1
+        },
+        "capacity_pilot_passed": {"type": "boolean"},
+        "capacity_pilot_retrospectively_calibrated": {"type": "boolean"},
+        "market_capacity_certified": {"const": false},
+        "impact_model_calibrated": {"const": false},
+        "impact_model_status": {
+          "const": "not_calibrated_without_counterfactual_order_level_fills"
+        },
+        "minute_timestamp_precision": {
+          "const": "ordered_rows_no_timestamp"
+        },
+        "historical_vendor_vintage_verified": {"const": false},
+        "strict_pit_eligible": {"const": false}
+      }
+    },
+    "code_binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["git_head", "worktree_dirty", "lockfile_sha256"],
+      "properties": {
+        "git_head": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "worktree_dirty": {"type": "boolean"},
+        "lockfile_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    }
+  },
+  "$defs": {
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "date": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    }
+  }
+}

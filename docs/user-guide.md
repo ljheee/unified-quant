@@ -395,6 +395,20 @@ v11/v12 执行还要使用对应版本 JSON，并增加 `--paper-tax-review-json
 
 年度诊断可运行 `scripts/run_annual_paper_replay.py`，把已发布的目标权重逐日送入 v3 paper owning stores。该入口的 `diagnostic-test-key` 只允许研究/诊断模式；`external-command` 仍调用独立 reviewer 命令。2026-11-29 使用的年度口径显式设置 `execution_open_replay`，从受治理执行 facts 取得买卖两侧当日限价，并在下一会话开盘成交；模板默认的 `decision_close_estimate` 是另一种模拟，不能拿来与次开盘 backtest 直接对账。年度脚本在单进程内缓存首次完整验证后的不可变记录；独立 `reconcile_paper_backtest.py` 入口需显式传 `--read-cache` 才启用同样优化。
 
+开盘执行容量可用 TDX 历史分钟线做一个保守、可复现的回溯校准：
+
+```bash
+.venv/bin/python scripts/calibrate_execution_liquidity.py \
+  --train-data-root "$TRAIN_CANONICAL_ROOT" \
+  --validation-data-root "$VALIDATION_CANONICAL_ROOT" \
+  --train-dates 2023-01-03 2023-03-01 2023-05-04 \
+  --validation-dates 2025-02-05 2025-04-01 2025-06-03 \
+  --samples-per-date 10 --seed 20261130 \
+  --out "$DATA_ROOT/reports/execution-liquidity-calibration.json"
+```
+
+每份输出绑定 train/validation canonical 清单、每个 TDX 分钟响应摘要、服务器、代码 HEAD 和锁文件；默认把“开盘 5 分钟最多成交 5% 分钟量”的训练 5% 分位映射为日成交量参与上限。它不会校准因果冲击，也不会签发 `market_capacity_certified=true`。`run_annual_continuous_backtests.py` 现在必须显式传 `--target-report-sha256`；该输入防止目标发布报告在执行前被替换，不能再依赖脚本内固定哈希。
+
 当扩充年度窗口遇到主 discovery/capture 报告生成后新增的单一发行人事件时，`scripts/build_annual_tax_review.py` 可接收成对的 `--additional-issuer-notices-json` 与 `--additional-issuer-notices-sha256`。输入必须是 `annual_tax_issuer_supplement` v1；每一项绑定来源 record ID、实施公告日/发行人公告日、税前现金、送股比例、巨潮公告 ID、HTTPS 静态文件 URL、相对 PDF 路径和 SHA-256。它只补原报告之外的单一事件，拒绝对特殊评审的覆盖或重复键，不把新事件回写到历史报告。
 
 - `--membership-root`:已发布的指数成分快照 store(数据集阶段按"当日可见成员"过滤因子,缺它直接报错,不会静默退回原始因子分区)。

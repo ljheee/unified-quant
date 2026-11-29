@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from datetime import datetime
 from datetime import date, timedelta
+import hashlib
 import time
 from typing import Sequence
 
+import numpy as np
 import pandas as pd
 
 from ..sources.fetch import FetchResult, FetchStatus
@@ -202,6 +204,204 @@ class MootdxSourceAdapter:
             except Exception:
                 pass
         return out
+
+    def fetch_intraday_minute_batch(
+        self, requests: Sequence[tuple[str, str]]
+    ) -> dict[tuple[str, str], FetchResult]:
+        """Return historical one-minute bars for ``(instrument, session)`` pairs.
+
+        TDX's standard protocol serves exactly the requested historical session
+        through ``minutes``. Its ``vol`` field is in lots, while canonical daily
+        volume is in shares, so the normalized minute volume is multiplied by
+        100. The raw response is retained in the result metadata with its own
+        checksum; a short or empty session is reported explicitly and is never
+        padded to 240 rows.
+        """
+        if not requests:
+            raise ValueError("at least one intraday minute request is required")
+        normalized_requests: list[tuple[str, str]] = []
+        for instrument, session_date in requests:
+            if not isinstance(instrument, str) or not instrument:
+                raise ValueError("intraday instrument must be a non-empty string")
+            try:
+                parsed = date.fromisoformat(session_date)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("intraday session must be an ISO date") from exc
+            if parsed.isoformat() != session_date:
+                raise ValueError("intraday session must be a canonical ISO date")
+            normalized_requests.append((instrument, session_date))
+        if len(normalized_requests) != len(set(normalized_requests)):
+            raise ValueError("intraday minute requests contain duplicates")
+
+        try:
+            from mootdx.quotes import Quotes
+        except ImportError as exc:
+            raise RuntimeError("optional dependency mootdx is not installed") from exc
+
+        requested_fields = frozenset(
+            {"instrument", "session_date", "minute_index", "price", "volume"}
+        )
+        pending = list(normalized_requests)
+        results: dict[tuple[str, str], FetchResult] = {}
+        failures: list[str] = []
+        pending_errors: dict[tuple[str, str], str] = {}
+        empty_seen: set[tuple[str, str]] = set()
+        for candidate in self.servers:
+            if not pending:
+                break
+            client = None
+            try:
+                client = Quotes.factory(
+                    market="std",
+                    server=candidate,
+                    timeout=self.timeout,
+                    quiet=True,
+                    auto_retry=False,
+                    raise_exception=True,
+                )
+                for instrument, session_date in list(pending):
+                    fetched_at = datetime.now()
+                    code = instrument.split(".", 1)[0]
+                    try:
+                        frame = client.minutes(
+                            symbol=code, date=session_date.replace("-", "")
+                        )
+                    except Exception as exc:
+                        pending_errors[(instrument, session_date)] = (
+                            f"{candidate}: minute fetch failed: {exc}"
+                        )
+                        continue
+                    if frame is None or frame.empty:
+                        empty_seen.add((instrument, session_date))
+                        continue
+                    required = {"price", "vol"}
+                    if not required.issubset(frame.columns):
+                        results[(instrument, session_date)] = FetchResult(
+                            pd.DataFrame(),
+                            FetchStatus.UPSTREAM_ERROR,
+                            self.source_name,
+                            "intraday_minutes_1m",
+                            "research-v1",
+                            requested_fields,
+                            frozenset(),
+                            fetched_at,
+                            retryable=False,
+                            errors=(
+                                "intraday minute response lacks price or vol columns",
+                            ),
+                            metadata={"server": candidate},
+                        )
+                        pending.remove((instrument, session_date))
+                        continue
+                    try:
+                        price = pd.to_numeric(frame["price"], errors="raise")
+                        lots = pd.to_numeric(frame["vol"], errors="raise")
+                        if (
+                            len(frame) > 240
+                            or (~np.isfinite(price.to_numpy(dtype=float))).any()
+                            or (~np.isfinite(lots.to_numpy(dtype=float))).any()
+                            or (price <= 0).any()
+                            or (lots < 0).any()
+                        ):
+                            raise ValueError("invalid price or volume")
+                    except (TypeError, ValueError) as exc:
+                        results[(instrument, session_date)] = FetchResult(
+                            pd.DataFrame(),
+                            FetchStatus.UPSTREAM_ERROR,
+                            self.source_name,
+                            "intraday_minutes_1m",
+                            "research-v1",
+                            requested_fields,
+                            frozenset(),
+                            fetched_at,
+                            retryable=False,
+                            errors=(
+                                f"intraday minute response is invalid: {exc}",
+                            ),
+                            metadata={"server": candidate},
+                        )
+                        pending.remove((instrument, session_date))
+                        continue
+                    raw_payload = frame.to_csv(index=False).encode("utf-8")
+                    rows = pd.DataFrame({
+                        "instrument": instrument,
+                        "session_date": session_date,
+                        "minute_index": range(len(frame)),
+                        "price": price.astype(float).to_numpy(),
+                        "volume": lots.astype(float).to_numpy() * 100.0,
+                    })
+                    status = (
+                        FetchStatus.SUCCESS
+                        if len(rows) == 240
+                        else FetchStatus.PARTIAL_ROWS
+                    )
+                    day = date.fromisoformat(session_date)
+                    results[(instrument, session_date)] = FetchResult(
+                        rows,
+                        status,
+                        self.source_name,
+                        "intraday_minutes_1m",
+                        "research-v1",
+                        requested_fields,
+                        requested_fields,
+                        fetched_at,
+                        observed_start=day,
+                        observed_end=day,
+                        retryable=len(rows) != 240,
+                        warnings=(
+                            ()
+                            if len(rows) == 240
+                            else (f"expected 240 minute rows, received {len(rows)}",)
+                        ),
+                        metadata={
+                            "server": candidate,
+                            "raw_payload": raw_payload,
+                            "volume_unit": "shares",
+                            "source_volume_unit": "lots",
+                        },
+                        raw_checksum_sha256=hashlib.sha256(raw_payload).hexdigest(),
+                    )
+                    pending.remove((instrument, session_date))
+                if results:
+                    self.active_server = candidate
+            except Exception as exc:
+                failures.append(f"{candidate}: {exc}")
+            finally:
+                if client is not None:
+                    try:
+                        client.close()
+                    except Exception:
+                        pass
+        for instrument, session_date in pending:
+            key = instrument, session_date
+            empty = key in empty_seen
+            results[(instrument, session_date)] = FetchResult(
+                pd.DataFrame(),
+                FetchStatus.EMPTY if empty else FetchStatus.UPSTREAM_ERROR,
+                self.source_name,
+                "intraday_minutes_1m",
+                "research-v1",
+                requested_fields,
+                frozenset(),
+                datetime.now(),
+                retryable=True,
+                warnings=(
+                    ("empty intraday minute response on every server",)
+                    if empty
+                    else ()
+                ),
+                errors=(
+                    ()
+                    if empty
+                    else (
+                        "all TDX minute servers failed: "
+                        + "; ".join(
+                            [*failures, pending_errors.get(key, "no server returned")]
+                        ),
+                    )
+                ),
+            )
+        return results
 
     @staticmethod
     def market_for(symbol: str) -> int:

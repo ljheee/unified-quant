@@ -1,0 +1,101 @@
+{
+  "record_version": 1,
+  "kind": "trading_grade_execution_liquidity_calibration_evidence",
+  "captured_on": "2026-11-30",
+  "git_head": "fd5619263903f53bf7660ea9fadc4898fbbedad6",
+  "uncommitted_worktree": true,
+  "worktree_status": "uncommitted implementation based on certified git_head; hashes bind this exact worktree",
+  "decisions": {
+    "corporate_action_panel_recomputed": true,
+    "target_report_hash_is_explicit_cli_input": true,
+    "capacity_parameter_status": "retrospective_capacity_pilot_not_market_certification",
+    "impact_model_calibrated": false
+  },
+  "diagnostic_artifacts": [
+    {
+      "role": "minute_liquidity_calibration",
+      "path": "data/trading-grade-history/reports/execution-liquidity-calibration-v3-20261130.json",
+      "sha256": "a0f4ab5e0cd4d7f8ed3f40c15a6a62971f5e23c5dbda32b077f599033292b3e9",
+      "tracked": false
+    },
+    {
+      "role": "calibrated_backtest_pair",
+      "path": "data/trading-grade-history/reports/repaired-252-open5-calibrated-cap-backtests-v1-20261130.json",
+      "tracked": false
+    },
+    {
+      "role": "linear_stress",
+      "path": "data/trading-grade-history/test-key-smoke/repaired-252-open5-calibrated-cap-stress-v1-20261130/backtest_stress/generation=035474bd738b4add3cde07ad39f6ce5d8af7e5c7928274bce36c8575416f090a/manifest.json",
+      "sha256": "8eabff30a687585fa1847ba6d013003a704de962c4577b9a1840edfb15b93e1f",
+      "tracked": false
+    },
+    {
+      "role": "lightgbm_stress",
+      "path": "data/trading-grade-history/test-key-smoke/repaired-252-open5-calibrated-cap-stress-v1-20261130/backtest_stress/generation=91905731a1afa38bfae049b5d5c9673298d581bce1ce14572d1fd1d028aab047/manifest.json",
+      "sha256": "be403e6ae5e7dcc94f21922838335fb363554c74a43269627a6a3433aa94fadf",
+      "tracked": false
+    }
+  ],
+  "implementation_files": [
+    {
+      "path": "config/schemas/contracts/execution_liquidity_calibration.v1.json",
+      "sha256": "259d2443e82d46609eadfc33649344852f29db234aa8ff9a437fcf09de425bb6"
+    },
+    {
+      "path": "scripts/calibrate_execution_liquidity.py",
+      "sha256": "094fb8f7348504acd24f9b55cad851b28ec62b8ad31cbe66d8c5308521565117"
+    },
+    {
+      "path": "scripts/run_annual_continuous_backtests.py",
+      "sha256": "b1c3144526879b405686a69945f01182ddef057d8c16d264e766874a564b0f81"
+    },
+    {
+      "path": "src/uq/adapters/mootdx_source.py",
+      "sha256": "40329c725ed669fdd535d31e4257b450ed9e42d08e0b11dd49e196348ce81252"
+    },
+    {
+      "path": "src/uq/evaluation/execution_liquidity.py",
+      "sha256": "39c07a48798faa441993d5d3ffdd252dd73b6d54e354231d435ff29f9fb66778"
+    },
+    {
+      "path": "tests/test_execution_liquidity.py",
+      "sha256": "e06ee6b95844f62ad627eeb38beee8ace486c6f87ead05792e0e127afac4a216"
+    },
+    {
+      "path": "tests/test_mootdx_source.py",
+      "sha256": "82bc1439e02f1d7a415afa4096c415a0156182affa03925bae0a78246596f668"
+    },
+    {
+      "path": "tests/test_run_annual_continuous_backtests.py",
+      "sha256": "a0fee7f909eea5c1f45ee26af7aaa1eea34f485d96367d8dd114a7d4d7c03220"
+    },
+    {
+      "path": "docs/trading-grade-training-plan.md",
+      "sha256": "aaccddff566691ceedb25bea0f34e7f9b97cac227a81b69e8804928b4c515723"
+    },
+    {
+      "path": "docs/trading-grade-progress.md",
+      "sha256": "e2e4f9c89f8b5416f62cce1cc7cc38b5ac783098adf7f471cde1a8cbc27a8270"
+    },
+    {
+      "path": "docs/subsystems/data-sources-and-readiness.md",
+      "sha256": "582c29c78ee01db7c4ecab47c7b43a80edb6343338d75b5cfbdc5ef9353c3123"
+    },
+    {
+      "path": "docs/subsystems/portfolio-backtest-risk-execution.md",
+      "sha256": "8bf8a819181f15e4067ac0012b38a72f14d88a017c5e740745c81966a2f73b34"
+    },
+    {
+      "path": "docs/subsystems/training-evaluation.md",
+      "sha256": "8505e69f7f5a3f197611d5ce118383c5ae6e46ce6ee5f472f9ffaac84397f7da"
+    },
+    {
+      "path": "docs/user-guide.md",
+      "sha256": "28611e16f3ba2604e58d58d0f93f15ae8ded77235f1fb5dafa73846b0f164d7e"
+    },
+    {
+      "path": "cr.md",
+      "sha256": "2d0eb43429cc92514871b673185d737766e2efbc9a800146c51a3d29b15fd23e"
+    }
+  ]
+}

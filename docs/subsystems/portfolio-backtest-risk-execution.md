@@ -1,6 +1,6 @@
 # Portfolio, Backtest, Risk Control Plane, and Paper Execution
 
-> Current behavior reference. Last checked: `2026-11-30` for the shared-kernel paper execution v4 replay and its strict v5 backtest reconciliation against the worktree based on HEAD `40dac73`. Earlier observations retain their original pins; live-source, independent approval and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-30` for shared-kernel paper v4, strict v5 reconciliation, the complete retrospective corporate-action panel and TDX minute-liquidity capacity calibration against the worktree after certified HEAD `fd56192`. Earlier observations retain their original pins; live-source, independent approval and release certification remain separate.
 
 ## Responsibilities and Boundaries
 
@@ -253,15 +253,19 @@ attribution report binds the tax review and separates sale-day tax expense
 from next-session cash collection, preserving the result's NAV identity.
 
 `scripts/publish_backtest_market_data.py --contract-version 5` requires a
-complete-window company-action review v4 and publishes a separate event-panel
-dataset v6. This version keeps reviewed exclusion, same-day resolution and
-pure-share zero-cash markers, but accepts a source-backed positive bonus-share
-component. The panel carries after-tax cash and total issued-share ratio; the
-v5 account must separately bind a tax review for **every** dividend before it
-can run. A v4 account refuses a v6 panel by generation identity, preserving
-its existing tax-omission boundary. The publisher's source and review checks do
-not prove that outstanding annual event decisions, historical vendor vintages
-or issuer tax inputs have been supplied.
+complete-window company-action review v4 or v5. Review v5 publishes dataset v7
+when cross-announcement decisions exist; it keeps reviewed exclusion, same-day
+resolution, pure-share zero-cash and issuer-total markers while accepting a
+source-backed positive bonus-share component. The panel carries after-tax cash
+and total issued-share ratio; the v5 account must separately bind a tax review
+for **every** dividend before it can run. A v4 account refuses v6/v7 panels by
+generation identity, preserving its existing tax-omission boundary. A
+retrospective annual example is published: 3,417 rows including 3,394
+dividends, 5 rights exclusions and 21 special exclusions across 13 instruments,
+with 59 pure-share and 4 cross-announcement decisions. Rebuilding it from the
+source event store, reviewed documents and CSI-All window union reproduces
+generation `cc05db37…`. The publisher's source and review checks do not prove
+historical vendor vintages or pre-open availability.
 
 The public v4 engine entry point re-reads the config-bound immutable event
 panel through `BacktestMarketDatasetStore`, checking its stored byte checksum.
@@ -331,6 +335,10 @@ is a post-OOS diagnostic session and is not counted as an OOS decision.
 Execution-config, order-plan, execution-result and paper-portfolio-state v4 add the shared path. `ExecutionModel` owns deterministic quote arithmetic: board lots and minimum buys, sell-before-buy ordering, participation capacity, partial fills, slippage, linear or square-root impact, per-side commission, transfer fee, stamp duty, and lot-aligned cash clipping. `PaperExecutionKernelV4.plan` sizes from the **decision-close NAV before execution-day action settlement** while still using action-settled holdings and facts for order quantities. This distinction matches the vendor backtest: a dividend or listing that becomes available on the execution session changes spendable cash or holdings, but it does not retroactively change the prior close used to size the target. The kernel then executes at the next open, replays the same liquidity and cost arithmetic as v3–v5 backtests, and records requested versus filled quantities, fee components, impact, liquidity cap, reject reason and cash movement per order.
 
 Projected-NAV checks run after participation and cash clipping and can further resize a buy to the largest allowed lot. Rejected or partial orders remain explicit; zero-sized lot residuals are valid plan outcomes and do not count as dropped targets. Requested intent is preserved after cash clipping, so the published result exposes both the target and the actual fill. Four v4 owning stores independently replay their bound market, execution facts, corporate-action and tax inputs before accepting a manifest.
+
+**Capacity calibration.** `scripts/calibrate_execution_liquidity.py` joins a sampled governed daily price row to TDX historical minute bars for the next session and the preceding governed session's volume. It selects trading Shanghai/Shenzhen names across daily-amount quantiles in a training period, repeats in a later validation period, and computes each sample's first 5/15/30-minute volume as a fraction of the decision-day volume used by the backtest. The configured pilot policy chooses the 5th-percentile training fraction and allows at most 5% of that opening-window volume, rounded down to a conservative daily-volume participation cap. The report binds both daily manifests, every selected minute response checksum/server and code/lock identity. It always states `market_capacity_certified=false` and `impact_model_calibrated=false`: minute volume can constrain capacity, while causal price impact requires order-level counterfactual fills or quote/order-book data.
+
+The 2026-11-30 pilot used 60 train samples from six 2023 dates and 60 validation samples from six 2025 dates. Its training 5th percentile was 2.9495%, producing a 0.14% daily-volume cap; 2/60 validation samples exceeded the opening-window rule (3.33% against a 15% limit). Replaying the 252-session linear and LightGBM targets under this cap reduced fill ratios to 97.51%/91.96% and both accounts had three risk-breach sessions. At 10 million CNY, fill ratios were 61.18%/45.84%; at 100 million they were 15.44%/10.82%. No tested capital point met the policy requiring at least 95% fill and zero risk-breach sessions. Those figures are retrospective test-key diagnostics, not a deployment certification.
 
 `execution/corporate_action_book.py` now provides the v4 entitlement transition
 component. `from_bound_panels` reads the calendar and company-action panel
@@ -719,7 +727,7 @@ quality attestation.
 - Risk: `tests/test_risk_control_plane_phase0.py`–`phase4.py`.
 - Paper execution: `tests/test_paper_execution_contracts.py`, `tests/test_paper_execution_phase1.py`–`phase5.py`, `tests/test_paper_execution_market_source.py`, `tests/test_publish_market_datasets.py`.
 - Portfolio v2 score weighting: `tests/test_portfolio_layer.py`; portfolio v3 risk-parity solver and data-store routing: `tests/test_portfolio_risk_model.py` and `tests/test_research_v8_risk_parity.py`.
-- Historical verification at HEAD `2d713260eef73d595bf75bb1bd06899a8929dad1`: 1500 passed / 33 skipped and 1532 passed / 1 skipped. After v4 company-action work and review fixes, sequential full suites at HEAD `cd1befb4b5fcbe954e16aea148cc2332dbc1dc21` passed with `.venv/bin/python -m pytest` → 1563 passed / 33 skipped and `.venv-qlib/bin/python -m pytest` → 1595 passed / 1 skipped. The final 2026-11-30 worktree based on HEAD `40dac73` passes 2147 passed / 44 skipped in `.venv`; the Qlib code/behavior portion passed 2189 with one skip before the expected source-pin refresh. Implementation commit `9827c8b` then passed exact-SHA CI run `46307492821` across all 10 dev+real/Qlib cells and F4. Qlib and pandas emit existing dependency/deprecation warnings; no broker/live execution evidence exists, and historical vendor-vintage/PIT inputs remain separate from the deterministic replay tests.
+- Historical verification at HEAD `2d713260eef73d595bf75bb1bd06899a8929dad1`: 1500 passed / 33 skipped and 1532 passed / 1 skipped. After v4 company-action work and review fixes, sequential full suites at HEAD `cd1befb4b5fcbe954e16aea148cc2332dbc1dc21` passed with `.venv/bin/python -m pytest` → 1563 passed / 33 skipped and `.venv-qlib/bin/python -m pytest` → 1595 passed / 1 skipped. The current 2026-11-30 worktree based on certified HEAD `fd56192` passes 2153 ordinary tests with 44 skips after the source-pin refresh; the Qlib code/behavior portion passed 2195 with one skip before the same refresh, giving an expected refreshed count of 2196. Both `9827c8b` and `fd56192` passed exact-SHA CI/F4. Qlib and pandas emit existing dependency/deprecation warnings; no broker/live execution evidence exists, and historical vendor-vintage/PIT inputs remain separate from the deterministic replay tests.
 - An earlier reviewed worktree based on HEAD `22d2121c2eeab5c6b4b792dcfce7dc388b50b56b`: `.venv/bin/python -m pytest` → `1651 passed, 34 skipped`; `.venv-qlib/bin/python -m pytest` → `1684 passed, 1 skipped`. These are local full-suite results, not release-matrix certification.
 - The 2026-11-07 uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f` ran the continuous/benchmark suites with `39 passed` and `.venv/bin/python -m pytest` with `1703 passed, 38 skipped`. V4 cross-fold receivables and terminal claims use synthetic reviewed inputs; no live event panel, Qlib full suite or release matrix was verified in this change.
 - Research-chain paper integration: `tests/test_paper_execution_research_integration_phase0.py`–`phase3.py`, `tests/test_paper_execution_research_stage_runner.py`, `tests/test_paper_execution_research_integration_evidence.py`, `tests/test_paper_execution_research_integration_release.py`.

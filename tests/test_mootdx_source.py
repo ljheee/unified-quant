@@ -10,6 +10,7 @@ These are offline: they lock the routing table, not the network.
 
 from __future__ import annotations
 
+import hashlib
 import sys
 from types import ModuleType
 
@@ -200,3 +201,70 @@ def test_fetch_uses_mac_market_enum_values_and_share_volume():
     assert calls == [(2, "920000", 4, 0, 37)]
     assert result.status.value == "success"
     assert result.rows.iloc[0]["volume"] == 10000.0
+
+
+def test_intraday_minute_batch_normalizes_lots_and_binds_raw_payload(monkeypatch):
+    calls = []
+
+    class FakeClient:
+        def minutes(self, *, symbol, date):
+            calls.append((symbol, date))
+            return pd.DataFrame({
+                "price": [10.0] * 240,
+                "vol": list(range(240)),
+                "volume": list(range(240)),
+            })
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(
+        mootdx_quotes.Quotes,
+        "factory",
+        staticmethod(lambda **kwargs: FakeClient()),
+    )
+    adapter = MootdxSourceAdapter(
+        servers=(("127.0.0.1", 7709),),
+        timeout=1,
+    )
+
+    results = adapter.fetch_intraday_minute_batch([
+        ("000001.XSHE", "2023-06-01"),
+    ])
+    result = results[("000001.XSHE", "2023-06-01")]
+
+    assert calls == [("000001", "20230601")]
+    assert result.status.value == "success"
+    assert result.rows.columns.tolist() == [
+        "instrument", "session_date", "minute_index", "price", "volume",
+    ]
+    assert result.rows["volume"].iloc[-1] == 23900.0
+    assert result.metadata["volume_unit"] == "shares"
+    assert result.raw_checksum_sha256 == hashlib.sha256(
+        result.metadata["raw_payload"]
+    ).hexdigest()
+
+
+def test_intraday_minute_batch_reports_short_sessions_instead_of_padding(monkeypatch):
+    class FakeClient:
+        def minutes(self, *, symbol, date):
+            return pd.DataFrame({"price": [10.0] * 12, "vol": [1] * 12})
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(
+        mootdx_quotes.Quotes,
+        "factory",
+        staticmethod(lambda **kwargs: FakeClient()),
+    )
+    adapter = MootdxSourceAdapter(servers=(("127.0.0.1", 7709),))
+
+    result = adapter.fetch_intraday_minute_batch([
+        ("600000.XSHG", "2023-06-01"),
+    ])[("600000.XSHG", "2023-06-01")]
+
+    assert result.status.value == "partial_rows"
+    assert len(result.rows) == 12
+    assert result.retryable is True
+    assert "expected 240" in result.warnings[0]

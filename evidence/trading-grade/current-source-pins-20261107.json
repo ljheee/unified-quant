@@ -1,7 +1,7 @@
 {
   "captured_on": "2026-11-30",
-  "git_head_at_capture": "9827c8be08219304ceb41e40bf880dc5a0ab527f",
-  "historical_record_note": "Historical records document earlier uncommitted worktrees; their source hashes remain historical. This snapshot verifies current source bytes for every path named by those records, including the 2026-11-30 governed market-regime implementation and its exact-SHA certification record.",
+  "git_head_at_capture": "fd5619263903f53bf7660ea9fadc4898fbbedad6",
+  "historical_record_note": "Historical records document earlier uncommitted worktrees; their source hashes remain historical. This snapshot verifies current source bytes for every path named by those records, including the 2026-11-30 governed market-regime and execution-liquidity calibration implementations.",
   "kind": "trading_grade_current_source_pins",
   "record_version": 1,
   "source_files": [
@@ -24,6 +24,10 @@
     {
       "path": "config/schemas/contracts/benchmark_weight_panel.v3.json",
       "sha256": "e5f76e9885916d3636f2910c805d2cc38a67c8ad70c7ae1e2988d17f7d37a827"
+    },
+    {
+      "path": "config/schemas/contracts/execution_liquidity_calibration.v1.json",
+      "sha256": "259d2443e82d46609eadfc33649344852f29db234aa8ff9a437fcf09de425bb6"
     },
     {
       "path": "config/schemas/contracts/factor_screen_report.v1.json",
@@ -71,7 +75,7 @@
     },
     {
       "path": "cr.md",
-      "sha256": "d00ca0a70a49a1c30c805f1211ccea1a64ed45c88afaa6b0861ead88f5399278"
+      "sha256": "2d0eb43429cc92514871b673185d737766e2efbc9a800146c51a3d29b15fd23e"
     },
     {
       "path": "docs/subsystems/README.md",
@@ -79,7 +83,7 @@
     },
     {
       "path": "docs/subsystems/data-sources-and-readiness.md",
-      "sha256": "1fd227dca63a20b99e153941cff71b08e35927d5b3129410def2bc7200bb8ae9"
+      "sha256": "582c29c78ee01db7c4ecab47c7b43a80edb6343338d75b5cfbdc5ef9353c3123"
     },
     {
       "path": "docs/subsystems/model-layer.md",
@@ -87,7 +91,7 @@
     },
     {
       "path": "docs/subsystems/portfolio-backtest-risk-execution.md",
-      "sha256": "472cd02c5790857c2905adea1c66a325ea5f895938d85bb23bed1995fca25571"
+      "sha256": "8bf8a819181f15e4067ac0012b38a72f14d88a017c5e740745c81966a2f73b34"
     },
     {
       "path": "docs/subsystems/research-chain.md",
@@ -95,19 +99,19 @@
     },
     {
       "path": "docs/subsystems/training-evaluation.md",
-      "sha256": "59204c17ecc8ca605449ce8bbfa3a4f06cc08c9ce2d2526ccd1c9c5bccbf3297"
+      "sha256": "8505e69f7f5a3f197611d5ce118383c5ae6e46ce6ee5f472f9ffaac84397f7da"
     },
     {
       "path": "docs/trading-grade-progress.md",
-      "sha256": "904fe876c9ed3bc50b086c34b52174b2a0776e4f0896d61955013c38ecc541b1"
+      "sha256": "e2e4f9c89f8b5416f62cce1cc7cc38b5ac783098adf7f471cde1a8cbc27a8270"
     },
     {
       "path": "docs/trading-grade-training-plan.md",
-      "sha256": "c39d4f8e710c5b25b590aa9550be8e0ef154e01cc2927921f2d24c6631cc56b3"
+      "sha256": "aaccddff566691ceedb25bea0f34e7f9b97cac227a81b69e8804928b4c515723"
     },
     {
       "path": "docs/user-guide.md",
-      "sha256": "fa10287f61f88dccdb637b3e23b6432e1c56c46322b8e908095ea3824c4472c0"
+      "sha256": "28611e16f3ba2604e58d58d0f93f15ae8ded77235f1fb5dafa73846b0f164d7e"
     },
     {
       "path": "evidence/paper-execution-research-integration/phase-0/evidence-index.json",
@@ -158,6 +162,10 @@
       "sha256": "32d65557201bd20c455d8f424c5319d2e9c44f7239f3f662b32f731e195f8da9"
     },
     {
+      "path": "scripts/calibrate_execution_liquidity.py",
+      "sha256": "094fb8f7348504acd24f9b55cad851b28ec62b8ad31cbe66d8c5308521565117"
+    },
+    {
       "path": "scripts/compare_training_models.py",
       "sha256": "91db2d146c762bee70aa2f71a47fd64fb80cc01e2a6f881a7d729473c7d90017"
     },
@@ -199,7 +207,7 @@
     },
     {
       "path": "scripts/run_annual_continuous_backtests.py",
-      "sha256": "bd539997aa82c17dbe26d3f487e305fa8b87194c24ac50c6aee3ae47b30a1fbf"
+      "sha256": "b1c3144526879b405686a69945f01182ddef057d8c16d264e766874a564b0f81"
     },
     {
       "path": "scripts/run_backtest_stress.py",
@@ -220,6 +228,10 @@
     {
       "path": "scripts/select_lightgbm_candidate.py",
       "sha256": "779dea51bcb9d022523f13bb17fe05ea9d116f3bdcfac9537fbd5e33b50af05a"
+    },
+    {
+      "path": "src/uq/adapters/mootdx_source.py",
+      "sha256": "40329c725ed669fdd535d31e4257b450ed9e42d08e0b11dd49e196348ce81252"
     },
     {
       "path": "src/uq/backtest/engine.py",
@@ -248,6 +260,10 @@
     {
       "path": "src/uq/evaluation/benchmark_backtest.py",
       "sha256": "e2417740ea21e3ad2dc81d12f64c25587d63880793300800ea1231f00b4ed694"
+    },
+    {
+      "path": "src/uq/evaluation/execution_liquidity.py",
+      "sha256": "39c07a48798faa441993d5d3ffdd252dd73b6d54e354231d435ff29f9fb66778"
     },
     {
       "path": "src/uq/evaluation/experiment_archive.py",
@@ -406,6 +422,10 @@
       "sha256": "ebe0d0e48984ae673ad54fda9c095c046e4161ce013d2f1c3b7d992ed312018b"
     },
     {
+      "path": "tests/test_execution_liquidity.py",
+      "sha256": "e06ee6b95844f62ad627eeb38beee8ace486c6f87ead05792e0e127afac4a216"
+    },
+    {
       "path": "tests/test_experiment_archive.py",
       "sha256": "68f5dce1edf06a7ebf229a7b375ec5f1dc70726ce7a96e377a8388f435cfc2ba"
     },
@@ -428,6 +448,10 @@
     {
       "path": "tests/test_model_qlib_export.py",
       "sha256": "81170c7e0643ee54d90a5a47daec9392f6377e912b1fd5e8ef0ca91f8d6d0d8e"
+    },
+    {
+      "path": "tests/test_mootdx_source.py",
+      "sha256": "82bc1439e02f1d7a415afa4096c415a0156182affa03925bae0a78246596f668"
     },
     {
       "path": "tests/test_paper_backtest_reconciliation.py",
@@ -471,7 +495,7 @@
     },
     {
       "path": "tests/test_run_annual_continuous_backtests.py",
-      "sha256": "3512a76d1cd14e7f18402caae7de77a9cfd38174ec1a3c8d93c4d331ebf44731"
+      "sha256": "a0fee7f909eea5c1f45ee26af7aaa1eea34f485d96367d8dd114a7d4d7c03220"
     },
     {
       "path": "tests/test_walk_forward.py",
@@ -495,6 +519,7 @@
     "evidence/trading-grade/backtest-v3-implementation-v1.json",
     "evidence/trading-grade/benchmark-tradeability-v3-20261130.json",
     "evidence/trading-grade/evaluation-implementation-v1.json",
+    "evidence/trading-grade/execution-liquidity-calibration-20261130.json",
     "evidence/trading-grade/experiment-archive-and-qlib-observability-v1.json",
     "evidence/trading-grade/experiment-archive-implementation-v1.json",
     "evidence/trading-grade/factor-screening-v1.json",

@@ -5200,3 +5200,115 @@ artifact lockfile 摘要一致；六份 dev+real 的 lockfile SHA-256 均为
 `e187bb967a2cd44ecfe81f643e541e7d1aab261e1c0b66c1c45ff1b5cc1043b0`。
 课程规则检查 run `46307492817` 也通过。该矩阵关闭当前精确提交的
 CI/F4 门禁，不改变历史 PIT、正式质量签名或策略有效性仍待独立评审的结论。
+
+## 2026-11-30 — 公司行为证据纠正、TDX 分钟流动性与容量校准
+
+审查基线为已认证提交 `fd5619263903f53bf7660ea9fadc4898fbbedad6` 后的未提交
+工作树。计划中仍有多处“真实完整事件面板未发布/继续阻断”，但本地已有
+review v5、panel v7、tax review v1 和实际 v5 回测绑定。本轮先按当前源码重算
+并纠正文档，再处理仍可直接用真实数据推进的容量缺口。
+
+### 公司行为面板
+
+252 日 review
+`data/trading-grade-history/reviews/annual-corporate-action-review-v5-252-2023-01-04/review.json`
+（SHA-256 `e52f57d8…`）包含：
+
+- 5 个完整配股排除；
+- 21 条特殊重整排除，覆盖 13 个唯一标的；
+- 59 个普通送转零现金决定；
+- 4 个跨公告发行人总额决定；
+- 84 份逐事件来源文件。
+
+用 `DividendEventStore`、该 review、252 日 governed calendar 和 CSI-All
+窗口并集重新调用发布器的 `_corporate_action_events_frame` 与
+`_scope_corporate_actions`，得到 generation
+`cc05db3742ebbf30cd62f62bee3c78e2b7a6d8735e1b501481ffba453f1bbcbf`，
+与 v5 配置绑定完全一致。`BacktestMarketDatasetStore` owning read
+得到 3,417 行：3,394 个 dividend、5 个 rights exclusion、13 个 special
+exclusion、各 1 个 rights/dividend/resolution/pure-share coverage 行。
+`load_domestic_individual_tax_review` 对全部 3,394 个 dividend 重验
+review 指纹 `dd81fda3…` 和发行人文件，因此该真实回溯面板已经进入 v5、
+paper v3 与基准，不再是未发布功能缺口。历史供应商 vintage、09:00 可见性、
+完整特殊事件之外的经济全集和独立质量批准仍未证明。
+
+### 年度连续回放入口
+
+发现 `run_annual_continuous_backtests.py` 内嵌旧目标报告哈希
+`62c39119…`，当前已发布报告实际为 `72922add…`，导致入口无法复用当前 488
+个目标分区。逐一更新硬编码值会让每个新合法报告再次失效，也会把“替换报告”
+和“重新认证代码”混在一起。修复为 CLI 必填
+`--target-report-sha256`，函数在执行前核对调用方显式期望哈希，再把实际哈希
+写入结果。回归同时验证错误哈希拒绝、正确哈希通过。2026-11-30 的校准账户
+使用 `72922add6dad2d09722d1010bc7625ff282f64d7f71bb0ea6a1f8ac73e07896e`
+成功重放两模型各 244 个决策日。
+
+### TDX 分钟输入与容量校准
+
+`MootdxSourceAdapter.fetch_intraday_minute_batch` 新增 historical
+`minutes(symbol,date)` 路径：
+
+- 每个请求必须绑定规范 session；
+- 保留原始响应 bytes、SHA-256、活动 server 和字段集合；
+- TDX 标准协议 `vol` 是 lot，规范化 volume 时乘 100；
+- 完整 session 应为 240 行；短响应返回 `partial_rows`，绝不补零；
+- 空响应或上游错误显式保留，不能作为零成交；
+- 由 `scripts/calibrate_execution_liquidity.py` 的样本失败率上限 fail closed。
+
+新增 `execution_liquidity_calibration.v1`、纯校验/校准模块和 CLI。校准使用：
+
+- 训练：2023 年 6 个日期、每日按成交额分层 10 个沪/深 A 股样本；
+- 验证：2025 年 6 个日期、同法 60 个样本；
+- `open_5m_volume[t] / full_volume[t-1]`，只使用执行决策日已知的前一日容量；
+- 训练 5% 分位、开盘 5 分钟最多 5% 分钟量、向下取整到 0.01%；
+- 验证越界不得超过 15%，最低每段 30 样本。
+
+训练 5% 分位为 2.9495%，因此推荐日成交量参与上限 **0.14%**。验证 60 个中
+2 个越界（3.33%）。报告
+`data/trading-grade-history/reports/execution-liquidity-calibration-v3-20261130.json`
+SHA-256 为
+`a0f4ab5e0cd4d7f8ed3f40c15a6a62971f5e23c5dbda32b077f599033292b3e9`，
+绑定 120 个 canonical/分钟来源记录、code HEAD 和 lockfile。报告固定
+`market_capacity_certified=false`、`impact_model_calibrated=false`；
+TDX minute 端点只有顺序行、没有日内 timestamp，且当前拉取不证明历史
+vendor vintage 或 strict PIT。
+
+### 校准后账户与容量结果
+
+以 0.14% 参数发布独立 v5 config `0b746c0f…`，未改旧 5% config。252 会话：
+
+| 模型 | result generation | fill | cumulative | risk breach | max drawdown |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 线性 | `ec0122bb…` | 97.51% | -10.6167% | 3 | 21.0721% |
+| LightGBM | `faebda3a…` | 91.96% | -6.3873% | 3 | 20.1934% |
+
+同一策略按 95% fill、零风险越限政策做资金网格：
+
+| 模型 / 资本 | 1,000 万 fill | 1 亿 fill | 未定价订单（1,000 万 / 1 亿） |
+| --- | ---: | ---: | ---: |
+| 线性 | 61.18% | 15.44% | 0 / 0 |
+| LightGBM | 45.84% | 10.82% | 14 / 15 |
+
+Stress generation 分别为 `035474bd…` / `91905731…`，均
+`market_capacity_certified=false`。按声明政策没有任何测试资本档通过，
+包括 100 万。这个结果淘汰了原 5% 假设下“100 万可行”的乐观结论；亏损策略
+在大资本下出现较低亏损，只说明大量现金裁剪降低了暴露，不构成容量通过。
+
+### 保留边界
+
+- 120 个样本是有日期跨度和流动性分层的时间外 pilot，不是全市场逐订单
+  反事实成交；只能用于保守容量参数，不足以取得正式 capacity certification。
+- 5 分钟起点依赖 TDX 240 行顺序，报告明确没有分钟 timestamp。
+- 冲击需要订单级反事实 fills、L1/L2 quote/order-book 或券商成交回报；
+  当前公开分钟量不能给出因果冲击系数。
+- 历史 vendor vintage、09:00 可见性、历史 ST/行业版本、未观察新 OOS 和正式
+  生产签名仍各自独立未完成。
+
+定向验证：`.venv/bin/python -m pytest tests/test_execution_liquidity.py
+tests/test_mootdx_source.py tests/test_run_annual_continuous_backtests.py -q
+--tb=short` → **15 passed**。source-pin 重钉后的冻结树普通完整套件 →
+**2,153 passed、44 skipped、389 warnings**（347.24 秒）。Qlib 完整套件的
+代码/行为部分 → **2,195 passed、1 skipped、454 warnings**（509.06 秒），
+唯一失败是尚未刷新的 pin；同一 pin 的定向测试随后通过，预期最终计数
+2,196。`git diff --check`、schema JSON 解析和新增脚本 `py_compile` 通过。
+exact-SHA CI/F4 将在提交推送后执行。
