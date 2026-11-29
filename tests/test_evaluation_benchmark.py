@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -11,6 +12,7 @@ from uq.errors import ContractError
 from uq.evaluation.benchmark import (
     BenchmarkWeightStore,
     build_benchmark_weight_partitions,
+    build_benchmark_weight_partitions_with_coverage,
     read_pit_benchmark_membership,
 )
 
@@ -147,6 +149,116 @@ def test_industry_neutral_benchmark_equalizes_industry_budgets():
     assert weights["2025-01-03"]["weight"].tolist() == [0.5, 0.5]
 
 
+def test_market_cap_listwise_exclusion_renormalizes_and_discloses_missing_keys():
+    caps = pd.DataFrame([
+        {"date": "2025-01-02", "instrument": "A", "market_cap": 10.0},
+        {"date": "2025-01-02", "instrument": "C", "market_cap": 70.0},
+        {"date": "2025-01-03", "instrument": "A", "market_cap": 1.0},
+        {"date": "2025-01-03", "instrument": "C", "market_cap": 3.0},
+    ])
+
+    build = build_benchmark_weight_partitions_with_coverage(
+        _members(),
+        scheme="market_cap_weighted",
+        market_cap=caps,
+        coverage_policy="listwise_exclude",
+    )
+
+    assert build.partitions["2025-01-02"]["weight"].tolist() == pytest.approx([0.125, 0.875])
+    assert build.coverage == [
+        {
+            "date": "2025-01-02",
+            "membership_count": 3,
+            "available_count": 2,
+            "excluded_count": 1,
+            "complete": False,
+            "excluded": [{"instrument": "B", "reason": "missing_market_cap"}],
+        },
+        {
+            "date": "2025-01-03",
+            "membership_count": 2,
+            "available_count": 2,
+            "excluded_count": 0,
+            "complete": True,
+            "excluded": [],
+        },
+    ]
+
+    with_null = caps.copy()
+    with_null.loc[
+        (with_null["date"] == "2025-01-02")
+        & (with_null["instrument"] == "A"),
+        "market_cap",
+    ] = None
+    null_build = build_benchmark_weight_partitions_with_coverage(
+        _members(),
+        scheme="market_cap_weighted",
+        market_cap=with_null,
+        coverage_policy="listwise_exclude",
+    )
+    assert null_build.coverage[0]["excluded"] == [
+        {"instrument": "A", "reason": "missing_market_cap"},
+        {"instrument": "B", "reason": "missing_market_cap"},
+    ]
+    assert null_build.partitions["2025-01-02"]["instrument"].tolist() == ["C"]
+
+
+def test_industry_listwise_exclusion_separates_missing_and_unknown_labels():
+    industries = pd.DataFrame([
+        {"date": "2025-01-02", "instrument": "A", "industry": "technology"},
+        {"date": "2025-01-02", "instrument": "C", "industry": "finance"},
+        {"date": "2025-01-03", "instrument": "A", "industry": "UNKNOWN"},
+        {"date": "2025-01-03", "instrument": "C", "industry": "finance"},
+    ])
+
+    build = build_benchmark_weight_partitions_with_coverage(
+        _members(),
+        scheme="industry_neutral",
+        industry=industries,
+        coverage_policy="listwise_exclude",
+    )
+
+    assert build.partitions["2025-01-02"].set_index("instrument")["weight"].to_dict() == (
+        pytest.approx({"A": 0.5, "C": 0.5})
+    )
+    assert build.partitions["2025-01-03"]["instrument"].tolist() == ["C"]
+    assert build.partitions["2025-01-03"]["weight"].tolist() == [1.0]
+    assert build.coverage[0]["excluded"] == [
+        {"instrument": "B", "reason": "missing_industry"}
+    ]
+    assert build.coverage[1]["excluded"] == [
+        {"instrument": "A", "reason": "unknown_industry"}
+    ]
+
+
+def test_listwise_policy_does_not_hide_present_invalid_or_empty_populations():
+    invalid_caps = pd.DataFrame([
+        {"date": "2025-01-02", "instrument": "A", "market_cap": 10.0},
+        {"date": "2025-01-02", "instrument": "B", "market_cap": 0.0},
+        {"date": "2025-01-02", "instrument": "C", "market_cap": 70.0},
+        {"date": "2025-01-03", "instrument": "A", "market_cap": 1.0},
+        {"date": "2025-01-03", "instrument": "C", "market_cap": 3.0},
+    ])
+    with pytest.raises(ContractError, match="finite and positive"):
+        build_benchmark_weight_partitions_with_coverage(
+            _members(),
+            scheme="market_cap_weighted",
+            market_cap=invalid_caps,
+            coverage_policy="listwise_exclude",
+        )
+
+    with pytest.raises(ContractError, match="no market-cap members"):
+        build_benchmark_weight_partitions_with_coverage(
+            pd.DataFrame([
+                {"date": "2025-01-02", "instrument": "A"},
+                {"date": "2025-01-02", "instrument": "B"},
+            ]),
+            scheme="market_cap_weighted",
+            market_cap=pd.DataFrame(columns=["date", "instrument", "market_cap"]),
+            coverage_policy="listwise_exclude",
+        )
+
+
 @pytest.mark.parametrize("scheme,kwargs,pattern", [
     ("market_cap_weighted", {}, "requires point-in-time market cap"),
     ("industry_neutral", {}, "requires point-in-time industry"),
@@ -266,6 +378,96 @@ def test_benchmark_weight_store_binds_inputs_and_roundtrips_immutably(tmp_path):
     frame.to_parquet(data_path, index=False)
     with pytest.raises(ContractError, match="data checksum"):
         store.read(manifest["generation_id"])
+
+
+def test_benchmark_weight_store_publishes_and_verifies_v2_listwise_disclosure(tmp_path):
+    from uq.contracts.model_layer import model_manifest_identities, sha256_json
+
+    calendar = [date(2025, 1, 2), date(2025, 1, 3)]
+    membership_store = IndexMembershipStore(tmp_path / "membership")
+    _publish_membership(
+        membership_store,
+        date(2025, 1, 1),
+        ["000001.XSHE", "000002.XSHE", "600000.XSHG"],
+        calendar,
+    )
+    members, membership_set = read_pit_benchmark_membership(
+        membership_store,
+        universe_id="a500",
+        calendar_dates=[day.isoformat() for day in calendar],
+        start_date="2025-01-02",
+        end_date="2025-01-03",
+    )
+    caps = pd.DataFrame([
+        {"date": "2025-01-02", "instrument": "000001.XSHE", "market_cap": 10.0},
+        {"date": "2025-01-02", "instrument": "600000.XSHG", "market_cap": 90.0},
+        {"date": "2025-01-03", "instrument": "000001.XSHE", "market_cap": 20.0},
+        {"date": "2025-01-03", "instrument": "600000.XSHG", "market_cap": 80.0},
+    ])
+    build = build_benchmark_weight_partitions_with_coverage(
+        members,
+        scheme="market_cap_weighted",
+        market_cap=caps,
+        coverage_policy="listwise_exclude",
+    )
+    exposure_binding = {
+        "generation_id": "7" * 64,
+        "manifest_digest_sha256": "8" * 64,
+        "data_checksum_sha256": "9" * 64,
+        "controls": ["market_cap"],
+        "source_id": "reviewed exposure",
+        "source_approval_ref": "diagnostic",
+    }
+    store = BenchmarkWeightStore(tmp_path / "benchmark")
+    manifest = store.publish(
+        build.partitions,
+        scheme="market_cap_weighted",
+        universe_id="a500",
+        membership_set=membership_set,
+        membership_panel=members,
+        backtest_config_binding={"generation_id": "1" * 64, "manifest_digest_sha256": "2" * 64},
+        strategy_schedule_binding={
+            "generation_id": "3" * 64,
+            "manifest_digest_sha256": "4" * 64,
+            "decision_dates": ["2025-01-02", "2025-01-03"],
+        },
+        strategy_universe_binding={
+            "generation_id": "5" * 64,
+            "universe_id": "a500",
+            "members_checksum_sha256": "6" * 64,
+        },
+        terminal_liquidation=False,
+        exposure_binding=exposure_binding,
+        coverage_policy="listwise_exclude",
+        coverage=build.coverage,
+    )
+    restored, partitions = store.read(
+        manifest["generation_id"], membership_panel=members
+    )
+    assert restored == manifest
+    assert restored["contract_version"] == 2
+    assert restored["schema_version"] == "2.0.0"
+    assert restored["coverage"] == build.coverage
+    assert partitions["2025-01-02"]["instrument"].tolist() == [
+        "000001.XSHE", "600000.XSHG"
+    ]
+
+    manifest_path = (
+        store.panel_root / f"generation={manifest['generation_id']}" / "manifest.json"
+    )
+    tampered = json.loads(manifest_path.read_text(encoding="utf-8"))
+    tampered["coverage"][0]["available_count"] = 1
+    tampered["coverage"][0]["excluded_count"] = 2
+    tampered["disclosure_checksum_sha256"] = sha256_json(tampered["coverage"])
+    generation, digest = model_manifest_identities(
+        tampered, schema_name="benchmark_weight_panel"
+    )
+    tampered["generation_id"] = generation
+    tampered["manifest_digest_sha256"] = digest
+    manifest_path.write_text(json.dumps(tampered), encoding="utf-8")
+    manifest_path.parent.rename(store.panel_root / f"generation={generation}")
+    with pytest.raises(ContractError, match="coverage counts|account for"):
+        store.read(generation, membership_panel=members)
 
 
 def test_benchmark_panel_refuses_cap_weighting_without_pit_exposure_binding():

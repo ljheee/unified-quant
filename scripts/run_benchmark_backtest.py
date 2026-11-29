@@ -27,6 +27,12 @@ def main(argv: list[str] | None = None) -> int:
                         help="continuous walk-forward receipt store; enables its terminal-liquidation replay")
     parser.add_argument("--scheme", required=True,
                         choices=("equal_weight", "market_cap_weighted", "industry_neutral"))
+    parser.add_argument(
+        "--coverage-policy",
+        choices=("require_complete", "listwise_exclude"),
+        default="require_complete",
+        help="missing-control policy; listwise exclusion is an explicit research diagnostic",
+    )
     parser.add_argument("--exposure-root", type=Path,
                         help="owning PIT factor exposure store (required for cap/industry weighting)")
     parser.add_argument("--exposure-generation",
@@ -51,6 +57,7 @@ def main(argv: list[str] | None = None) -> int:
             exposure_generation_id=args.exposure_generation,
             walk_forward_root=args.walk_forward_root,
             tax_review_path=args.tax_review_json,
+            coverage_policy=args.coverage_policy,
         )
     except (ContractError, OSError, ValueError) as exc:
         print(json.dumps({"status": "publication_rejected", "error": str(exc)}, ensure_ascii=False))

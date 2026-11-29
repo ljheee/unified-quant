@@ -63,7 +63,7 @@
     },
     {
       "path": "cr.md",
-      "sha256": "1b2149bc46a1229a8a5ce494c046bae6fed3002848075f4409bdfa83d3cf31d4"
+      "sha256": "a815460ff52457e6d58bbc0e56eccc63eaa4ab2e0df7eacfc6c0075d25e7cdfd"
     },
     {
       "path": "docs/subsystems/README.md",
@@ -83,15 +83,15 @@
     },
     {
       "path": "docs/subsystems/training-evaluation.md",
-      "sha256": "26d2d27d4ee2955c7f3c3f3565f303858a0e05e9111ba1cc88d01e93d3b22816"
+      "sha256": "f1f00e962ce0a05c4edf7ffc5171a9efdb092c79a8cda7cedfa41cca1a4ecae2"
     },
     {
       "path": "docs/trading-grade-progress.md",
-      "sha256": "4ef3ceb6c875ecbdd3634368e5655e25640207ea93281dcb6182699aabf444d3"
+      "sha256": "46641aac76cca30a78e64e90cfa8c4e5fcf52f535199e012c6097e23a559941b"
     },
     {
       "path": "docs/trading-grade-training-plan.md",
-      "sha256": "eacc950a4fa3ea89fb42fa84a91b1ded4cb5ab048b48c72356543d33ee7d5bf9"
+      "sha256": "2029533800214bbd3e55008f65179ab0b2c285cb198fcf3508711ecaee85fc9c"
     },
     {
       "path": "docs/user-guide.md",
@@ -215,7 +215,7 @@
     },
     {
       "path": "src/uq/contracts/model_layer.py",
-      "sha256": "539ffe320ecc45b58cf58253f660dfb44bbef180fc3910186ea8bc7b930d8a54"
+      "sha256": "876ba480f70fcdad8e97478a52a65da257f11fe3edfc081d1862ef182dbd1b27"
     },
     {
       "path": "src/uq/evaluation/__init__.py",
@@ -223,7 +223,7 @@
     },
     {
       "path": "src/uq/evaluation/benchmark.py",
-      "sha256": "bfa1f0d3caf669178e053d9de5bf3b6c5b2651b0fd9acccea0864ef528b1c8e1"
+      "sha256": "b8bdba6d1c34ac93655dd01f935b2cfe428d1c5057e806e8e2f1a0cc7a6c203f"
     },
     {
       "path": "src/uq/evaluation/experiment_archive.py",

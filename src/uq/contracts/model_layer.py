@@ -484,7 +484,12 @@ def validate_model_contract(schema_name: str, payload: dict[str, Any]) -> None:
     elif schema_name == "feature_schema_v2":
         validate_contract("feature_schema.v2.json", payload)
     elif schema_name == "benchmark_weight_panel":
-        validate_contract("benchmark_weight_panel.v1.json", payload)
+        validate_contract(
+            "benchmark_weight_panel.v2.json"
+            if payload.get("contract_version") == 2
+            else "benchmark_weight_panel.v1.json",
+            payload,
+        )
     elif schema_name == "feature_preprocessing_v2":
         validate_contract("feature_preprocessing.v2.json", payload)
     elif schema_name in _PAPER_EXECUTION_FAMILIES and payload.get("contract_version") in {2, 3}:

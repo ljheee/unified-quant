@@ -16,7 +16,13 @@ from ..contracts.artifacts import UniverseSnapshotStore
 from ..contracts.index_membership import IndexMembershipStore
 from ..errors import ContractError
 from ..research_chain.owning_contracts import BacktestConfigStore, BacktestMarketDatasetStore, FactorExposureStore
-from .benchmark import BenchmarkScheme, BenchmarkWeightStore, build_benchmark_weight_partitions, read_pit_benchmark_membership
+from .benchmark import (
+    BenchmarkScheme,
+    BenchmarkWeightStore,
+    CoveragePolicy,
+    build_benchmark_weight_partitions_with_coverage,
+    read_pit_benchmark_membership,
+)
 from .report import _verified_result
 
 
@@ -74,6 +80,7 @@ def publish_benchmark_backtest(
     exposure_generation_id: str | None = None,
     walk_forward_root: Path | str | None = None,
     tax_review_path: Path | str | None = None,
+    coverage_policy: CoveragePolicy = "require_complete",
 ) -> dict[str, Any]:
     """Build, immutably publish and execute a benchmark on a strategy's schedule.
 
@@ -237,21 +244,28 @@ def publish_benchmark_backtest(
     if scheme == "market_cap_weighted":
         if exposure_panel is None:
             raise ContractError("market-cap benchmark exposure panel is unavailable")
-        weights = build_benchmark_weight_partitions(
+        build = build_benchmark_weight_partitions_with_coverage(
             membership,
             scheme=scheme,
             market_cap=exposure_panel[["date", "instrument", "market_cap"]],
+            coverage_policy=coverage_policy,
         )
     elif scheme == "industry_neutral":
         if exposure_panel is None:
             raise ContractError("industry benchmark exposure panel is unavailable")
-        weights = build_benchmark_weight_partitions(
+        build = build_benchmark_weight_partitions_with_coverage(
             membership,
             scheme=scheme,
             industry=exposure_panel[["date", "instrument", "industry"]],
+            coverage_policy=coverage_policy,
         )
     else:
-        weights = build_benchmark_weight_partitions(membership, scheme=scheme)
+        build = build_benchmark_weight_partitions_with_coverage(
+            membership,
+            scheme=scheme,
+            coverage_policy=coverage_policy,
+        )
+    weights = build.partitions
     if sorted(weights) != schedule_dates:
         raise ContractError("PIT membership does not cover every strategy rebalance date")
 
@@ -272,6 +286,8 @@ def publish_benchmark_backtest(
         strategy_universe_binding=strategy_universe_binding,
         terminal_liquidation=terminal_liquidation,
         exposure_binding=exposure_binding,
+        coverage_policy=coverage_policy,
+        coverage=build.coverage if coverage_policy == "listwise_exclude" else None,
     )
     panel_manifest, weight_partitions = weight_store.read(
         panel_manifest["generation_id"], membership_panel=membership
@@ -369,5 +385,10 @@ def publish_benchmark_backtest(
             config, result_frames, terminal_liquidation,
         ),
         "membership_precision": "monthly_approximation",
+        "coverage_policy": coverage_policy,
+        "coverage_complete": all(row["complete"] for row in build.coverage),
+        "membership_count": sum(row["membership_count"] for row in build.coverage),
+        "available_count": sum(row["available_count"] for row in build.coverage),
+        "excluded_count": sum(row["excluded_count"] for row in build.coverage),
         "signed_by_publisher": False,
     }

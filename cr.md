@@ -4984,3 +4984,33 @@ tests/test_publish_backtest_market_data.py tests/test_trading_grade_source_pins.
 tests/test_adjustment_segment_repair.py tests/test_publish_adjustment_repair.py`
 全部通过。此处只解除 252 日数据版本阻断，不签发正式质量、历史 vendor
 vintage 或严格 PIT 结论。
+
+## 2026-11-29 — 市值与行业基准的当日 listwise exclusion v2
+
+维护者批准“行业和停牌缺失采用当日 listwise exclusion 并完整披露”后，新增
+`benchmark_weight_panel.v2`，同时保留 `require_complete` 默认路径和 v1 读取。
+显式 `listwise_exclude` 只剔除当日缺少 required control 的成员，在剩余成员中
+重新归一化，并记录原始成员数、可用成员数、逐键原因和 complete 标志。市值
+null/缺键记 `missing_market_cap`；行业 null/缺键记 `missing_industry`，
+`UNKNOWN` 单独记 `unknown_industry`。零值、负数、无穷、不可转换市值、非字符串
+行业或剔除后空总体仍硬失败。v2 reader 重新证明“权重键 + 剔除键 = PIT 成员”，
+并重算披露 checksum、计数和 partition generation；v1 仍要求权重精确覆盖全部
+成员。
+
+真实 244 决策日的 test-key v5 诊断使用 exposure `0188e511…`。市值面板 generation
+`34efdab4…`、结果 `397e20d2…`，累计 **+2.3837%**；行业中性面板
+`4ef71389…`、结果 `f5b7d6de…`，累计 **-0.2801%**。两份面板各从 1,107,723
+个成员日剔除 5,500 行，分别全部为 `missing_market_cap` 与
+`missing_industry`，各保留 1,102,223 行；`000045.XSHE` 的 11 个已知缺日逐日
+披露。线性与 LightGBM 对两基准的年化超额/IR 分别为 **-10.5521%/-0.414**、
+**-7.3581%/-0.344**、**-7.8558%/-0.296**、**-4.6618%/-0.197**，四份 evaluation
+报告 SHA-256 依次为 `afcfb3f0…`、`c0125a33…`、`15c645f3…`、`f86e9143…`。
+报告明确 `research_diagnostic_not_official_index_replication`，不冒充官方指数，
+也未升级为正式 OOS 或质量结论。
+
+验证：`.venv/bin/python -m pytest tests/test_evaluation_benchmark.py
+tests/test_evaluation_report.py tests/test_backtest_v5_domestic_individual_tax.py
+-q --tb=short` → **50 passed**。合成回归覆盖 v1 兼容、完整模式拒绝缺失、listwise
+市值/行业重归一化、null 与 `UNKNOWN`、无效已存在值拒绝、空总体拒绝、v2
+发布/读回、披露篡改拒绝。真实服务没有再调用；真实任务只读取既有 test-key
+exposure、backtest result、market/action/tax inputs。

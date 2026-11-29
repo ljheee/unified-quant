@@ -13,9 +13,10 @@ import json
 import os
 import shutil
 import uuid
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
@@ -32,6 +33,16 @@ from ..contracts.index_membership import (
 from .metrics import session_dates
 
 BenchmarkScheme = Literal["equal_weight", "market_cap_weighted", "industry_neutral"]
+CoveragePolicy = Literal["require_complete", "listwise_exclude"]
+
+
+@dataclass(frozen=True)
+class BenchmarkWeightBuild:
+    """Benchmark partitions plus the daily member accounting that produced them."""
+
+    partitions: dict[str, pd.DataFrame]
+    coverage: list[dict[str, Any]]
+    coverage_policy: CoveragePolicy
 
 
 def read_pit_benchmark_membership(
@@ -85,8 +96,14 @@ def read_pit_benchmark_membership(
     return membership, membership_set
 
 
-def _validate_rows(frame: pd.DataFrame, *, columns: list[str], label: str) -> pd.DataFrame:
-    if not isinstance(frame, pd.DataFrame) or frame.empty:
+def _validate_rows(
+    frame: pd.DataFrame,
+    *,
+    columns: list[str],
+    label: str,
+    allow_empty: bool = False,
+) -> pd.DataFrame:
+    if not isinstance(frame, pd.DataFrame) or (frame.empty and not allow_empty):
         raise ContractError(f"{label} input must be a non-empty DataFrame")
     if frame.columns.tolist() != columns:
         raise ContractError(f"{label} columns must be exactly {columns}")
@@ -181,8 +198,13 @@ def build_benchmark_weight_partitions(
             columns=["date", "instrument", "market_cap"],
             label="benchmark market cap",
         )
-        if (not pd.api.types.is_numeric_dtype(caps["market_cap"])
-                or pd.api.types.is_bool_dtype(caps["market_cap"])):
+        if (
+            not caps.empty
+            and (
+                not pd.api.types.is_numeric_dtype(caps["market_cap"])
+                or pd.api.types.is_bool_dtype(caps["market_cap"])
+            )
+        ):
             raise ContractError("benchmark market cap must be numeric, not boolean")
         try:
             values = caps["market_cap"].to_numpy(dtype=float)
@@ -249,6 +271,189 @@ def build_benchmark_weight_partitions(
     return weights
 
 
+def build_benchmark_weight_partitions_with_coverage(
+    membership: pd.DataFrame,
+    *,
+    scheme: BenchmarkScheme,
+    market_cap: pd.DataFrame | None = None,
+    industry: pd.DataFrame | None = None,
+    coverage_policy: CoveragePolicy = "require_complete",
+) -> BenchmarkWeightBuild:
+    """Build weights and disclose the exact member set used on every date.
+
+    ``require_complete`` preserves the original contract: any missing control
+    row refuses the whole panel. ``listwise_exclude`` is an explicit research
+    diagnostic policy: a member missing the control is omitted for that date,
+    the remaining population is renormalized, and the omission is recorded in
+    the returned coverage rows. A present-but-invalid market cap or a non-string
+    industry remains a hard error; listwise policy covers absence, not bad data.
+    """
+    if coverage_policy not in {"require_complete", "listwise_exclude"}:
+        raise ContractError(f"unsupported benchmark coverage policy: {coverage_policy}")
+    members = _validate_rows(
+        membership, columns=["date", "instrument"], label="benchmark membership"
+    )
+    if coverage_policy == "require_complete":
+        weights = build_benchmark_weight_partitions(
+            members, scheme=scheme, market_cap=market_cap, industry=industry
+        )
+        by_date: dict[str, str] = {}
+        for day, part in weights.items():
+            day_members = members.loc[members["date"] == day]
+            if set(part["instrument"]) != set(day_members["instrument"]):
+                raise ContractError(
+                    f"benchmark coverage does not match PIT membership on {day}"
+                )
+            by_date[day] = day
+        coverage = [
+            {
+                "date": day,
+                "membership_count": len(members.loc[members["date"] == day]),
+                "available_count": len(members.loc[members["date"] == day]),
+                "excluded_count": 0,
+                "complete": True,
+                "excluded": [],
+            }
+            for day in sorted(by_date)
+        ]
+        return BenchmarkWeightBuild(weights, coverage, coverage_policy)
+
+    caps_by_date: dict[str, pd.DataFrame] = {}
+    if scheme == "market_cap_weighted":
+        if market_cap is None:
+            raise ContractError("market-cap benchmark requires point-in-time market cap")
+        caps = _validate_rows(
+            market_cap,
+            columns=["date", "instrument", "market_cap"],
+            label="benchmark market cap",
+            allow_empty=True,
+        )
+        if not caps.empty and pd.api.types.is_bool_dtype(caps["market_cap"]):
+            raise ContractError("benchmark market cap must be numeric, not boolean")
+        values = pd.to_numeric(caps["market_cap"], errors="coerce")
+        invalid_numeric = caps["market_cap"].notna() & values.isna()
+        present = values.notna()
+        if invalid_numeric.any() or not np.isfinite(values[present]).all() or (
+            values[present] <= 0
+        ).any():
+            raise ContractError("benchmark market cap must be finite and positive")
+        caps["market_cap"] = values
+        caps_by_date = {
+            day: group[["instrument", "market_cap"]].reset_index(drop=True)
+            for day, group in caps.groupby("date", sort=False)
+        }
+
+    industries_by_date: dict[str, pd.DataFrame] = {}
+    if scheme == "industry_neutral":
+        if industry is None:
+            raise ContractError("industry-neutral benchmark requires point-in-time industry")
+        industries = _validate_rows(
+            industry,
+            columns=["date", "instrument", "industry"],
+            label="benchmark industry",
+            allow_empty=True,
+        )
+        for value in industries["industry"]:
+            if pd.isna(value):
+                continue
+            if not isinstance(value, str):
+                raise ContractError("benchmark industry labels must be strings or null")
+        industries["industry"] = industries["industry"].map(
+            lambda value: value.strip() if isinstance(value, str) else value
+        )
+        industries_by_date = {
+            day: group[["instrument", "industry"]].reset_index(drop=True)
+            for day, group in industries.groupby("date", sort=False)
+        }
+
+    weights: dict[str, pd.DataFrame] = {}
+    coverage: list[dict[str, Any]] = []
+    for decision_date, day_members in members.groupby("date", sort=True):
+        frame = day_members[["instrument"]].copy()
+        excluded: list[dict[str, str]] = []
+        if scheme == "market_cap_weighted":
+            controls = caps_by_date.get(
+                decision_date,
+                pd.DataFrame(columns=["instrument", "market_cap"]),
+            )
+            aligned = frame.merge(
+                controls, on="instrument", how="left", validate="one_to_one"
+            )
+            missing = aligned["market_cap"].isna()
+            excluded = [
+                {"instrument": str(instrument), "reason": "missing_market_cap"}
+                for instrument in aligned.loc[missing, "instrument"]
+            ]
+            aligned = aligned.loc[~missing].reset_index(drop=True)
+            if aligned.empty:
+                raise ContractError(
+                    f"benchmark has no market-cap members after listwise exclusion on {decision_date}"
+                )
+            total = float(aligned["market_cap"].sum())
+            if not np.isfinite(total) or total <= 0:
+                raise ContractError(f"market-cap total is invalid on {decision_date}")
+            frame = aligned[["instrument"]].copy()
+            frame["weight"] = aligned["market_cap"].to_numpy(dtype=float) / total
+        elif scheme == "industry_neutral":
+            controls = industries_by_date.get(
+                decision_date,
+                pd.DataFrame(columns=["instrument", "industry"]),
+            )
+            aligned = frame.merge(
+                controls, on="instrument", how="left", validate="one_to_one"
+            )
+            missing = aligned["industry"].isna() | aligned["industry"].eq("")
+            unknown = aligned["industry"].map(
+                lambda value: isinstance(value, str) and value.upper() == "UNKNOWN"
+            )
+            excluded = [
+                {
+                    "instrument": str(instrument),
+                    "reason": "unknown_industry" if is_unknown else "missing_industry",
+                }
+                for instrument, is_missing, is_unknown in zip(
+                    aligned["instrument"], missing, unknown
+                )
+                if is_missing or is_unknown
+            ]
+            aligned = aligned.loc[~(missing | unknown)].reset_index(drop=True)
+            if aligned.empty:
+                raise ContractError(
+                    f"benchmark has no industry members after listwise exclusion on {decision_date}"
+                )
+            frame = aligned[["instrument"]].copy()
+            counts = aligned.groupby("industry")["instrument"].transform("count")
+            industry_count = int(aligned["industry"].nunique())
+            frame["weight"] = 1.0 / (
+                industry_count * counts.to_numpy(dtype=float)
+            )
+        else:
+            frame["weight"] = 1.0 / len(frame)
+
+        frame = frame.sort_values("instrument", kind="mergesort").reset_index(drop=True)
+        values = frame["weight"].to_numpy(dtype=float)
+        if (not np.isfinite(values).all() or (values < 0).any()
+                or not np.isclose(float(values.sum()), 1.0, rtol=0, atol=1e-12)):
+            raise ContractError(f"benchmark weights do not normalize on {decision_date}")
+        weights[decision_date] = frame
+        excluded = sorted(excluded, key=lambda item: item["instrument"])
+        membership_count = len(day_members)
+        available_count = len(frame)
+        coverage.append({
+            "date": decision_date,
+            "membership_count": membership_count,
+            "available_count": available_count,
+            "excluded_count": len(excluded),
+            "complete": not excluded,
+            "excluded": excluded,
+        })
+        if membership_count != available_count + len(excluded):
+            raise ContractError(
+                f"benchmark listwise coverage does not account for every member on {decision_date}"
+            )
+    return BenchmarkWeightBuild(weights, coverage, coverage_policy)
+
+
 def _weight_records(frame: pd.DataFrame) -> list[dict[str, object]]:
     ordered = frame.sort_values(["date", "instrument"], kind="mergesort")
     return [
@@ -275,19 +480,29 @@ def _benchmark_partition_bindings(
     membership_digest: str,
     exposure_binding: dict | None,
     config_generation_id: str,
+    contract_version: int = 1,
+    coverage_by_date: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, object]]:
     result = []
     for decision_date, day in frame.groupby("date", sort=True):
         rows = _weight_records(day)
         data_checksum = sha256_json(rows)
-        generation_id = sha256_json({
+        generation_payload: dict[str, Any] = {
             "decision_date": decision_date,
             "scheme": scheme,
             "rows": rows,
             "membership_set_digest_sha256": membership_digest,
             "exposure_binding": exposure_binding,
             "backtest_config_generation_id": config_generation_id,
-        })
+        }
+        if contract_version == 2:
+            if coverage_by_date is None or decision_date not in coverage_by_date:
+                raise ContractError(
+                    f"benchmark coverage is missing for partition {decision_date}"
+                )
+            generation_payload["contract_version"] = 2
+            generation_payload["coverage"] = coverage_by_date[decision_date]
+        generation_id = sha256_json(generation_payload)
         digest_payload = {
             "decision_date": decision_date,
             "generation_id": generation_id,
@@ -299,6 +514,98 @@ def _benchmark_partition_bindings(
             "manifest_digest_sha256": sha256_json(digest_payload),
         })
     return result
+
+
+def _normalize_coverage_rows(
+    coverage: list[dict[str, Any]],
+    *,
+    scheme: BenchmarkScheme,
+    schedule: list[str],
+    membership: pd.DataFrame,
+    weights: pd.DataFrame,
+) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
+    """Validate and canonicalize v2 listwise-exclusion disclosure."""
+    if scheme == "equal_weight":
+        allowed_reasons: set[str] = set()
+    elif scheme == "market_cap_weighted":
+        allowed_reasons = {"missing_market_cap"}
+    else:
+        allowed_reasons = {"missing_industry", "unknown_industry"}
+    if not isinstance(coverage, list) or len(coverage) != len(schedule):
+        raise ContractError("benchmark coverage must contain exactly one row per decision date")
+    normalized: list[dict[str, Any]] = []
+    by_date: dict[str, dict[str, Any]] = {}
+    member_by_date = {
+        day: set(group["instrument"].astype(str))
+        for day, group in membership.groupby("date", sort=False)
+    }
+    weight_by_date = {
+        day: set(group["instrument"].astype(str))
+        for day, group in weights.groupby("date", sort=False)
+    }
+    for row in coverage:
+        if not isinstance(row, dict):
+            raise ContractError("benchmark coverage row must be an object")
+        day = row.get("date")
+        if day not in schedule or day in by_date:
+            raise ContractError("benchmark coverage dates must match the decision schedule")
+        excluded = row.get("excluded")
+        if not isinstance(excluded, list):
+            raise ContractError(f"benchmark coverage exclusions are malformed on {day}")
+        canonical_excluded: list[dict[str, str]] = []
+        seen: set[str] = set()
+        for item in excluded:
+            if not isinstance(item, dict):
+                raise ContractError(f"benchmark coverage exclusion is malformed on {day}")
+            instrument = item.get("instrument")
+            reason = item.get("reason")
+            if (
+                not isinstance(instrument, str)
+                or not instrument
+                or instrument in seen
+                or reason not in allowed_reasons
+            ):
+                raise ContractError(f"benchmark coverage exclusion is invalid on {day}")
+            seen.add(instrument)
+            canonical_excluded.append({"instrument": instrument, "reason": reason})
+        canonical_excluded.sort(key=lambda item: item["instrument"])
+        expected_members = member_by_date.get(day, set())
+        included = weight_by_date.get(day, set())
+        excluded_names = {item["instrument"] for item in canonical_excluded}
+        if included & excluded_names or included | excluded_names != expected_members:
+            raise ContractError(
+                f"benchmark weights and exclusions do not account for PIT membership on {day}"
+            )
+        membership_count = row.get("membership_count")
+        available_count = row.get("available_count")
+        excluded_count = row.get("excluded_count")
+        complete = row.get("complete")
+        if (
+            type(membership_count) is not int
+            or type(available_count) is not int
+            or type(excluded_count) is not int
+            or membership_count != len(expected_members)
+            or available_count != len(included)
+            or excluded_count != len(canonical_excluded)
+            or membership_count != available_count + excluded_count
+            or complete is not (excluded_count == 0)
+            or available_count < 1
+        ):
+            raise ContractError(f"benchmark coverage counts are inconsistent on {day}")
+        canonical = {
+            "date": day,
+            "membership_count": membership_count,
+            "available_count": available_count,
+            "excluded_count": excluded_count,
+            "complete": complete,
+            "excluded": canonical_excluded,
+        }
+        normalized.append(canonical)
+        by_date[day] = canonical
+    normalized.sort(key=lambda item: item["date"])
+    if set(by_date) != set(schedule):
+        raise ContractError("benchmark coverage does not cover every decision date")
+    return normalized, by_date
 
 
 class BenchmarkWeightStore:
@@ -321,9 +628,21 @@ class BenchmarkWeightStore:
         strategy_universe_binding: dict,
         terminal_liquidation: bool,
         exposure_binding: dict | None,
+        coverage_policy: CoveragePolicy = "require_complete",
+        coverage: list[dict[str, Any]] | None = None,
     ) -> dict:
         if scheme not in {"equal_weight", "market_cap_weighted", "industry_neutral"}:
             raise ContractError(f"unsupported benchmark weighting scheme: {scheme}")
+        if coverage_policy not in {"require_complete", "listwise_exclude"}:
+            raise ContractError(
+                f"unsupported benchmark coverage policy: {coverage_policy}"
+            )
+        if coverage_policy == "listwise_exclude" and coverage is None:
+            raise ContractError("listwise benchmark coverage requires daily disclosure")
+        if coverage_policy == "require_complete" and coverage is not None:
+            raise ContractError(
+                "complete-coverage benchmark must not carry listwise disclosure"
+            )
         if scheme != "equal_weight":
             required_control = "market_cap" if scheme == "market_cap_weighted" else "industry"
             if (not isinstance(exposure_binding, dict)
@@ -388,14 +707,28 @@ class BenchmarkWeightStore:
         combined = combined.sort_values(["date", "instrument"], kind="mergesort").reset_index(drop=True)
         if combined.duplicated(["date", "instrument"]).any():
             raise ContractError("benchmark weights contain duplicate date/instrument keys")
-        member_keys = set(zip(normalized_membership["date"], normalized_membership["instrument"]))
-        scheduled_member_keys = {
-            key for key in member_keys if key[0] in set(schedule)
-        }
-        weight_keys = set(zip(combined["date"], combined["instrument"]))
-        if weight_keys != scheduled_member_keys:
-            raise ContractError(
-                "benchmark weights must cover the exact PIT membership on every decision date"
+        contract_version = 2 if coverage_policy == "listwise_exclude" else 1
+        disclosure_by_date: dict[str, dict[str, Any]] = {}
+        if contract_version == 1:
+            member_keys = set(zip(
+                normalized_membership["date"], normalized_membership["instrument"]
+            ))
+            scheduled_member_keys = {
+                key for key in member_keys if key[0] in set(schedule)
+            }
+            weight_keys = set(zip(combined["date"], combined["instrument"]))
+            if weight_keys != scheduled_member_keys:
+                raise ContractError(
+                    "benchmark weights must cover the exact PIT membership on every decision date"
+                )
+        else:
+            assert coverage is not None
+            _, disclosure_by_date = _normalize_coverage_rows(
+                coverage,
+                scheme=scheme,
+                schedule=schedule,
+                membership=normalized_membership,
+                weights=combined,
             )
 
         # A membership-set names snapshots, while the daily rows are reconstructed
@@ -413,10 +746,12 @@ class BenchmarkWeightStore:
             membership_digest=membership_digest,
             exposure_binding=exposure_binding,
             config_generation_id=config_generation,
+            contract_version=contract_version,
+            coverage_by_date=disclosure_by_date or None,
         )
         manifest = {
-            "contract_version": 1,
-            "schema_version": "1.0.0",
+            "contract_version": contract_version,
+            "schema_version": "2.0.0" if contract_version == 2 else "1.0.0",
             "scheme": scheme,
             "universe_id": universe_id,
             "index_code": membership_set["index_code"],
@@ -439,6 +774,14 @@ class BenchmarkWeightStore:
             "generation_id": "0" * 64,
             "manifest_digest_sha256": "0" * 64,
         }
+        if contract_version == 2:
+            normalized_coverage = [disclosure_by_date[day] for day in schedule]
+            manifest.update({
+                "coverage_policy": "listwise_exclude",
+                "benchmark_scope": "research_diagnostic_not_official_index_replication",
+                "coverage": normalized_coverage,
+                "disclosure_checksum_sha256": sha256_json(normalized_coverage),
+            })
         generation, digest = model_manifest_identities(
             manifest,
             schema_name="benchmark_weight_panel",
@@ -566,24 +909,77 @@ class BenchmarkWeightStore:
                 columns=["date", "instrument"],
                 label="benchmark membership panel",
             )
-            member_keys = {
-                (day, instrument)
-                for day, instrument in zip(members["date"], members["instrument"])
-                if day in manifest["decision_dates"]
-            }
-            weight_keys = {
-                (day, instrument)
-                for day, part in date_groups.items()
-                for instrument in part["instrument"]
-            }
-            if weight_keys != member_keys:
-                raise ContractError("benchmark panel read does not exactly cover PIT membership")
+        else:
+            members = None
+        contract_version = manifest["contract_version"]
+        coverage_by_date = None
+        if contract_version == 2:
+            coverage = manifest.get("coverage")
+            if (
+                not isinstance(coverage, list)
+                or sha256_json(coverage) != manifest.get("disclosure_checksum_sha256")
+            ):
+                raise ContractError("benchmark listwise disclosure checksum mismatch")
+            internal_members = pd.DataFrame([
+                *(
+                    {"date": day, "instrument": str(instrument)}
+                    for day, part in date_groups.items()
+                    for instrument in part["instrument"]
+                ),
+                *(
+                    {
+                        "date": coverage_row["date"],
+                        "instrument": exclusion["instrument"],
+                    }
+                    for coverage_row in coverage
+                    for exclusion in coverage_row["excluded"]
+                ),
+            ])
+            if internal_members.empty:
+                raise ContractError("benchmark listwise panel contains no accounted members")
+            normalized_coverage, coverage_by_date = _normalize_coverage_rows(
+                coverage,
+                scheme=manifest["scheme"],
+                schedule=manifest["decision_dates"],
+                membership=internal_members,
+                weights=frame,
+            )
+            if normalized_coverage != coverage:
+                raise ContractError("benchmark listwise disclosure is not canonical")
+            check_members = members if members is not None else internal_members
+            _, checked_by_date = _normalize_coverage_rows(
+                coverage,
+                scheme=manifest["scheme"],
+                schedule=manifest["decision_dates"],
+                membership=check_members,
+                weights=frame,
+            )
+            if checked_by_date != coverage_by_date:
+                raise ContractError("benchmark panel read does not account for PIT membership")
+        else:
+            if members is not None:
+                member_keys = {
+                    (day, instrument)
+                    for day, instrument in zip(members["date"], members["instrument"])
+                    if day in manifest["decision_dates"]
+                }
+                weight_keys = {
+                    (day, instrument)
+                    for day, part in date_groups.items()
+                    for instrument in part["instrument"]
+                }
+                if weight_keys != member_keys:
+                    raise ContractError(
+                        "benchmark panel read does not exactly cover PIT membership"
+                    )
         expected_parts = _benchmark_partition_bindings(
             frame,
             scheme=manifest["scheme"],
             membership_digest=manifest["membership_set"]["set_digest_sha256"],
             exposure_binding=manifest["exposure_binding"],
             config_generation_id=manifest["backtest_config_binding"]["generation_id"],
+            contract_version=contract_version,
+            coverage_by_date=coverage_by_date,
         )
         if expected_parts != manifest["partitions"]:
             raise ContractError("benchmark weight partition bindings mismatch")
