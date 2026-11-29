@@ -1,6 +1,6 @@
 # 交易级训练落地计划
 
-> 更新于 2026-11-30；252 会话连续账户、tradeability-aware benchmark v3、shared-kernel paper v4 对账和全量 Qlib 性能验证基于 HEAD `251ddbe` 的当前工作树。当前证据与实际完成情况见[交易级训练计划进度](trading-grade-progress.md)；重写前的完整规划及历次修订见[历史快照](trading-grade-training-plan-history.md)。
+> 更新于 2026-11-30；252 会话连续账户、tradeability-aware benchmark v3、shared-kernel paper v4 对账和全量 Qlib 性能验证的实现提交为 `e3932c4`，其 exact-SHA CI/F4 已通过。当前证据与实际完成情况见[交易级训练计划进度](trading-grade-progress.md)；重写前的完整规划及历次修订见[历史快照](trading-grade-training-plan-history.md)。
 
 ## 1. 目标与完成标准
 
@@ -140,7 +140,7 @@ lockfile SHA-256 `399c2e87998584929a480e59af486f93fde33bb13fc58738b1cb089c74bc07
 
 - 预先冻结新窗口、标签、模型候选、选择预算、交易与成本方案及失败处理；在未观察的新 OOS 上比较，并独立证明覆盖、时点质量以及上涨、下跌、震荡市场状态。形成标签审计结论，核验 eligibility 的时点可知性和标签与 T+1 可执行路径的偏差；当前 close-to-close 标签不能直接声称完全可交易。
 - 维护者已准许 M6 验证阶段继续使用测试密钥完成工程与诊断；测试签名的所有结果保持 `test-key diagnostic`，在形成正式质量结论前必须由适用的独立生产评审和 trust anchor 替换。
-- 当前声明的 locked-environment certification matrix 已在 HEAD `251ddbe`、CI run `46279722959` 上全部通过：十个 dev+real cells、四个 Qlib cells 及 F4 汇总共 11 个 jobs 均成功。仍须进行适用的独立质量评审和生产信任锚/签名；保留所有失败和不利结果，是否具备质量资格由实际证据决定。
+- 当前声明的 locked-environment certification matrix 已在实现提交 `e3932c40b2976e205460c13b09f10df65d7b7790`、CI run `46293724726` 上全部通过：十个 dev+real cells、四个 Qlib cells 及 F4 汇总共 11 个 jobs 均成功。仍须进行适用的独立质量评审和生产信任锚/签名；保留所有失败和不利结果，是否具备质量资格由实际证据决定。
 - **验收**：完成范围内所有可交付功能与测试，独立结果和授权可复核；无法取得的数据、时间窗口或授权单独列为未完成，不静默关闭。
 
 ## 6. 验证与维护

@@ -1,6 +1,6 @@
 # 交易级训练进度
 
-> 更新于 2026-11-30；252 会话 approved-repair 连续账户、tradeability-aware benchmark v3、shared-kernel paper v4 对账及全量 Qlib 性能验证基于 HEAD `251ddbe` 的当前工作树。v3 三控制 exposure、1,803,947 行模型数据集、LightGBM 预算选择、预测/成本化配对、NAV 归因和压力网格保留其既有来源 pin；年度 v5 面板与 tax review 基于 HEAD `80e5fb860d4aeee692d2a764d002bcb9406f9a51` 的工作树。此前的完整记录（包括重写前尚未提交的修订）保存在[进度历史](trading-grade-progress-history.md)。本页中的 `data/` 路径是本地制品，未随代码提交。
+> 更新于 2026-11-30；252 会话 approved-repair 连续账户、tradeability-aware benchmark v3、shared-kernel paper v4 对账及全量 Qlib 性能验证的实现提交为 `e3932c4`，并已通过 exact-SHA CI run `46293724726`。v3 三控制 exposure、1,803,947 行模型数据集、LightGBM 预算选择、预测/成本化配对、NAV 归因和压力网格保留其既有来源 pin；年度 v5 面板与 tax review 基于 HEAD `80e5fb860d4aeee692d2a764d002bcb9406f9a51` 的工作树。此前的完整记录（包括重写前尚未提交的修订）保存在[进度历史](trading-grade-progress-history.md)。本页中的 `data/` 路径是本地制品，未随代码提交。
 
 ## 1. 当前结论
 
@@ -246,6 +246,8 @@ HEAD `a300eb070e97b6a48dc6d7c52cf156d360b960fc` 上还运行了权威本地 gate
 第二次 exact-SHA CI 已确认 3.13 启动问题消失，Ubuntu 3.11 与 macOS 3.11 Qlib 先通过；但 macOS 3.12 dev+real 随后有 16 个 LightGBM 测试失败，根因是 test job 未安装 `libomp`，而 dev extra 已包含 LightGBM。workflow 因此在 macOS test cell 中也安装 `libomp`，与 Qlib cell 的原生依赖步骤对齐。需要第三次 CI 才能确认最终矩阵。
 
 第三次 exact-SHA CI 已全部通过：HEAD `f444dfec4a3223252ebf5095c4e16ec500eb000f`、workflow run [46228649536](https://github.com/ljheee/unified-quant/actions/runs/46228649536)，十个 dev+real cells（macOS/Ubuntu × Python 3.11/3.12/3.13）、四个 Qlib cells（macOS/Ubuntu × 3.11/3.12）和 F4 汇总均为 `success`。下载的十份 gate artifact 全部记录同一 lockfile SHA-256 `399c2e87998584929a480e59af486f93fde33bb13fc58738b1cb089c74bc07f5`、同一 git commit 和 `test_result=passed`。这满足当前声明的 locked-environment certification matrix；它不替代独立数据质量批准或新 OOS 结论。
+
+2026-11-30 的 benchmark v3 实现提交 `e3932c40b2976e205460c13b09f10df65d7b7790` 完成 exact-SHA CI run [46293724726](https://github.com/ljheee/unified-quant/actions/runs/46293724726)：10 个 dev+real cells、4 个 Qlib cells 和 F4 汇总共 11 个 jobs 全部 `success`。下载的 10 份 dev/real 与 4 份 Qlib gate artifacts 都记录同一 commit、`test_result=passed` 和 lockfile SHA-256 `399c2e87998584929a480e59af486f93fde33bb13fc58738b1cb089c74bc07f5`；artifact 内 requirements lock 的摘要也与 `.sha256` 文件一致。该认证仍不替代历史 PIT、正式质量签名或独立 OOS 结论。
 
 2026-11-29 的显式 exposure 覆盖披露工作树基于 HEAD `a655592c2d58a223dfb8055d04b2bc5c6dec958e`，`.venv/bin/python -m pytest --tb=short` → **2,103 passed、44 skipped、389 warnings**（331.85 秒）；`.venv-qlib/bin/python -m pytest --tb=short` → **2,146 passed、1 skipped、454 warnings**（539.76 秒）。source-pin 与预处理定向测试先通过 11 项，`git diff --check` 通过。同日早先的 M2 真实 paper/reconcile 变更在 HEAD `3394be843ecbc91aa978f744633d4bf12bf3ae9a` 工作树上通过 **2,099 passed、44 skipped、389 warnings** 与 **2,142 passed、1 skipped、454 warnings**；252 会话/税务补充审计工作树普通套件通过 **2,101 passed、44 skipped、389 warnings**；最终行业 exposure v3 与并发源审计工作树通过普通套件 **2,102 passed、44 skipped、389 warnings**、Qlib 套件 **2,145 passed、1 skipped、454 warnings**。这些都是本地测试，不是 release certification matrix。
 

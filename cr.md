@@ -5124,9 +5124,10 @@ max drawdown `21.7813%/21.3492%`，税 `196/548.54` CNY；两模型各 252 行�
 `1e-12`～`1e-9` CNY，低于声明预算。
 
 本轮没有调用新的 live vendor，没有提交 `data/`、Qlib `.bin`、凭据或临时
-provider。`HEAD 251ddbe` 的 exact-SHA CI run `46279722959` 已在上一轮通过
-11/11 jobs；本工作树仍需在提交后重跑 exact-SHA CI/F4，才能把当前代码称为
-认证矩阵覆盖的版本。
+provider。实现提交 `e3932c40b2976e205460c13b09f10df65d7b7790` 的 exact-SHA
+CI run `46293724726` 已通过 11/11 jobs；下载的 10 份 dev/real 与 4 份 Qlib
+gate artifacts 均绑定该 commit、同一 lockfile 摘要和 `test_result=passed`，
+F4 汇总成功。
 
 最终冻结工作树验证：`.venv/bin/python -m pytest --tb=short` →
 **2,139 passed、44 skipped、389 warnings**（380.89 秒）；

@@ -1,6 +1,6 @@
 # Training Evaluation Diagnostics
 
-> Current behavior reference. Last checked: `2026-11-30` for the repaired 252-session continuous accounts, tradeability-aware benchmark v3 and the shared-kernel paper v4/v5 reconciliation against the worktree based on HEAD `251ddbe`. Earlier paths retain their recorded verification; live-source, independent approval and release certification remain separate.
+> Current behavior reference. Last checked: `2026-11-30` for the repaired 252-session continuous accounts, tradeability-aware benchmark v3 and the shared-kernel paper v4/v5 reconciliation. The implementation commit `e3932c4` passed exact-SHA CI run `46293724726`; earlier paths retain their recorded verification. Live-source and independent approval remain separate.
 
 This subsystem adds recomputable research diagnostics and a fixed walk-forward
 protocol for the trading-grade training plan. Its metric readers consume
@@ -1003,11 +1003,11 @@ and the benchmark-stage full suites passed with `.venv/bin/python -m pytest`
 (`1573 passed, 1 skipped`) at HEAD `cd1befb4b5fcbe954e16aea148cc2332dbc1dc21`. Following
 trust-anchor activation and review fixes, final sequential suites on the same HEAD
 passed with `1563 passed, 33 skipped` and `1595 passed, 1 skipped`, respectively.
-The final 2026-11-30 worktree based on HEAD `251ddbe` passes
+The final 2026-11-30 implementation at commit `e3932c4` passed
 `.venv/bin/python -m pytest --tb=short` (`2139 passed, 44 skipped, 389 warnings`)
 and `.venv-qlib/bin/python -m pytest --tb=short` (`2182 passed, 1 skipped,
-454 warnings`). These are local full-suite results, not release-matrix
-certification.
+454 warnings`) locally. Exact-SHA CI run `46293724726` then passed all 10
+dev+real cells, four Qlib cells and the F4 aggregate.
 The 2026-11-07 uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`
 ran the continuous/benchmark targeted suites with `39 passed` and
 `.venv/bin/python -m pytest` with `1703 passed, 38 skipped`. The v4 receipt,
