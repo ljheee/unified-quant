@@ -108,6 +108,13 @@ On the local 2022–2023 test-key diagnostic dataset, the frozen three-candidate
 
 The follow-up neutralized diagnostic used the 424-session SW2021/market-cap/liquidity exposure generation `62959b731fbdee455baa6ac9ef748f5dc34b8ec67e0a4a1013a4603e244ae94d` and published feature preprocessing `cf0e52965afd226deab92087d2895a0c9137ea30d6a651d0ed0a6ff7534b0770`. The 1,812,339-row sample had 8,399 rows lacking an effective industry interval; those rows remain explicitly disclosed and the model dataset contains 1,803,940 rows across 4,732 instruments and 419 sessions. Dataset generation `59a4b6c4c767a3ddf80f60c4c4a8ed18ce9256e2a8bc0144ef869410505e3239` passed owning-store readback. With the frozen train/validation/test dates, the three-candidate selector chose 60 trees, 7 leaves, learning rate 0.08 and minimum leaf size 30. On the same 244 test sessions and 1,089,774 key pairs, Qlib linear mean daily RankIC was 0.026758 (HAC lag-4 t=5.861), LightGBM was 0.019777 (t=2.269), and the paired LightGBM-minus-linear difference was -0.006981 (t=-0.694). The candidate dataset is therefore not evidence for replacing the linear baseline, and historical vendor vintage/strict PIT remain unverified.
 
+The costed replay preserved that verdict: LightGBM lost 5.6744% while linear lost
+8.1407%, so the candidate's annualized excess was 2.4938% (IR 0.1194), but the
+same-cost equal-weight benchmark lost only 0.5069%. LightGBM therefore trailed
+the benchmark by 5.2278% annualized (IR -0.2275), and its 2023-only excess versus
+linear was -2.1170% (IR -0.1892). The costed result is diagnostic evidence
+against model replacement, not a formal quality conclusion.
+
 `scripts/run_lightgbm_selection_budget.py` is the governed diagnostic entry
 point. It reads the dataset through `DatasetWriter.read`, reserves one ordered
 set of one to three candidates per dataset generation **before fitting**, then

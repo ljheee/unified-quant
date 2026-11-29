@@ -263,6 +263,17 @@ It preserves same-test keys and both prediction checksums, but has neither coste
 execution nor historical PIT certification and cannot authorize replacement of
 the linear baseline.
 
+The subsequent costed annual comparison reused the same neutralized targets and
+the v5 domestic-individual cost/tax/execution bindings. LightGBM returned
+-5.6744% cumulatively (annualized -5.7408%, Sharpe -0.2562, maximum drawdown
+22.0718%); linear returned -8.1407% (annualized -8.2346%, Sharpe -0.2995,
+maximum drawdown 21.9367%). The paired LightGBM-minus-linear annualized excess
+was +2.4938% with IR 0.1194, but its 2023-only excess was -2.1170% with IR
+-0.1892. The same-cost equal-weight account returned -0.5069%; LightGBM trailed
+it by 5.2278% annualized with IR -0.2275, and linear trailed by 7.7216% with IR
+-0.2760. The reports are diagnostic, use a monthly membership approximation,
+and do not certify historical PIT or authorize model replacement.
+
 ## Benchmark Weight Construction
 
 `build_benchmark_weight_partitions` accepts one row per `(date, instrument)` in
