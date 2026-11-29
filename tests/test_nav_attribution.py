@@ -74,6 +74,39 @@ def test_unheld_market_wide_fact_rows_do_not_change_attribution(tmp_path):
     assert observed == expected
 
 
+def test_industry_exposure_rows_outside_the_attribution_window_are_ignored(tmp_path):
+    from uq.backtest.engine import BacktestResultStore
+
+    backtest = baseline(tmp_path)
+    _, frames = BacktestResultStore(tmp_path).read(backtest['generation_id'])
+    config = BacktestConfigStore(tmp_path).read_manifest(backtest['backtest_config_generation_id'])
+    _, raw = RawExecutionPriceStore(tmp_path).read_window(config['start_date'], config['end_date'])
+    _, facts = ExecutionFactsStore(tmp_path).read(config['execution_facts_binding']['generation_id'])
+    scoped = facts[['date', 'instrument', 'industry']].drop_duplicates()
+    extra = scoped.iloc[[0]].copy()
+    extra['date'] = '2024-01-01'
+    exposure = pd.concat([scoped, extra], ignore_index=True).rename(
+        columns={'date': 'datetime'}
+    )[['instrument', 'datetime', 'industry']]
+    exposure['available_at'] = pd.to_datetime(exposure['datetime']).dt.strftime(
+        '%Y-%m-%dT07:00:00Z'
+    )
+    args = dict(
+        config=config, equity=frames['equity_curve'], fills=frames['fills'],
+        raw_prices=raw, execution_facts=facts, daily_metrics=frames['daily_metrics'],
+    )
+    expected = calculate_nav_attribution(**args)
+    observed = calculate_nav_attribution(**args, industry_exposures=exposure)
+    assert observed["daily"] == expected["daily"]
+    assert (
+        observed["summary"]["industry_source_status"]
+        == "reviewed_exposure_panel_not_historical_pit_verified"
+    )
+    observed["summary"].pop("industry_source_status")
+    expected["summary"].pop("industry_source_status")
+    assert observed == expected
+
+
 def _v4_frames(tmp_path):
     config, prices, facts, events = _inputs(tmp_path)
     _manifest, frames = BacktestEngine(tmp_path).run(

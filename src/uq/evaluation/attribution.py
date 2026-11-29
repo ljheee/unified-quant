@@ -134,12 +134,13 @@ def calculate_nav_attribution(
         industry[key] = row.industry
     if industry_exposures is not None:
         normalized = normalize_exposure_panel(industry_exposures, ["industry"])
-        for row in normalized.loc[
-            normalized["instrument"].isin(relevant), ["datetime", "instrument", "industry"]
-        ].itertuples(index=False):
+        scoped = normalized.loc[
+            normalized["instrument"].isin(relevant)
+            & normalized["datetime"].isin(day_set),
+            ["datetime", "instrument", "industry"],
+        ]
+        for row in scoped.itertuples(index=False):
             key = str(row.datetime), str(row.instrument)
-            if key[0] not in day_set:
-                raise ContractError("industry exposure lies outside the attribution calendar")
             industry[key] = str(row.industry)
 
     by_security: dict[str, float] = defaultdict(float)

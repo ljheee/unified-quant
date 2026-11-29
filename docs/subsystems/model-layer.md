@@ -115,6 +115,14 @@ the benchmark by 5.2278% annualized (IR -0.2275), and its 2023-only excess versu
 linear was -2.1170% (IR -0.1892). The costed result is diagnostic evidence
 against model replacement, not a formal quality conclusion.
 
+The corresponding NAV attribution reports reconcile each account to its final
+NAV across 249 sessions. Linear attribution `e34889620cdd826fa84e7cc7061237f3851738e320808a88fab70f5b4ce08b75`
+used 232 industries with no unclassified PnL; LightGBM
+`f0034c4a1c97465eb102556e83577e938d0bd5230bb332827667e8845cdd737f`
+used 319 industries with CNY 172.65 unclassified. Both bind the reviewed
+industry-only exposure panel `2053a1d8314d9651a2e89b570c794a6c2645a8350676151368663740b5269e66`
+and retain the non-PIT diagnostic status.
+
 `scripts/run_lightgbm_selection_budget.py` is the governed diagnostic entry
 point. It reads the dataset through `DatasetWriter.read`, reserves one ordered
 set of one to three candidates per dataset generation **before fitting**, then

@@ -274,6 +274,16 @@ it by 5.2278% annualized with IR -0.2275, and linear trailed by 7.7216% with IR
 -0.2760. The reports are diagnostic, use a monthly membership approximation,
 and do not certify historical PIT or authorize model replacement.
 
+NAV attribution then bound the same 424-session, industry-only exposure
+projection (`2053a1d8…`) and reconciled all 249 sessions to the published
+results. Linear attribution `e3488962…` classified 232 industries with zero
+unclassified PnL and reconciled the ¥196 dividend tax; LightGBM attribution
+`f0034c4a…` classified 319 industries with ¥172.65 unclassified PnL and
+reconciled ¥652.80 tax. The implementation now scopes a wider exposure panel to
+the attribution calendar before applying it; rows outside the window are ignored
+while missing in-window keys remain fail closed. Both reports retain
+`reviewed_exposure_panel_not_historical_pit_verified`.
+
 ## Benchmark Weight Construction
 
 `build_benchmark_weight_partitions` accepts one row per `(date, instrument)` in
