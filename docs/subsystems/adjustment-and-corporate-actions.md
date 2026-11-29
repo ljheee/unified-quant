@@ -102,8 +102,17 @@ requested window and admits an edit only when the factor delta is at most
 implemented dividend lies between the dates. The 252-session diagnostic found
 753 such rows, including `000998.XSHE` on 2024-01-02. A separate 10% jump in
 `600610.XSHG` had no matching raw-price ex-right gap or implemented dividend and
-therefore remains unexplained; the market-data publisher correctly refuses to
-publish that window rather than treating it as precision drift.
+therefore remains unexplained. A CNINFO query covering 2023-12-20 through
+2024-01-05 found only a restructuring-review suspension and risk-related
+announcements; the 2023-12-30 and 2024-01-02 notices explicitly say the share
+purchase and supporting fundraising remained uncompleted. Their PDF SHA-256s are
+`09b8bbc88ddfc8af7266c18eaa62ab4d600eca02e13f74c1f69de2ff73400b0b`
+and `d305ca10d5191d39850302ac1491a42fb9e2542f96e6e720cac7763b8cb55016`.
+Combined with the unchanged 9.39 raw pre-close and absent TDX XDXR event, this
+supports a vendor-factor defect inference, but no historical vintage or approved
+replacement source exists, so no factor override is applied. The market-data
+publisher continues to refuse the window rather than treating the jump as
+precision drift.
 
 The 2026-11-29 incremental audit and tax-supplement focused tests passed,
 including a complete two-session window scan and tampered supplemental issuer
