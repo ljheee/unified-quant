@@ -295,6 +295,16 @@ and -14.87% for linear. The reports explicitly set
 `market_capacity_certified=false`; this is a tested-grid diagnostic, not a
 market-capacity certification.
 
+The equal-weight benchmark completed because it needs only PIT membership. The
+market-cap and industry-neutral benchmarks correctly refused to create partial
+panels: `000045.XSHE` is an eligible 2022-12-22 constituent, but had no 2022-12-21
+`daily_basic` or `daily` row, had an explicit `suspend_d(S)` record, and had no
+effective industry interval for the decision date. A suspended prior-session
+member therefore has no approved market cap or industry observation. The
+benchmark implementation does not silently carry stale values or drop the
+member; complete benchmark construction remains blocked on a reviewed
+suspension-valuation and industry PIT policy.
+
 ## Benchmark Weight Construction
 
 `build_benchmark_weight_partitions` accepts one row per `(date, instrument)` in
