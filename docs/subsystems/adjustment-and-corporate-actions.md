@@ -43,6 +43,7 @@ The event store deliberately has no empty partition. A completed legacy `fetch_d
 3. `scripts/build_dividend_adjustments.py` — map disclosures to exchange events and derive the factor chain.
 4. `scripts/publish_adjusted_window.py` — publish `bars_adjusted/adjusted-v2` partitions, deriving restated prices from vendor `adj_factor`.
 5. `scripts/reconcile_corporate_actions.py` — the event cross-check gate. `--window-start`/`--window-end` filter both disclosure and XDXR events by effective ex-date; `--as-of` separately binds the announcement visibility cutoff.
+6. `scripts/publish_adjustment_repair.py` — re-publish a complete source canonical line into a separate canonical-v2 root after applying one or more explicitly reviewed cumulative-factor segment repairs. It accepts readable v1 and v2 source manifests, verifies the whole source window before the first write, and records the repair document, evidence hashes, operator and approval reference in every output manifest.
 
 Derivation must satisfy, and refuses to publish otherwise:
 
@@ -109,10 +110,11 @@ purchase and supporting fundraising remained uncompleted. Their PDF SHA-256s are
 `09b8bbc88ddfc8af7266c18eaa62ab4d600eca02e13f74c1f69de2ff73400b0b`
 and `d305ca10d5191d39850302ac1491a42fb9e2542f96e6e720cac7763b8cb55016`.
 Combined with the unchanged 9.39 raw pre-close and absent TDX XDXR event, this
-supports a vendor-factor defect inference, but no historical vintage or approved
-replacement source exists, so no factor override is applied. The market-data
-publisher continues to refuse the window rather than treating the jump as
-precision drift.
+supports a vendor-factor defect inference. After the maintainer approved the
+segment-level replacement policy on 2026-11-29, the reviewed repair scales the
+entire observed post-event segment instead of patching one day. The source
+partition and all raw prices remain unchanged; only `600610.XSHG.adj_factor`
+changes in a new isolated canonical-v2 lineage.
 
 An external cross-provider check strengthened that conclusion. Eastmoney raw and
 back-adjusted, Tencent back-adjusted, and Sina raw series all show 9.39 to 9.51
@@ -127,6 +129,42 @@ source; a one-day patch is forbidden. The v2 evidence record is
 `data/trading-grade-history/reports/issuer-600610-20240102/v2/crosscheck-v2.json`
 with SHA-256
 `1bb541da83500f2ebdae0550cbdd95b430e2bde8a9be98622f9dfe73feb0ac4e`.
+
+A second complete-window preflight then found `603081.XSHG` changing from
+`1.0698` to `1.0617` on 2024-01-02. Its Tushare raw `pre_close` equals the
+previous close, Eastmoney raw/back-adjusted, Tencent back-adjusted and Sina raw
+series remain continuous, and the active TDX server returned no same-day XDXR
+event. The reviewed repair applies the reciprocal constant scale from
+2024-01-02 forward, restoring `1.0698` while preserving later legitimate event
+ratios. The report
+`data/trading-grade-history/reports/issuer-603081-20240102/crosscheck-v2.json`
+has SHA-256
+`0cd9782903628293ec949ebcab2c9b46d6c01ec9badbd14ecff21523a797fb8b`.
+The combined repair document has SHA-256
+`d5d995564f235b006146edce4a7c652c7eb33496599fcbf46902e14c26288632`.
+
+The repair publisher enforces these rules before writing:
+
+- the baseline must be the immediately preceding published session, and its
+  declared factor must still match the source;
+- every published session in the declared segment must contain exactly one
+  target row with a finite, positive factor;
+- the replacement anchor must equal the declared baseline and must differ from
+  the anomalous vendor value at the segment start;
+- every evidence path must exist and match its recorded SHA-256;
+- all rows outside each active target/segment, every raw-price/non-factor field,
+  and every non-target instrument must remain exactly equal;
+- output publication is a complete canonical-v2 republish, never an in-place
+  partition edit. Existing outputs are reused only after governed readback and
+  full frame, lineage and fingerprint equality.
+
+The 253-partition 2022-12-21..2024-01-04 annual diagnostic preflight and
+publication both reviewed six target rows (two instruments across three
+post-boundary sessions). A rerun re-read all 253 output generations and changed
+nothing. The resulting 252-session v5 market panel and execution-facts build
+completed successfully; execution facts remained generation `e4e3096f…` and
+1,195,882 rows because they consume raw prices and pre-closes, not the adjusted
+factor.
 
 The 2026-11-29 incremental audit and tax-supplement focused tests passed,
 including a complete two-session window scan and tampered supplemental issuer
@@ -143,6 +181,12 @@ Qlib-specific code was changed by this increment.
 
 - Current reviewed worktree based on HEAD `22d2121c2eeab5c6b4b792dcfce7dc388b50b56b`: `.venv/bin/python -m pytest` → `1651 passed, 34 skipped`; `.venv-qlib/bin/python -m pytest` → `1684 passed, 1 skipped`. These local full-suite runs are not release-matrix certification.
 - Adjustment-focused suites: `tests/test_adjustment_chain.py` (incl. the TDX lineage, v5/v3 mutual exclusion, consumption tests), `tests/test_adjustment_snapshot_runtime.py`, `tests/test_adjustment_cash.py`, `tests/test_adjustment_events.py`, `tests/test_build_tdx_adjustments.py`, `tests/test_corporate_action_reconcile.py`, `tests/test_reconcile_corporate_actions.py`, `tests/test_publish_adjusted_window.py`, `tests/test_adjusted_price_pipeline.py`.
+- Segment-repair coverage: `tests/test_adjustment_segment_repair.py` locks
+  evidence drift, replacement/baseline anchoring, immediate-session baseline,
+  per-session target coverage and the "only target `adj_factor` may change"
+  boundary. `tests/test_publish_adjustment_repair.py` locks complete v1-input
+  republishing, late-window refusal before output creation, preflight-only
+  behaviour and idempotent reuse. The two files passed 10 targeted cases.
 - Snapshot-version coexistence is locked by `tests/test_gate_exit_contracts.py:300` `test_xbse_widening_lands_as_v3_not_an_in_place_edit` and by the v3/v5 mutual-exclusion tests in `tests/test_adjustment_chain.py`.
 - The tick floor is locked by `tests/test_adjusted_price_pipeline.py:463` `test_the_tick_floor_absorbs_exchange_rounding_without_masking_a_drift`; removing the floor fails it.
 

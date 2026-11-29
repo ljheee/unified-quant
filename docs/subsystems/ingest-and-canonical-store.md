@@ -52,6 +52,15 @@ Two publication implementations coexist: the manifest-version-1 `CanonicalStore`
 
 `scripts/publish_historical_canonical_diagnostic.py` is a separate retrospective entry point. It accepts a complete annual v6 raw-source audit, verifies its identity, fetch-summary bytes and every `daily`/`adj_factor`/`stk_limit`/`suspend_d` owning snapshot, then validates every session before the first immutable write. The adapter converts Tushare volume from lots to shares and amount from thousands of yuan to yuan; absent adjustment factors and missing or placeholder limit bands remain null. Each canonical-v2 partition binds the audit identity, source generations and artifact checksums, and a mechanical `reject_all` quality report. A completed or interrupted run can resume only if each existing partition's governed read, contents, lineage and code fingerprint match. The report's `passed` status means the declared mechanical checks passed; its warning and lineage explicitly leave historical vendor vintage, strict PIT and independent quality unverified. No source-adapter API is exposed as a canonical factor API.
 
+`scripts/publish_adjustment_repair.py` is the separate republisher for reviewed
+adjustment-factor relabeling. It reads a complete v1/v2 source line through the
+version-dispatch reader, preflights every source session and target coverage
+before creating output, then publishes every session as canonical v2 into a new
+root. Only reviewed `adj_factor` values may differ; lineage binds the source
+generation/checksum, repair document and evidence digests, operator and approval
+reference. This keeps a repair visible as a new lineage instead of rewriting an
+immutable source generation.
+
 ## State and Data Contracts
 
 Layout is `$DATA_ROOT/canonical/<dataset>/<schema_version>/date=<YYYY-MM-DD>/{data.parquet,manifest.json}`. Manifests are content-addressed: `generation_id` is `sha256` over the manifest without itself, and readers compare `trust_anchor_sha256` to `sha256(generation_id)`. Partitions are immutable; a re-publication requires a new run/partition and produces `publication_conflict` otherwise. A publication lock is taken per `(dataset, schema_version, date)` with `fcntl.flock`.

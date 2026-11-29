@@ -4955,3 +4955,32 @@ v5 账户、逐日 NAV 归因以及三资本/三成本压力网格均完成；Li
 源码 pin 随后重钉并做了定向复核；`git diff --check` 通过。此项仍不证明历史
 供应商 vintage、严格 PIT、正式质量签名或未观察 OOS，且 paper v4 执行模型升级
 尚未实现。
+
+## 2026-11-29 — 603081 同门禁复核与区段级复权修复发布
+
+在 `600610.XSHG` 的区段级替代复权获批后，252 日 v5 市场发布首先通过原阻断，
+随后于 2023-12-29→2024-01-02 拒绝 `603081.XSHG`：Tushare `adj_factor` 从
+`1.0698` 降到 `1.0617`，但原始 `pre_close=13.62` 等于前一收盘，东方财富原始/
+后复权、腾讯后复权和新浪原始行情均连续，活动 TDX 节点
+`115.238.90.165:7709` 返回的 37 条 XDXR 中没有当日事件。证据报告
+`issuer-603081-20240102/crosscheck-v2.json` SHA-256 为
+`0cd9782903628293ec949ebcab2c9b46d6c01ec9badbd14ecff21523a797fb8b`。
+该键按同一获批政策加入区段修复，没有用公司行为排除或精度白名单掩盖。
+
+新增 `adjustment_segment_repair.v1`、`src/uq/market/adjustment_repair.py` 和
+`scripts/publish_adjustment_repair.py`。发布器先完整 owning-read v1/v2 源，
+要求基线为紧邻前一日、区段内每个已发布 session 恰有一行有限正因子目标，
+证据字节未漂移，并逐帧证明仅目标 `adj_factor` 可变化。输出是独立 canonical-v2
+根；每个 manifest 绑定修复文档、证据摘要、源 generation/checksum、operator、
+批准引用和实际应用行。253 分区全窗预检先于任何输出创建，重跑复用 253 个代次
+且不改字节。合并修复文档 SHA-256
+`d5d995564f235b006146edce4a7c652c7eb33496599fcbf46902e14c26288632`。
+
+252 日 v5 市场面板已发布并 owning-read 252 calendar、48,623 suspension 和
+3,417 公司行为行；execution facts 在同一修复根重建后保持
+`e4e3096f…`/1,195,882 行，因为原始成交事实不消费复权因子。定向相邻测试
+`tests/test_adjustment_chain.py tests/test_publish_adjusted_window.py
+tests/test_publish_backtest_market_data.py tests/test_trading_grade_source_pins.py
+tests/test_adjustment_segment_repair.py tests/test_publish_adjustment_repair.py`
+全部通过。此处只解除 252 日数据版本阻断，不签发正式质量、历史 vendor
+vintage 或严格 PIT 结论。
