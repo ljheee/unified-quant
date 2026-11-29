@@ -225,6 +225,8 @@ v8 轮剔除 `000810.XSHE` 2023-05-18 的要约收购价格调整关联公告：
 
 双模型三资本档加三成本场景的压力回放分别耗时 1,313.85 / 1,317.23 秒，最大 RSS 3.22 / 3.58 GB。该长尾来自每个 scenario 的完整 249 会话回放和发布读回，后续若要缩短应增加可复用的场景级检查点，不能靠跳过门槛换取速度。
 
+HEAD `a300eb070e97b6a48dc6d7c52cf156d360b960fc` 上还运行了权威本地 gate。dev+real cell 通过 `uv sync --locked --extra dev --extra real && uv run --no-sync python -m pytest`（2,107 passed、44 skipped、gate report timestamp `2026-11-29T02:55:40Z`）；Qlib cell 通过同一命令加 `--extra qlib`（2,150 passed、1 skipped、457 warnings，timestamp `2026-11-29T03:03:40Z`）。两格均记录 lockfile SHA-256 `399c2e87998584929a480e59af486f93fde33bb13fc58738b1cb089c74bc07f5`、macOS arm64 / Python 3.12.13、`test_result=passed`。这只覆盖本机两个 cell；十格 release certification matrix 仍需 CI 在 macOS/Ubuntu × 3.11/3.12/3.13 及 Qlib 组合上完成。
+
 2026-11-29 的显式 exposure 覆盖披露工作树基于 HEAD `a655592c2d58a223dfb8055d04b2bc5c6dec958e`，`.venv/bin/python -m pytest --tb=short` → **2,103 passed、44 skipped、389 warnings**（331.85 秒）；`.venv-qlib/bin/python -m pytest --tb=short` → **2,146 passed、1 skipped、454 warnings**（539.76 秒）。source-pin 与预处理定向测试先通过 11 项，`git diff --check` 通过。同日早先的 M2 真实 paper/reconcile 变更在 HEAD `3394be843ecbc91aa978f744633d4bf12bf3ae9a` 工作树上通过 **2,099 passed、44 skipped、389 warnings** 与 **2,142 passed、1 skipped、454 warnings**；252 会话/税务补充审计工作树普通套件通过 **2,101 passed、44 skipped、389 warnings**；最终行业 exposure v3 与并发源审计工作树通过普通套件 **2,102 passed、44 skipped、389 warnings**、Qlib 套件 **2,145 passed、1 skipped、454 warnings**。这些都是本地测试，不是 release certification matrix。
 
 Qlib 已有写入时登记摘要、减少训练读取、复用已验证导出以及收窄纸面制品回读扫描等优化。复用路径仍会核验文件和上下文；没有匹配代次时仍可能再次编码。最新优化尚无约 83 万个文件的真实全量前后对照，只做过较小规模验证，不能给出全量加速比例。

@@ -1,6 +1,6 @@
 {
   "captured_on": "2026-11-29",
-  "git_head_at_capture": "a6770079b40e2b8622a690e521e97c280a7e7fe4",
+  "git_head_at_capture": "a300eb070e97b6a48dc6d7c52cf156d360b960fc",
   "historical_record_note": "Historical records document earlier uncommitted worktrees; their source hashes remain historical. This snapshot verifies current source bytes for every path named by those records.",
   "kind": "trading_grade_current_source_pins",
   "record_version": 1,
@@ -87,7 +87,7 @@
     },
     {
       "path": "docs/trading-grade-progress.md",
-      "sha256": "30cb94a8d919d30c8ffe78da2bbda02b60ceefa4132c0b296173551b3cd1fb35"
+      "sha256": "90c33d3d22fd93ef38323946202a5a228df3875f3ccbc591ee37758a0922f5a5"
     },
     {
       "path": "docs/trading-grade-training-plan.md",
