@@ -1,6 +1,6 @@
 # 交易级训练落地计划
 
-> 更新于 2026-11-30；252 会话连续账户、tradeability-aware benchmark v3、shared-kernel paper v4 对账和全量 Qlib 性能验证已完成；受治理市场状态与证据提交为 `fd56192`，最终 exact-SHA CI/F4 已通过。当前证据与实际完成情况见[交易级训练计划进度](trading-grade-progress.md)；重写前的完整规划及历次修订见[历史快照](trading-grade-training-plan-history.md)。
+> 更新于 2026-11-30；252 会话连续账户、tradeability-aware benchmark v3、shared-kernel paper v4 对账、受治理市场状态、TDX 分钟流动性校准和全量 Qlib 性能验证已完成。当前工程实现提交为 `0e8f625190f27535d66f9b9fa634f49b3c333f24`，其 exact-SHA CI/F4 run [`46320689889`](https://github.com/ljheee/unified-quant/actions/runs/46320689889) 的 11/11 jobs 全部成功。当前证据与实际完成情况见[交易级训练计划进度](trading-grade-progress.md)；重写前的完整规划及历次修订见[历史快照](trading-grade-training-plan-history.md)。
 
 ## 1. 目标与完成标准
 
@@ -16,7 +16,7 @@
 6. 新模型替换线性基线须在至少一年独立 OOS 上同时达到更好的扣成本超额收益和信息比率，收益不能集中于单一行业、风格或少数标的，复杂度增加须有可解释的收益；未达标则保留基线或不通过结论。
 7. 正式质量结论或发布须使用适用的独立审批与信任锚，完成对应认证门槛；结果未达到门槛时保留失败证据，不以改口径代替结论。
 
-截至 2026-11-30，计划内可由本仓库实现、测试密钥授权和已观察数据支持的工程功能及其诊断链已落地，包括数据契约、paper v4 执行内核、252 会话连续账户、等权/市值/行业中性成本化基准、压力与归因、LightGBM 选择治理、可复现归档、全量 Qlib 导出、完整回溯公司行为面板和分钟流动性容量校准。整份计划仍不能称为正式完成：历史供应商 vintage、严格 PIT、历史 ST/行业版本、09:00 可得性、订单级反事实冲击/可认证容量和未观察的新 OOS 尚未取得；正式质量签名按维护者决定暂缓，全部当前结果保持 `test-key diagnostic`。
+截至 2026-11-30，计划内可由本仓库实现、测试密钥授权和已观察数据支持的工程功能及其诊断链已落地并通过 `0e8f625` 的 10 个 locked-environment cells 与 F4 汇总，包括数据契约、paper v4 执行内核、252 会话连续账户、等权/市值/行业中性成本化基准、压力与归因、LightGBM 选择治理、可复现归档、全量 Qlib 导出、完整回溯公司行为面板和分钟流动性容量校准。整份计划仍不能称为正式完成：历史供应商 vintage、严格 PIT、历史 ST/行业版本、09:00 可得性、订单级反事实冲击/可认证容量和未观察的新 OOS 尚未取得；正式质量签名按维护者决定暂缓，全部当前结果保持 `test-key diagnostic`。
 
 ## 2. 已确认的边界
 
@@ -104,7 +104,7 @@ v3 连续回放要求完整窗口采用一致的 v3 公司行为面板；v3 引�
 
 2026-11-29 的全量 Qlib 导出已补齐性能实测：1,803,947 行、4,732 标的、419 sessions、157 特征生成 747,660 个文件、1,304,478,033 字节，generation `5e088e45…`。写入 125.92 秒、清单 28.72 秒、评审绑定 16.49 秒、预发布逐文件哈希 268.23 秒、durable publish 234.39 秒、独立严格读回 330.00 秒、复用查找 360.68 秒，峰值 RSS 5.694 GB。功能已跑通；主要成本明确为几十万小文件的元数据、哈希和 fsync，而不是 Parquet 计算或内存峰值。
 
-2026-11-30 的最终普通测试 `.venv/bin/python -m pytest --tb=short` 在 source-pin 重钉后的冻结树上为 **2,153 passed、44 skipped、389 warnings**（347.24 秒）。Qlib 代码/行为部分此前为 **2,195 passed、1 skipped、454 warnings**（509.06 秒），唯一失败是尚未刷新的 pin；同一 pin 的定向测试随即通过，预期最终计数为 2,196。实现提交 `9827c8b` 的 exact-SHA CI run [`46307492821`](https://github.com/ljheee/unified-quant/actions/runs/46307492821) 与最终证据提交 `fd56192` 的 run [`46309866797`](https://github.com/ljheee/unified-quant/actions/runs/46309866797) 均已完成：10 个 dev+real/Qlib cell 与 F4 汇总共 11 个 jobs 全部通过；10 份 gate artifact 绑定各自 commit 和 `test_result=passed`，dev+real lockfile SHA-256 为 `6bc96735…`，Qlib lockfile 为 `e187bb96…`。
+2026-11-30 的最终普通测试 `.venv/bin/python -m pytest --tb=short` 在 source-pin 重钉后的冻结树上为 **2,153 passed、44 skipped、389 warnings**（382.46 秒）。`.venv-qlib/bin/python -m pytest --tb=short` 在同一最终树上为 **2,196 passed、1 skipped、454 warnings**（500.29 秒）。工程实现提交 `0e8f625` 的 exact-SHA CI run [`46320689889`](https://github.com/ljheee/unified-quant/actions/runs/46320689889) 已完成：10 个 dev+real/Qlib cell 与 F4 汇总共 11 个 jobs 全部通过；逐份核验的 10 个 gate artifact 均绑定该 commit 和 `test_result=passed`，六个 dev+real cell 的 requirements lock SHA-256 均为 `6bc96735…`，四个 Qlib cell 均为 `e187bb96…`。历史实现提交 `9827c8b` 与历史证据提交 `fd56192` 的独立 exact-SHA run 仍分别保留为 `46307492821` / `46309866797`。
 
 提交 `a70f3bfdd675f6ec26d76447f106bbb1f8707e87` 的 exact-SHA CI
 [`46277651739`](https://github.com/ljheee/unified-quant/actions/runs/46277651739)
@@ -147,7 +147,7 @@ lockfile SHA-256 `399c2e87998584929a480e59af486f93fde33bb13fc58738b1cb089c74bc07
 
 - 预先冻结新窗口、标签、模型候选、选择预算、交易与成本方案及失败处理；在未观察的新 OOS 上比较，并独立证明覆盖、时点质量以及上涨、下跌、震荡市场状态。形成标签审计结论，核验 eligibility 的时点可知性和标签与 T+1 可执行路径的偏差；当前 close-to-close 标签不能直接声称完全可交易。
 - 维护者已准许 M6 验证阶段继续使用测试密钥完成工程与诊断；测试签名的所有结果保持 `test-key diagnostic`，在形成正式质量结论前必须由适用的独立生产评审和 trust anchor 替换。
-- 最终证据提交 `fd5619263903f53bf7660ea9fadc4898fbbedad6` 的 exact-SHA CI run `46309866797` 已通过：十个 dev+real cells、四个 Qlib cells 及 F4 汇总共 11 个 jobs 均成功；实现提交 `9827c8b` 另有独立 exact-SHA run `46307492821` 通过。仍须进行适用的独立质量评审和生产信任锚/签名；保留所有失败和不利结果，是否具备质量资格由实际证据决定。
+- 当前工程实现提交 `0e8f625190f27535d66f9b9fa634f49b3c333f24` 的 exact-SHA CI run `46320689889` 已通过：六个 dev+real cells、四个 Qlib cells 及 F4 汇总共 11 个 jobs 均成功；10 份下载后的 artifact 逐份核验了 commit、`test_result=passed` 和两类 lockfile 摘要。历史提交 `fd56192` 与 `9827c8b` 的独立 exact-SHA run `46309866797` / `46307492821` 保持为前序证据。仍须进行适用的独立质量评审和生产信任锚/签名；保留所有失败和不利结果，是否具备质量资格由实际证据决定。
 - **验收**：完成范围内所有可交付功能与测试，独立结果和授权可复核；无法取得的数据、时间窗口或授权单独列为未完成，不静默关闭。
 
 ## 6. 验证与维护

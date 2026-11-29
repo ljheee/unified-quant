@@ -1,6 +1,6 @@
 # Model Layer (Labels, Features, Dataset, Qlib, Training, Prediction)
 
-> Current behavior reference. Last checked: `2026-11-29` for the current 1,803,947-row full Qlib export, strict owner readback, repeated reuse lookup and the v3 exposure/model chain against the uncommitted worktree based on HEAD `604f8e8e4aa3a7c3ef2dbf92a9efd976e828139a`. Earlier model paths retain their recorded verification; release certification remains separate.
+> Current behavior reference. Last checked: `2026-11-30` for the 1,803,947-row full Qlib export, strict owner readback, repeated reuse lookup and the v3 exposure/model chain against implementation commit `0e8f625`. Its exact-SHA CI/F4 run `46320689889` passed all 11 jobs and all 10 downloaded artifacts matched the commit, result and expected lockfile. Earlier model paths retain their recorded verification; production data quality and independent approval remain separate.
 
 ## Responsibilities and Boundaries
 
@@ -342,7 +342,7 @@ because the identity is a content hash and does not encode the run.
 
 ## Verification Evidence
 
-- The full-export worktree based on HEAD `604f8e8e4aa3a7c3ef2dbf92a9efd976e828139a` produced 747,660 files/1.304 GB with 5.694 GB peak RSS and recovered the same generation through strict owner and reuse readbacks. Full local suites passed `2135 passed, 44 skipped, 389 warnings` and `2178 passed, 1 skipped, 454 warnings`. Commit `a70f3bf…` then passed exact-SHA CI `46277651739`: 10 dev+real cells, four Qlib cells and F4 all succeeded with the same lockfile digest. The data still used a test-key quality decision and does not certify production timing or independent approval.
+- The full-export worktree based on HEAD `604f8e8e4aa3a7c3ef2dbf92a9efd976e828139a` produced 747,660 files/1.304 GB with 5.694 GB peak RSS and recovered the same generation through strict owner and reuse readbacks. Full local suites passed `2135 passed, 44 skipped, 389 warnings` and `2178 passed, 1 skipped, 454 warnings`. The later 2026-11-30 engineering implementation `0e8f625` passed exact-SHA CI/F4 run `46320689889`; all ten downloaded artifacts matched that commit, `test_result=passed` and the expected dev+real or Qlib lockfile, and F4 succeeded. The data still used a test-key quality decision and does not certify production timing or independent approval.
 - On 2026-11-22, the retrospective 2022–2023 Alpha158 sample candidate was
   independently recomputed from all 424 owning-read factor partitions, the
   governed daily membership set and the published label set. Of 2,097,277

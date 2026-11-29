@@ -1,6 +1,6 @@
 # Training Evaluation Diagnostics
 
-> Current behavior reference. Last checked: `2026-11-30` for the repaired 252-session continuous accounts, tradeability-aware benchmark v3, governed market-state maps and the shared-kernel paper v4/v5 reconciliation against the worktree based on HEAD `40dac73`. The benchmark-v3 implementation commit `e3932c4` passed exact-SHA CI run `46293724726`; the final docs/evidence commit passed run `46296013680`. Live-source and independent approval remain separate.
+> Current behavior reference. Last checked: `2026-11-30` for the repaired 252-session continuous accounts, tradeability-aware benchmark v3, governed market-state maps and the shared-kernel paper v4/v5 reconciliation against implementation commit `0e8f625`. That commit's exact-SHA CI/F4 run `46320689889` passed all 11 jobs and all 10 downloaded gate artifacts matched the commit, result and expected lockfile. Earlier exact-SHA runs remain historical evidence. Live-source, historical PIT and independent approval remain separate.
 
 This subsystem adds recomputable research diagnostics and a fixed walk-forward
 protocol for the trading-grade training plan. Its metric readers consume
@@ -1035,13 +1035,13 @@ and the benchmark-stage full suites passed with `.venv/bin/python -m pytest`
 (`1573 passed, 1 skipped`) at HEAD `cd1befb4b5fcbe954e16aea148cc2332dbc1dc21`. Following
 trust-anchor activation and review fixes, final sequential suites on the same HEAD
 passed with `1563 passed, 33 skipped` and `1595 passed, 1 skipped`, respectively.
-The current 2026-11-30 worktree based on certified commit `fd56192` passed
-`2153` ordinary tests with 44 skips after the source-pin refresh; the Qlib
-code/behavior portion passed `2195` tests with one skip before that refresh,
-giving an expected refreshed count of 2196. Both `9827c8b` and `fd56192`
-passed exact-SHA CI/F4, with
-common dev+real lockfile `6bc96735…` and Qlib lockfile `e187bb96…`. Earlier
-exact-SHA CI run `46293724726` remains historical evidence for `e3932c4`.
+The 2026-11-30 engineering implementation `0e8f625` passed exact-SHA CI/F4 run
+`46320689889`; all ten downloaded artifacts bound that commit with
+`test_result=passed`, including six dev+real and four Qlib cells. On the final
+source-pin-refreshed tree, the ordinary suite passed `2153` tests with 44 skips
+and 389 warnings in 382.46 s, and the Qlib suite passed `2196` tests with one
+skip and 454 warnings in 500.29 s. Earlier exact-SHA CI run `46293724726`
+remains historical evidence for `e3932c4`.
 The 2026-11-07 uncommitted worktree based on HEAD `9f6397a74005965726b7d9b88d085f1efaeae21f`
 ran the continuous/benchmark targeted suites with `39 passed` and
 `.venv/bin/python -m pytest` with `1703 passed, 38 skipped`. The v4 receipt,

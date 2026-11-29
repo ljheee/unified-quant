@@ -1,0 +1,84 @@
+{
+  "record_version": 1,
+  "kind": "trading_grade_execution_liquidity_certification_evidence",
+  "captured_on": "2026-11-30",
+  "git_head": "0e8f625190f27535d66f9b9fa634f49b3c333f24",
+  "uncommitted_worktree": true,
+  "worktree_status": "implementation commit certified; certification documentation and this evidence record are uncommitted on top of that commit",
+  "exact_sha_ci": {
+    "run_id": 46320689889,
+    "url": "https://github.com/ljheee/unified-quant/actions/runs/46320689889",
+    "head_sha": "0e8f625190f27535d66f9b9fa634f49b3c333f24",
+    "conclusion": "success",
+    "job_count": 11,
+    "dev_real_cell_count": 6,
+    "qlib_cell_count": 4,
+    "f4_aggregation_job_count": 1,
+    "downloaded_artifact_count": 10,
+    "dev_real_requirements_lock_sha256": "6bc96735746f17aa7d3774a07221ef5f0dde69fadd2f22f96f432d849305b135",
+    "qlib_requirements_lock_sha256": "e187bb967a2cd44ecfe81f643e541e7d1aab261e1c0b66c1c45ff1b5cc1043b0",
+    "artifact_validation": "all ten extracted gate artifacts matched the run head SHA and test_result=passed and matched the expected dev+real or Qlib requirements lock digest"
+  },
+  "local_verification_on_final_source_pin_tree": {
+    "ordinary": {
+      "passed": 2153,
+      "skipped": 44,
+      "warnings": 389,
+      "seconds": 382.46
+    },
+    "qlib": {
+      "passed": 2196,
+      "skipped": 1,
+      "warnings": 454,
+      "seconds": 500.29
+    }
+  },
+  "diagnostic_boundary": {
+    "market_capacity_certified": false,
+    "impact_model_calibrated": false,
+    "formal_quality_authorization": false,
+    "remaining_external_inputs": [
+      "historical vendor vintage",
+      "strict point-in-time history",
+      "historical ST and industry versions",
+      "09:00 availability",
+      "order-level counterfactual fills or L1/L2 quote data",
+      "an unobserved preregistered confirmation window",
+      "independent production review and signature"
+    ]
+  },
+  "implementation_files": [
+    {
+      "path": "config/schemas/contracts/execution_liquidity_calibration.v1.json",
+      "sha256": "259d2443e82d46609eadfc33649344852f29db234aa8ff9a437fcf09de425bb6"
+    },
+    {
+      "path": "scripts/calibrate_execution_liquidity.py",
+      "sha256": "094fb8f7348504acd24f9b55cad851b28ec62b8ad31cbe66d8c5308521565117"
+    },
+    {
+      "path": "scripts/run_annual_continuous_backtests.py",
+      "sha256": "b1c3144526879b405686a69945f01182ddef057d8c16d264e766874a564b0f81"
+    },
+    {
+      "path": "src/uq/adapters/mootdx_source.py",
+      "sha256": "40329c725ed669fdd535d31e4257b450ed9e42d08e0b11dd49e196348ce81252"
+    },
+    {
+      "path": "src/uq/evaluation/execution_liquidity.py",
+      "sha256": "39c07a48798faa441993d5d3ffdd252dd73b6d54e354231d435ff29f9fb66778"
+    },
+    {
+      "path": "tests/test_execution_liquidity.py",
+      "sha256": "e06ee6b95844f62ad627eeb38beee8ace486c6f87ead05792e0e127afac4a216"
+    },
+    {
+      "path": "tests/test_mootdx_source.py",
+      "sha256": "82bc1439e02f1d7a415afa4096c415a0156182affa03925bae0a78246596f668"
+    },
+    {
+      "path": "tests/test_run_annual_continuous_backtests.py",
+      "sha256": "a0fee7f909eea5c1f45ee26af7aaa1eea34f485d96367d8dd114a7d4d7c03220"
+    }
+  ]
+}

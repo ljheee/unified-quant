@@ -5307,8 +5307,17 @@ Stress generation 分别为 `035474bd…` / `91905731…`，均
 定向验证：`.venv/bin/python -m pytest tests/test_execution_liquidity.py
 tests/test_mootdx_source.py tests/test_run_annual_continuous_backtests.py -q
 --tb=short` → **15 passed**。source-pin 重钉后的冻结树普通完整套件 →
-**2,153 passed、44 skipped、389 warnings**（347.24 秒）。Qlib 完整套件的
-代码/行为部分 → **2,195 passed、1 skipped、454 warnings**（509.06 秒），
-唯一失败是尚未刷新的 pin；同一 pin 的定向测试随后通过，预期最终计数
-2,196。`git diff --check`、schema JSON 解析和新增脚本 `py_compile` 通过。
-exact-SHA CI/F4 将在提交推送后执行。
+**2,153 passed、44 skipped、389 warnings**（382.46 秒）；同一最终树的
+Qlib 完整套件 → **2,196 passed、1 skipped、454 warnings**（500.29 秒）。
+`git diff --check`、schema JSON 解析和新增脚本 `py_compile` 通过。
+
+实现提交 `0e8f625190f27535d66f9b9fa634f49b3c333f24` 推送后，exact-SHA CI
+run [`46320689889`](https://github.com/ljheee/unified-quant/actions/runs/46320689889)
+完成：六个 dev+real cells、四个 Qlib cells 和 F4 汇总共 11 个 jobs 全部
+`success`。下载的 10 份 gate artifacts 均绑定该 commit、`test_result=passed`；
+六份 dev+real requirements lock SHA-256 为
+`6bc96735746f17aa7d3774a07221ef5f0dde69fadd2f22f96f432d849305b135`，
+四份 Qlib lock SHA-256 为
+`e187bb967a2cd44ecfe81f643e541e7d1aab261e1c0b66c1c45ff1b5cc1043b0`。
+该矩阵关闭当前工程实现的 locked-environment 门禁，不改变历史 PIT、未观察
+OOS、订单级冲击、正式容量认证或独立质量签名仍未完成的结论。
