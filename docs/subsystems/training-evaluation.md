@@ -284,6 +284,17 @@ the attribution calendar before applying it; rows outside the window are ignored
 while missing in-window keys remain fail closed. Both reports retain
 `reviewed_exposure_panel_not_historical_pit_verified`.
 
+The repository stress protocol then replayed commission ×2, slippage ×2, fill
+rate ×0.5 and capital 1m/10m/100m under the same 95% fill and zero-risk-breach
+policy. LightGBM satisfies the policy only at CNY 1m (fill 99.96%, zero
+breaches); at CNY 10m it fills 99.59% with 31 breach sessions, and at CNY 100m
+it fills 74.27% with eight breaches and 14 unpriced orders. Linear already has
+three breach sessions at the CNY 1m baseline and therefore fails every tested
+capital tier. Double commission lowers cumulative return to -11.51% for LightGBM
+and -14.87% for linear. The reports explicitly set
+`market_capacity_certified=false`; this is a tested-grid diagnostic, not a
+market-capacity certification.
+
 ## Benchmark Weight Construction
 
 `build_benchmark_weight_partitions` accepts one row per `(date, instrument)` in
