@@ -152,3 +152,35 @@ def align_exposure_panel(
         )
     joined = joined.sort_values("_factor_order", kind="mergesort")
     return joined[["instrument", "datetime", *controls, "available_at"]].reset_index(drop=True)
+
+
+def exposure_coverage_mask(
+    factor_frame: pd.DataFrame,
+    exposure_panel: pd.DataFrame,
+    controls: list[str] | tuple[str, ...],
+) -> pd.Series:
+    """Return one exact-key coverage bit per factor row without a Python row loop."""
+    if not isinstance(factor_frame, pd.DataFrame) or factor_frame.empty:
+        raise ContractError("factor panel must be non-empty for exposure coverage")
+    normalized = normalize_exposure_panel(exposure_panel, controls)
+    keys = factor_frame[["instrument", "datetime"]].copy().reset_index(drop=True)
+    dates: list[str] = []
+    for value in keys["datetime"]:
+        parsed = pd.Timestamp(value)
+        if parsed.tzinfo is not None:
+            raise ContractError("factor exposure coverage requires timezone-naive sessions")
+        dates.append(parsed.strftime("%Y-%m-%d"))
+    keys["datetime"] = dates
+    keys["_factor_position"] = range(len(keys))
+    joined = keys.merge(
+        normalized[["instrument", "datetime"]].drop_duplicates(),
+        on=["instrument", "datetime"],
+        how="left",
+        sort=False,
+        validate="many_to_one",
+        indicator=True,
+    ).sort_values("_factor_position", kind="mergesort")
+    return pd.Series(
+        joined["_merge"].eq("both").to_numpy(),
+        index=factor_frame.index,
+    )

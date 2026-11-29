@@ -253,6 +253,16 @@ report neither proves three-state coverage when regimes were omitted nor
 authorizes model promotion. The LightGBM selector still caps candidates within
 one call; a program-wide multiple-comparison budget remains unspecified.
 
+The same-dataset 2022–2023 neutralized diagnostic followed the predictive-only
+comparison path rather than a costed backtest. It used 244 test sessions and
+1,089,774 matched prediction/label pairs. Mean daily RankIC was 0.026758 for Qlib
+linear and 0.019777 for LightGBM; the paired HAC lag-4 difference was -0.006981
+(t-statistic -0.694). The report is
+`data/trading-grade-history/reports/history-annual-neutralized-predictive-pair-v2-20261129.json`.
+It preserves same-test keys and both prediction checksums, but has neither costed
+execution nor historical PIT certification and cannot authorize replacement of
+the linear baseline.
+
 ## Benchmark Weight Construction
 
 `build_benchmark_weight_partitions` accepts one row per `(date, instrument)` in

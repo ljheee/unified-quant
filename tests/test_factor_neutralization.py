@@ -375,6 +375,51 @@ def test_pit_exposure_panel_publication_and_preprocessing_v2_readback(tmp_path):
         )
 
 
+def test_research_chain_only_replays_an_exposure_drop_bound_by_input_fingerprint():
+    from uq.models.feature_preprocessing import FeaturePreprocessorBuilder
+    from uq.research_chain.adapters import _select_preprocessing_input
+
+    factors, exposures = _pit_exposure_rows()
+    missing = exposures.iloc[0][["instrument", "datetime"]]
+    selected_factors = factors.loc[
+        ~(
+            factors["instrument"].eq(missing["instrument"])
+            & factors["datetime"].eq(missing["datetime"])
+        )
+    ].reset_index(drop=True)
+    selected_exposures = exposures.loc[
+        ~(
+            exposures["instrument"].eq(missing["instrument"])
+            & exposures["datetime"].eq(missing["datetime"])
+        )
+    ].reset_index(drop=True)
+    fingerprint = FeaturePreprocessorBuilder.frame_fingerprint(selected_factors)
+
+    replay_factors, replay_exposures = _select_preprocessing_input(
+        factors,
+        selected_exposures,
+        ["industry", "market_cap"],
+        input_frame_sha256=fingerprint,
+    )
+
+    pd.testing.assert_frame_equal(replay_factors, selected_factors)
+    assert (
+        replay_factors[["instrument", "datetime"]].merge(
+            replay_exposures[["instrument", "datetime"]],
+            on=["instrument", "datetime"],
+            how="outer",
+            indicator=True,
+        )["_merge"].eq("both").all()
+    )
+    with pytest.raises(ContractError, match="do not reproduce"):
+        _select_preprocessing_input(
+            factors,
+            selected_exposures,
+            ["industry", "market_cap"],
+            input_frame_sha256="0" * 64,
+        )
+
+
 def test_exposure_store_symlink_policy_allows_linked_root_and_rejects_links_inside(tmp_path):
     from uq.research_chain.owning_contracts import FactorExposureStore
 

@@ -1,6 +1,6 @@
 {
   "captured_on": "2026-11-29",
-  "git_head_at_capture": "a655592c2d58a223dfb8055d04b2bc5c6dec958e",
+  "git_head_at_capture": "1255dd758baa9abc2eb406493c08a9c881d42fae",
   "historical_record_note": "Historical records document earlier uncommitted worktrees; their source hashes remain historical. This snapshot verifies current source bytes for every path named by those records.",
   "kind": "trading_grade_current_source_pins",
   "record_version": 1,
@@ -71,7 +71,7 @@
     },
     {
       "path": "docs/subsystems/model-layer.md",
-      "sha256": "7a5eca533866babcd84f0988765163d54dbeb108ba2d7f2734d47818c0973c4f"
+      "sha256": "72f839b29762848746d929440651e2eb68d2082d528d82c688f54b298ea87eca"
     },
     {
       "path": "docs/subsystems/portfolio-backtest-risk-execution.md",
@@ -83,15 +83,15 @@
     },
     {
       "path": "docs/subsystems/training-evaluation.md",
-      "sha256": "f158c9f151388230fa6b0df8bb41c84876463934d70c63262b070a4a7f96b1f3"
+      "sha256": "d834fdb0d57558544c34bf8c4a2718b0bfcba4ef64143efd1e66db497f51126d"
     },
     {
       "path": "docs/trading-grade-progress.md",
-      "sha256": "c57515def3d4e0dbacf4898b18f43530082dcfbabc1cc8950b047669ca0e7c8c"
+      "sha256": "d8c344f2e4dd71f6399bd58a1c9f0aba311fa30b6677c42296f3f096a56f9007"
     },
     {
       "path": "docs/trading-grade-training-plan.md",
-      "sha256": "85700c3e93f46bc6bee940bb43c62fb44e260d8a927eb1958196762f246249f6"
+      "sha256": "ccd509b17fa8c4234045e3af0d6eac96b88562f7678f51b866b53a82d333589d"
     },
     {
       "path": "docs/user-guide.md",
@@ -275,7 +275,7 @@
     },
     {
       "path": "src/uq/models/factor_neutralization.py",
-      "sha256": "d7dff486db13c7b74c3ef321783b852ee4dfaa0a795cb197ec504a5c4e44bfdd"
+      "sha256": "8dfbf503110e6332a962e91c6899af4333002a82d5056eeb53e5606e6bea4c85"
     },
     {
       "path": "src/uq/models/inference.py",
@@ -299,7 +299,7 @@
     },
     {
       "path": "src/uq/research_chain/adapters.py",
-      "sha256": "0598d03cb2e8c65fc09a9798d99f9ee7b08321fd1d75a13b64d65bb837bd0a73"
+      "sha256": "7fc6b2d34766d8dd76eb114fbc5d572ce46f4ce7a8a099f14ee2f034201ebe26"
     },
     {
       "path": "src/uq/research_chain/cli.py",

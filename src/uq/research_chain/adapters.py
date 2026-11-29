@@ -33,7 +33,10 @@ from ..models.feature_preprocessing import (
     complete_rows,
 )
 from ..models.factor_neutralization import FactorNeutralizationPreprocessorBuilder
-from ..models.factor_exposures import align_exposure_panel
+from ..models.factor_exposures import (
+    align_exposure_panel,
+    exposure_coverage_mask,
+)
 from ..models.features import FeatureSchemaBuilder, FeatureSchemaValidator
 from ..models.sample_construction import select_training_sample
 from ..portfolio.builder import PortfolioBuilder, PortfolioDefinitionBinding, TargetWeightStore
@@ -312,13 +315,31 @@ def _prepare_preprocessed_frame(
     return input_frame, output_frame
 
 
-def _align_exposures_to_factor_frame(
+def _select_preprocessing_input(
     factor_frame: pd.DataFrame,
     exposure_panel: pd.DataFrame,
     controls: Sequence[str],
-) -> pd.DataFrame:
-    """Select the approved exposure rows matching the exact preprocessing keys."""
-    return align_exposure_panel(factor_frame, exposure_panel, controls)
+    *,
+    input_frame_sha256: str,
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Reproduce an explicit exposure-row drop only when the fingerprint proves it."""
+    try:
+        exposures = align_exposure_panel(factor_frame, exposure_panel, controls)
+        return factor_frame, exposures
+    except ContractError as exc:
+        if "does not cover preprocessing keys" not in str(exc):
+            raise
+
+    covered = exposure_coverage_mask(factor_frame, exposure_panel, controls)
+    selected = factor_frame.loc[covered].reset_index(drop=True)
+    if selected.empty:
+        raise ContractError("preprocessing exposure coverage left no factor rows")
+    if FeaturePreprocessorBuilder.frame_fingerprint(selected) != input_frame_sha256:
+        raise ContractError(
+            "factor rows missing from the reviewed exposure panel do not reproduce "
+            "the preprocessing input fingerprint"
+        )
+    return selected, align_exposure_panel(selected, exposure_panel, controls)
 
 
 def unlabeled_keys(label_frame: pd.DataFrame) -> pd.DataFrame:
@@ -762,8 +783,11 @@ class DatasetStageAdapter:
             )
         preprocessing_exposure_frame: pd.DataFrame | None = None
         if exposure_panel is not None:
-            preprocessing_exposure_frame = _align_exposures_to_factor_frame(
-                factor_frame, exposure_panel, preprocessing["policy"]["control_order"]
+            factor_frame, preprocessing_exposure_frame = _select_preprocessing_input(
+                factor_frame,
+                exposure_panel,
+                preprocessing["policy"]["control_order"],
+                input_frame_sha256=preprocessing["input_frame_sha256"],
             )
         preprocessed_input_frame, preprocessed_frame = _prepare_preprocessed_frame(
             factor_frame,

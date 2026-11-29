@@ -57,7 +57,7 @@ from uq.errors import ContractError
 from uq.factors.store import FactorStore
 from uq.models.feature_preprocessing import FeaturePreprocessorBuilder, complete_rows
 from uq.models.factor_neutralization import FactorNeutralizationPreprocessorBuilder
-from uq.models.factor_exposures import align_exposure_panel
+from uq.models.factor_exposures import align_exposure_panel, exposure_coverage_mask
 from uq.models.features import FeatureSchemaBuilder
 from uq.research_chain.owning_contracts import (
     FeaturePreprocessingStore,
@@ -429,15 +429,9 @@ def main(argv: list[str] | None = None) -> int:
                 return _refuse("neutralization controls do not match the published exposure panel")
             source_rows = int(len(factor_frame))
             source_instruments = int(factor_frame["instrument"].nunique())
-            exposure_keys = set(zip(
-                exposure_panel["instrument"].astype(str),
-                exposure_panel["datetime"].astype(str),
-            ))
-            factor_dates = pd.to_datetime(factor_frame["datetime"]).dt.strftime("%Y-%m-%d")
-            covered = pd.Series([
-                (str(instrument), day) in exposure_keys
-                for instrument, day in zip(factor_frame["instrument"], factor_dates)
-            ], index=factor_frame.index)
+            covered = exposure_coverage_mask(
+                factor_frame, exposure_panel, neutralization_controls
+            )
             missing = ~covered
             dropped_missing_rows = int(missing.sum())
             missing_instruments = set(factor_frame.loc[missing, "instrument"].astype(str))

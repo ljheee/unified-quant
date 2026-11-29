@@ -146,6 +146,33 @@ def neutralize_factor_panel(
             design_columns.append((logged - float(logged.mean())) / deviation)
         design = np.column_stack(design_columns)
 
+        values_matrix = session_rows[feature_names].to_numpy(
+            dtype=float, na_value=np.nan
+        )
+        finite = np.isfinite(values_matrix)
+        if finite.all():
+            if len(values_matrix) <= design.shape[1]:
+                raise ContractError(
+                    f"factor neutralization has insufficient observations on {session} "
+                    f"for {feature_names[0]}"
+                )
+            coefficients, _, rank, _ = np.linalg.lstsq(
+                design, values_matrix, rcond=None
+            )
+            if rank != design.shape[1]:
+                raise ContractError(
+                    f"factor neutralization controls are collinear on {session} "
+                    f"for {feature_names[0]}"
+                )
+            residual = values_matrix - design @ coefficients
+            if not np.isfinite(residual).all():
+                raise ContractError(
+                    f"factor neutralization produced non-finite residuals: "
+                    f"{feature_names[0]}"
+                )
+            output.loc[positions, feature_names] = residual
+            continue
+
         for feature in feature_names:
             values = session_rows[feature].to_numpy(dtype=float, na_value=np.nan)
             valid = np.isfinite(values)
