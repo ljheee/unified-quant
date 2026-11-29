@@ -914,6 +914,27 @@ A real 2022-12-22 full-market Alpha158 diagnostic then reduced 4,901 source rows
 to 4,873 matched rows and disclosed 28 fully dropped instruments; the 4,873-row
 frame had no null cells or duplicate keys. Its 26.69-second/1.48-GiB process
 observation is diagnostic, and the panel remains ineligible for strict PIT.
+
+The full-sample gap audit separates three meanings rather than treating all nulls
+alike: 8,320 rows/34 instruments lack a SW2021 effective interval; 72 rows/72
+instruments correspond to an explicit prior-session `suspend_d(S)` and therefore
+no `daily_basic` row; seven rows have null `turnover_rate_f` while
+`turnover_rate`, `float_share` and `free_share` remain finite. Main model results
+use explicit listwise exclusion and retain a per-key reason. Qlib documents
+suspended OHLCV/factor values as NaN and exposes drop/fill processors as explicit
+research choices, while Alphalens drops incomplete factor/group rows and rejects
+missing industry mappings; this supports semantic handling rather than automatic
+zero filling. GICS methodology treats sector classification as coverage expected
+for equity securities. A future sensitivity run may encode an explicit UNKNOWN
+group, but it must not replace the complete-coverage result. The seven null
+free-turnover values can be derived as
+`turnover_rate * float_share / free_share` only after finite, positive and
+share-order validation and with explicit source provenance. See
+[Qlib data](https://qlib.readthedocs.io/en/latest/component/data.html),
+[Alphalens](https://github.com/quantopian/alphalens/blob/master/alphalens/utils.py),
+[GICS](https://www.msci.com/documents/1296102/11185224/GICS+Methodology+2023.pdf)
+and [Tushare daily_basic](https://tushare.pro/document/2?doc_id=32).
+
 The 2026-10-31 worktree ran the four
 related suites (`test_evaluation_benchmark`, `test_factor_neutralization`,
 `test_factor_screening`, `test_experiment_archive`) with `43 passed`; the

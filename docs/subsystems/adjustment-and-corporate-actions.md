@@ -114,6 +114,20 @@ replacement source exists, so no factor override is applied. The market-data
 publisher continues to refuse the window rather than treating the jump as
 precision drift.
 
+An external cross-provider check strengthened that conclusion. Eastmoney raw and
+back-adjusted, Tencent back-adjusted, and Sina raw series all show 9.39 to 9.51
+(+1.278%) without a 10% step; the B share 900906 has no matching step. The 2022
+and 2023 annual distribution plans both state no cash distribution and no
+capital-reserve conversion, while the only nearby restricted-share listing
+changed float supply without changing total shares. Tushare documents
+`adj_factor` as vendor-produced rather than exchange-published. The evidence is
+therefore **vendor-specific abnormal relabeling**, not an ex-right event. A safe
+repair must normalize the complete factor regime or use an approved replacement
+source; a one-day patch is forbidden. The v2 evidence record is
+`data/trading-grade-history/reports/issuer-600610-20240102/v2/crosscheck-v2.json`
+with SHA-256
+`1bb541da83500f2ebdae0550cbdd95b430e2bde8a9be98622f9dfe73feb0ac4e`.
+
 The 2026-11-29 incremental audit and tax-supplement focused tests passed,
 including a complete two-session window scan and tampered supplemental issuer
 URL rejection. The ordinary full suite passed 2,101 tests with 44 skips; no
